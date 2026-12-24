@@ -1,0 +1,683 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Dynamic allocation of objects on the free store · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="39">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-the-stack-is-not-enough" data-marks=""><span>Why the stack is not enough</span></a></li><li><a href="#where-objects-live" data-marks="q:39.who-survives"><span>Where objects live</span></a></li><li><a href="#creating-one-object-with-new" data-marks="q:39.two-handles q:39.arrow-and-copy q:39.arrow-form q:39.separate-objects c:39.shifted-copy"><span>Creating one object with new</span></a></li><li><a href="#releasing-with-delete" data-marks="q:39.reuse-after-delete"><span>Releasing with delete</span></a></li><li><a href="#arrays-on-the-free-store" data-marks="q:39.runtime-size q:39.partial-new-array c:39.tally-repeats"><span>Arrays on the free store</span></a></li><li><a href="#two-flavors-of-delete" data-marks="q:39.one-element-array q:39.free-array"><span>Two flavors of delete</span></a></li><li><a href="#stack-or-free-store" data-marks="q:39.where-is-what q:39.nested-release"><span>Stack or free store?</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:39.r-block-scope q:39.r-brace-vs-bracket q:39.r-count-objects q:39.r-struct-array"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="39-1"><span>Ticket Counter</span></a></li><li><a href="#problem-2" data-pmark="39-2"><span>Times-Table Row</span></a></li><li><a href="#problem-3" data-pmark="39-3"><span>Count the Live Blocks</span></a></li><li><a href="#problem-4" data-pmark="39-4"><span>Sensor with a Heap Log</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 8, lesson 40 of 76</p>
+      <h1>Dynamic allocation of objects on the free store</h1>
+      <p class="lede">new and new[] create unnamed objects and arrays on the free store that outlive the function that made them, delete and delete[] release them, and a pointer is your only handle.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-the-stack-is-not-enough">Why the stack is not enough</h2>
+<p>Every variable you have declared so far lives in a function's stack frame, and that comes with two built-in restrictions. First, a variable lasts only as long as the call that declared it: when the function returns, its frame is popped and the variable is gone. Second, the compiler has to know how big every frame is before the program runs, so the size of every named object is written into the source code.</p>
+<p>Two ordinary jobs run straight into those restrictions. One is a function that builds something and hands it back, such as an array of results. Whatever the function declares locally disappears at <code>return</code>, so a pointer to it dangles, as you saw in the stack lessons. The other is a program that learns how much storage it needs only while it runs, for example after reading the number of items from input. An array declared as <code>int items[count];</code> with a <code>count</code> that is not a compile-time constant is not allowed in standard C++.</p>
+<p>The <strong>free store</strong> removes both restrictions. It is a region of memory where you ask for storage while the program runs, in whatever size you need, and where the storage stays yours until you explicitly give it back. The price is that the compiler no longer cleans up for you. You decide when each object is created and when it is destroyed.</p>
+<h2 id="where-objects-live">Where objects live</h2>
+<p>A running C++ program keeps its objects in three regions. They differ in <strong>storage duration</strong>: how long an object lasts, and who decides when it ends.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Region</th>
+<th>What lives there</th>
+<th>Storage duration</th>
+<th>Who ends the lifetime</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Stack</td>
+<td>Local variables and parameters</td>
+<td>Automatic: from the declaration to the end of the enclosing scope</td>
+<td>The compiler, when the scope ends</td>
+</tr>
+<tr>
+<td>Static region</td>
+<td>Global variables, <code>static</code> variables, string literals</td>
+<td>Static: the whole run of the program</td>
+<td>The program exiting</td>
+</tr>
+<tr>
+<td>Free store</td>
+<td>Objects created with <code>new</code></td>
+<td>Dynamic: from <code>new</code> until <code>delete</code></td>
+<td>You</td>
+</tr>
+</tbody>
+</table></div>
+<p>You will also hear the free store called "the heap." In C++ vocabulary the two are slightly different: the free store is where <code>new</code> and <code>new[]</code> put objects and where <code>delete</code> and <code>delete[]</code> take them back, while the heap is where C's <code>malloc</code> and <code>free</code> work. On most systems they are carved from the same pool of memory, but the language treats them as separate, so you never mix the two families. In C++ code you use <code>new</code> and <code>delete</code>.</p>
+<section class="deck" data-deck="39.who-survives" aria-label="Check yourself"></section>
+<h2 id="creating-one-object-with-new">Creating one object with new</h2>
+<p>The <strong><code>new</code> expression</strong> asks the free store manager for enough memory to hold one object of the given type, creates the object there, and gives you back its address as a pointer.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">42</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"*p = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">7</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"*p = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span><span class="w">   </span><span class="c1">// returns the int to the free store (next section)</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>*p = 42
+*p = 7</pre></div>
+<p>Two different objects exist while this program runs, and they live in different places:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>        stack                           free store
+  +------------------+              +-----------+
+  | p    [ 0x6000 ]--+------------&gt; |    42     |   &lt;- an int at 0x6000, no name
+  +------------------+              +-----------+</code></pre></div>
+<p><code>p</code> is an ordinary named variable, so it lives on the stack. The <code>int</code> that <code>new</code> created has <strong>dynamic storage duration</strong>. It lives on the free store, and it has no name. The only way to reach it is through an address, and <code>p</code> is the only variable holding that address. Treat that pointer as the one handle on the object: if you lose it, the object is still there but you can never reach it again.</p>
+<p>The braces in <code>new int{42}</code> initialize the new object. You can also write <code>new int(42)</code>. What you write decides what the object contains:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Expression</th>
+<th>Contents of the new <code>int</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>new int{42}</code> or <code>new int(42)</code></td>
+<td>42</td>
+</tr>
+<tr>
+<td><code>new int{}</code> or <code>new int()</code></td>
+<td>0 (value-initialized)</td>
+</tr>
+<tr>
+<td><code>new int</code></td>
+<td>Indeterminate garbage</td>
+</tr>
+</tbody>
+</table></div>
+<p>Reading an object created by plain <code>new int</code> before you assign to it is undefined behavior, exactly like reading an uninitialized local variable. Give every new object a value.</p>
+<p>Objects of struct or class type work the same way. Because you reach the object through a pointer, you will write member access constantly, and C++ has a shorthand for it: <code>p-&gt;x</code> means <code>(*p).x</code>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Point</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">y</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Point</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Point</span><span class="p">{</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">p</span><span class="o">-&gt;</span><span class="n">x</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span><span class="w">   </span><span class="c1">// same as (*p).x += 10</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">p</span><span class="o">-&gt;</span><span class="n">x</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">p</span><span class="o">-&gt;</span><span class="n">y</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>(13, 4)</pre></div>
+<section class="deck" data-deck="39.two-handles 39.arrow-and-copy 39.arrow-form" aria-label="Check yourself"></section>
+<h3 id="objects-that-outlive-their-function">Objects that outlive their function</h3>
+<p>The point of the free store is that its objects do not belong to any stack frame. A function can create one and return its address, and the object survives the return:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">MakeAnswer</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">42</span><span class="p">};</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span><span class="w">   </span><span class="c1">// copies the address out; the int itself stays where it is</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">answer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">MakeAnswer</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"*answer = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">answer</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">answer</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>*answer = 42</pre></div>
+<p>When <code>MakeAnswer</code> returns, its frame is popped and the pointer <code>result</code> is destroyed. The <code>int</code> is not touched, because it was never in the frame. Only the address was copied into <code>answer</code>. Compare that with <code>int local = 42; return &amp;local;</code>, where the thing being pointed at dies with the frame.</p>
+<div class="admonition note">
+<p class="admonition-title">If new cannot find the memory</p>
+<p>The free store is finite. If a request cannot be satisfied, <code>new</code> throws <code>std::bad_alloc</code>. It does not return <code>nullptr</code>, so there is nothing to check after a successful <code>new</code>. You will not hit this in ordinary course programs.</p>
+</div>
+<section class="deck" data-deck="39.separate-objects" aria-label="Check yourself"></section><section class="exercise" id="ex-shifted-copy" data-exercise="39.shifted-copy" aria-label="Exercise"></section>
+<h2 id="releasing-with-delete">Releasing with delete</h2>
+<p>A free-store object stays alive until you end it. The <strong><code>delete</code> expression</strong> takes a pointer that came from <code>new</code>, ends the object's lifetime, and hands the memory back to the free store manager, which is free to give it to any later <code>new</code>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  before  delete p;                       after  delete p;
+
+   stack            free store             stack            free store
+  +--------+       +--------+             +--------+
+  | p  [•]-+-----&gt; |   42   |             | p  [•]-+- - -&gt; (given back; may be
+  +--------+       +--------+             +--------+         reused by a later new)</code></pre></div>
+<p>Notice what <code>delete</code> does not do: it does not change <code>p</code>. The pointer still holds the old address, but that address is no longer yours. A pointer in this state is a <strong>dangling pointer</strong>. Dereferencing it is undefined behavior, and the program may print the old value, print garbage, or crash.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">5</span><span class="p">};</span>
+<span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">   </span><span class="c1">// undefined behavior: the int no longer exists</span></code></pre></div>
+<p>Two facts about <code>delete</code> are worth knowing now:</p>
+<ul>
+<li><code>delete nullptr;</code> is allowed and does nothing, so you never need an <code>if (p != nullptr)</code> check in front of a <code>delete</code>.</li>
+<li>Assigning <code>p = nullptr;</code> right after <code>delete p;</code> is a common habit, because it makes an accidental dereference fail loudly instead of reading stale memory. The next lesson explains what that habit does and does not protect you from.</li>
+</ul>
+<section class="deck" data-deck="39.reuse-after-delete" aria-label="Check yourself"></section>
+<h2 id="arrays-on-the-free-store">Arrays on the free store</h2>
+<p>To create an array, put the element count in square brackets after the type. The count can be any expression, including a variable whose value is known only at run time. The result is a pointer to the first element, and <code>p[i]</code> indexes it exactly like the arrays you already know.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span><span class="w">                 </span><span class="c1">// could just as well come from user input</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">squares</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">];</span><span class="w"> </span><span class="c1">// the size is decided at run time</span>
+
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">squares</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">i</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">i</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", "</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">squares</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">squares</span><span class="p">;</span><span class="w">   </span><span class="c1">// arrays are released with delete[]</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>0, 1, 4, 9, 16</pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>        stack                          free store
+  +------------------+              +----+----+----+----+----+
+  | squares [ •]-----+------------&gt; |  0 |  1 |  4 |  9 | 16 |
+  +------------------+              +----+----+----+----+----+
+  | count   [ 5 ]    |                 [0]  [1]  [2]  [3]  [4]
+  +------------------+</code></pre></div>
+<p>The pointer <code>squares</code> knows an address and a type, and nothing else. It has no idea there are five elements. The 5 lives in a separate variable, <code>count</code>, and it is your job to keep the two together. Writing <code>squares[5]</code> compiles and runs, and it reads or writes memory that is not part of your array. The next lesson shows how to carry a size alongside a pointer.</p>
+<p>You can supply initial values when you create an array:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">zeros</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">100</span><span class="p">]{};</span><span class="w">         </span><span class="c1">// all 100 elements are 0</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">three</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">3</span><span class="p">]{</span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="mi">20</span><span class="p">,</span><span class="w"> </span><span class="mi">30</span><span class="p">};</span><span class="w"> </span><span class="c1">// 10, 20, 30</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">raw</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">100</span><span class="p">];</span><span class="w">             </span><span class="c1">// 100 indeterminate values: assign before reading</span></code></pre></div>
+<p>Compare this with the stack. A local array's length must be a compile-time constant, and the array dies with its frame. A <code>new[]</code> array can be any length and lasts until <code>delete[]</code>:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">items</span><span class="p">[</span><span class="n">count</span><span class="p">];</span><span class="w">   </span><span class="c1">// error: count is not a constant expression</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<section class="deck" data-deck="39.runtime-size 39.partial-new-array" aria-label="Check yourself"></section><section class="exercise" id="ex-tally-repeats" data-exercise="39.tally-repeats" aria-label="Exercise"></section>
+<h2 id="two-flavors-of-delete">Two flavors of delete</h2>
+<p>C++ has two matched pairs, and each allocation must be released by the one that matches it:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>You allocated with</th>
+<th>You release with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>new T</code> or <code>new T{...}</code></td>
+<td><code>delete p;</code></td>
+</tr>
+<tr>
+<td><code>new T[n]</code></td>
+<td><code>delete[] p;</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>The compiler cannot check this for you. Both <code>new int{1}</code> and <code>new int[10]</code> have the type <code>int*</code>, so by the time you write the <code>delete</code>, the only record of which one it was is in your head (and your comments). Using the wrong form is undefined behavior:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">one</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">1</span><span class="p">};</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">many</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">10</span><span class="p">]{};</span>
+
+<span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">one</span><span class="p">;</span><span class="w">   </span><span class="c1">// wrong: a single object needs plain delete</span>
+<span class="k">delete</span><span class="w"> </span><span class="n">many</span><span class="p">;</span><span class="w">    </span><span class="c1">// wrong: an array needs delete[]</span></code></pre></div>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: assuming a mismatch is harmless</p>
+<p>For a plain <code>int</code>, a mismatched <code>delete</code> often seems to work, and that is what makes it dangerous. On other systems, or for types that need cleanup, it can crash or silently corrupt the free store so that a later, unrelated <code>new</code> fails. A program that "works on my machine" is not evidence that the forms match. Write the matching <code>delete</code> form at the same moment you write the <code>new</code>.</p>
+</div>
+<p>The same rule applies across families. Memory from <code>new</code> is released only by <code>delete</code>, memory from <code>new[]</code> only by <code>delete[]</code>, and memory from <code>malloc</code> only by <code>free</code>. Never cross them.</p>
+<section class="deck" data-deck="39.one-element-array 39.free-array" aria-label="Check yourself"></section>
+<h2 id="stack-or-free-store">Stack or free store?</h2>
+<p>Given a line of code, you can tell where each object lives with one rule: <strong>named variables live on the stack (or in the static region); anything created by <code>new</code> lives on the free store and has no name.</strong> The trap is the pointer itself. A pointer variable is a named variable, so it lives on the stack even when it points at the free store.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Reading</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">sensor_id</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">double</span><span class="w"> </span><span class="nf">Demo</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">                    </span><span class="c1">// assume n &gt;= 1</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">doubled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span><span class="w">                  </span><span class="c1">// stack: a named local</span>
+<span class="w">  </span><span class="n">Reading</span><span class="w"> </span><span class="n">latest</span><span class="p">{</span><span class="mf">1.5</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">};</span><span class="w">               </span><span class="c1">// stack: a named local struct</span>
+<span class="w">  </span><span class="n">Reading</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Reading</span><span class="p">{</span><span class="mf">2.5</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">};</span><span class="w">     </span><span class="c1">// p is on the stack; the Reading it points to is on the free store</span>
+<span class="w">  </span><span class="kt">double</span><span class="o">*</span><span class="w"> </span><span class="n">samples</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">double</span><span class="p">[</span><span class="n">n</span><span class="p">]{};</span><span class="w">    </span><span class="c1">// samples is on the stack; the n doubles are on the free store</span>
+
+<span class="w">  </span><span class="n">samples</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">latest</span><span class="p">.</span><span class="n">value</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">p</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">doubled</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">samples</span><span class="p">[</span><span class="mi">0</span><span class="p">];</span>
+
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">samples</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The same split happens inside a struct. If a struct on the stack has a pointer member, the struct and its pointer member are on the stack, and whatever the pointer points to is wherever it was allocated:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Buffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="p">;</span><span class="w">   </span><span class="c1">// the pointer is part of the Buffer</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Buffer</span><span class="w"> </span><span class="n">b</span><span class="p">{</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">3</span><span class="p">]{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">},</span><span class="w"> </span><span class="mi">3</span><span class="p">};</span><span class="w">   </span><span class="c1">// later: delete[] b.data;</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>      stack                          free store
+  +----------------+              +---+---+---+
+  | b.data  [ •]---+------------&gt; | 1 | 2 | 3 |
+  | b.size  [ 3 ]  |              +---+---+---+
+  +----------------+</code></pre></div>
+<p>This is also how <code>std::vector</code> works. The vector object (its pointer and bookkeeping) sits on the stack, and the elements sit in a free-store array that the vector allocates, grows, and releases for you. Everything in this lesson is what <code>std::vector</code> does under the hood.</p>
+<section class="deck" data-deck="39.where-is-what 39.nested-release" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>A <strong>stack</strong> object lives until its scope ends. A <strong>static</strong> object lives for the whole run. A <strong>free-store</strong> object lives from <code>new</code> until you <code>delete</code> it. That last lifetime is called dynamic storage duration.</li>
+<li>The free store is C++'s region for <code>new</code>/<code>delete</code>. The "heap" of <code>malloc</code>/<code>free</code> is a separate family, and the two are never mixed.</li>
+<li><code>new T{...}</code> creates one object on the free store, initializes it, and returns a <code>T*</code>. The object has no name. Plain <code>new int</code> leaves it uninitialized.</li>
+<li>A pointer variable is a named object on the stack. The object it points to can be on the free store. A function can return a <code>new</code>ed object's address safely, which is not true of the address of a local.</li>
+<li><code>delete p;</code> ends the object and gives the memory back. It does not change <code>p</code>, which then dangles. <code>delete nullptr;</code> is harmless.</li>
+<li><code>new T[n]</code> creates an array whose length <code>n</code> can be chosen at run time. The pointer does not remember <code>n</code>. Elements are indeterminate unless you write <code>{}</code> or give values.</li>
+<li>Release <code>new</code> with <code>delete</code> and <code>new[]</code> with <code>delete[]</code>. The compiler cannot check the match, and a mismatch is undefined behavior.</li>
+<li><code>p-&gt;member</code> is shorthand for <code>(*p).member</code>.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="39.r-block-scope 39.r-brace-vs-bracket 39.r-count-objects 39.r-struct-array"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="39-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Ticket Counter</h3>
+    <label class="solved"><input type="checkbox" data-solved="39-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A ticket counter hands out numbered tickets. The ticket must keep existing after the function that issued it has returned, so it cannot be a local variable: it has to live on the free store. When a ticket is redeemed, its memory is given back.</p>
+<p>Write two functions:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">IssueTicket</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">number</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">RedeemTicket</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">ticket</span><span class="p">);</span></code></pre></div>
+<p><code>IssueTicket</code> creates a new <code>int</code> on the free store holding <code>number</code> and returns its address. <code>RedeemTicket</code> reads the value the ticket currently holds, releases the ticket's memory, and returns the value it read.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>number</code>: the number to store in the new ticket.</li>
+<li><code>ticket</code>: a pointer previously returned by <code>IssueTicket</code>, not yet redeemed. It is never <code>nullptr</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>IssueTicket</code> returns a pointer to a free-store <code>int</code>. <code>RedeemTicket</code> returns the value stored there at the time of the call; the caller may have changed it through the pointer since it was issued. The examples print what <code>RedeemTicket</code> returns.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* ticket = IssueTicket(41);
+*ticket += 1;
+int redeemed = RedeemTicket(ticket);
+std::cout &lt;&lt; &quot;redeemed &quot; &lt;&lt; redeemed &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>redeemed 42</pre></div></div></div><div class="why"><p>The ticket was issued holding 41, and the holder added 1 through the pointer before redeeming it. <code>RedeemTicket</code> reports the current value, 42, and releases the memory.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* first = IssueTicket(5);
+int* second = IssueTicket(8);
+int total = RedeemTicket(second) + RedeemTicket(first);
+std::cout &lt;&lt; &quot;total &quot; &lt;&lt; total &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>total 13</pre></div></div></div><div class="why"><p>Each call to <code>IssueTicket</code> creates a separate <code>int</code>, so the two tickets are independent and each is released by its own <code>RedeemTicket</code> call. The order of redemption does not matter.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>-1,000,000 &lt;= number &lt;= 1,000,000</code></li>
+<li>Create the ticket with <code>new</code> and release it with <code>delete</code>. Do not return the address of a local variable.</li>
+<li>Every ticket the driver issues is redeemed exactly once, so your functions must not release anything twice or leave a ticket unreleased.</li>
+</ul></div>
+  <div class="vs" data-vs="39-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Read the value into an ordinary local <code>int</code> first, then <code>delete</code> the pointer, then return the local. Once the pointer has been deleted you may not read through it.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">IssueTicket</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">number</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="n">number</span><span class="p">};</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">RedeemTicket</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">ticket</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">ticket</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">ticket</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p><code>new int{number}</code> creates the object on the free store and evaluates to its address, so <code>IssueTicket</code> can return that address directly; the <code>int</code> outlives the call because it never lived in the call's frame. <code>RedeemTicket</code> copies the value out before the <code>delete</code>, because after <code>delete ticket</code> the pointer is dangling and <code>*ticket</code> would be undefined behavior. The copy <code>value</code> is an ordinary stack variable and is safe to return.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="39-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Times-Table Row</h3>
+    <label class="solved"><input type="checkbox" data-solved="39-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A worksheet generator builds one row of a times table. The number of entries in the row is decided at run time, so the row is stored in an array on the free store.</p>
+<p>Write two functions:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">MakeMultiples</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">base</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">SumAndRelease</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">);</span></code></pre></div>
+<p><code>MakeMultiples</code> creates an array of <code>count</code> <code>int</code>s on the free store holding <code>base * 1</code>, <code>base * 2</code>, ..., <code>base * count</code>, and returns a pointer to its first element. If <code>count</code> is 0, it creates nothing and returns <code>nullptr</code>.</p>
+<p><code>SumAndRelease</code> adds up the <code>count</code> elements of <code>values</code>, releases the array, and returns the sum. It must also work for the <code>nullptr</code>/0 case produced by <code>MakeMultiples(base, 0)</code>.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>base</code>: the number whose multiples are generated.</li>
+<li><code>count</code>: how many multiples to generate (or how many elements <code>values</code> holds).</li>
+<li><code>values</code>: a pointer returned by <code>MakeMultiples(base, count)</code> that has not been released yet.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>MakeMultiples</code> returns a pointer to the first element of the new array, or <code>nullptr</code> when <code>count</code> is 0. <code>SumAndRelease</code> returns the sum of the elements. The examples print the elements before the sum is taken, then the sum.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* row = MakeMultiples(3, 4);
+for (int i = 0; i &lt; 4; i++) {
+  std::cout &lt;&lt; row[i] &lt;&lt; (i + 1 &lt; 4 ? &quot; &quot; : &quot;\n&quot;);
+}
+std::cout &lt;&lt; &quot;sum = &quot; &lt;&lt; SumAndRelease(row, 4) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>3 6 9 12
+sum = 30</pre></div></div></div><div class="why"><p>The array holds 3, 6, 9, 12, whose sum is 30. <code>SumAndRelease</code> releases the array after adding it up, so the driver does not release it again.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* row = MakeMultiples(7, 0);
+std::cout &lt;&lt; &quot;null: &quot; &lt;&lt; (row == nullptr ? &quot;yes&quot; : &quot;no&quot;) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;sum = &quot; &lt;&lt; SumAndRelease(row, 0) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>null: yes
+sum = 0</pre></div></div></div><div class="why"><p>With <code>count</code> 0 there is nothing to allocate, so <code>MakeMultiples</code> returns <code>nullptr</code>, and <code>SumAndRelease</code> must cope with receiving it: the sum of no elements is 0, and releasing <code>nullptr</code> is harmless.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= count &lt;= 1,000</code></li>
+<li><code>-1,000 &lt;= base &lt;= 1,000</code>, so every product and the total fit in an <code>int</code>.</li>
+<li>Allocate with <code>new[]</code> and release with the matching form of <code>delete</code>.</li>
+<li>Do not use <code>std::vector</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="39-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The array form of <code>new</code> and the array form of <code>delete</code> come as a pair. Add up the elements first and release afterwards: once the memory is released you may not read from it. Deleting a null pointer does nothing, so you do not need a special case for it, but you do need to avoid creating an array when <code>count</code> is 0.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">MakeMultiples</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">base</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">count</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">row</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">row</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">base</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">row</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">SumAndRelease</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">values</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p><code>MakeMultiples</code> uses <code>new int[count]</code> because <code>count</code> is only known at run time, and returns the pointer, so the array outlives the call. When <code>count</code> is 0 the loop in <code>SumAndRelease</code> runs zero times, and <code>delete[] values</code> on a null pointer is defined to do nothing. Using plain <code>delete</code> instead of <code>delete[]</code> on the array would be undefined behavior even though it may appear to work.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="39-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Count the Live Blocks</h3>
+    <label class="solved"><input type="checkbox" data-solved="39-3"><span>Solved</span></label></header>
+  <div class="prose"><p>Every successful <code>new</code> or <code>new[]</code> hands you one <strong>block</strong> of free-store memory, and that block stays allocated until a matching <code>delete</code> or <code>delete[]</code> releases it. A pointer to a block is not the block: copying a pointer creates no new block, and deleting through one pointer releases the block for every pointer that holds its address.</p>
+<p>You are given a short program. Some lines carry a marker comment such as <code>// (A)</code>. For each marker, work out how many free-store blocks are allocated at the moment execution reaches that line. A function body may be reached more than once, and then its marker counts again each time.</p>
+<p>Report the markers in the order they are reached, one per line, in the form <code>label: count</code>.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><p>A complete C++ program in which every marker is a comment of the form <code>// (X)</code> on a line of its own. Every block the program allocates is eventually released, and nothing is used after it has been released.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>One line per time a marker is reached, in execution order: the marker's letter, a colon and a space, then the number of blocks allocated at that moment.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* Make(int value) {
+  return new int{value};
+}
+
+int main() {
+  int* a = Make(1);
+  int* b = a;
+  int* c = Make(2);
+  // (A)
+  delete b;
+  int* d = new int[3]{};
+  // (B)
+  delete c;
+  delete[] d;
+  // (C)
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>A: 2
+B: 2
+C: 0</pre></div></div></div><div class="why"><p><code>a</code> and <code>b</code> hold the address of the same block, so at (A) there are two blocks in all: the one <code>a</code> and <code>b</code> share, and the one <code>c</code> points to. <code>delete b</code> releases the shared block, and the array that <code>d</code> points to is one new block however many elements it has, so (B) is still 2. Both remaining blocks are released before (C).</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* Grow(int* old_array, int old_size) {
+  int* bigger = new int[old_size * 2]{};
+  // (A)
+  for (int i = 0; i &lt; old_size; i++) {
+    bigger[i] = old_array[i];
+  }
+  delete[] old_array;
+  // (B)
+  return bigger;
+}
+
+int main() {
+  int* data = new int[2]{1, 2};
+  data = Grow(data, 2);
+  data = Grow(data, 4);
+  // (C)
+  delete[] data;
+  // (D)
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>A: 2
+B: 1
+A: 2
+B: 1
+C: 1
+D: 0</pre></div></div></div><div class="why"><p><code>Grow</code> runs twice, so its markers appear twice. At (A) the old array and the bigger array both exist, which makes 2. After <code>delete[] old_array</code> only the bigger array remains, so (B) is 1. The assignment <code>data = Grow(...)</code> moves the address of the surviving block into <code>data</code> without creating or releasing anything, so (C) is still 1, and the final <code>delete[]</code> brings it to 0 at (D).</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Count blocks, not elements: one <code>new int[100]</code> is one block.</li>
+<li>Pointers, local variables, and copies of addresses are not blocks.</li>
+<li>A block counts as allocated from the end of its <code>new</code> expression until the end of the <code>delete</code> or <code>delete[]</code> that releases it.</li>
+<li>Output must list markers in the order they are executed, not the order they appear in the source.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Keep a running tally. Add 1 for each <code>new</code> or <code>new[]</code> that executes, subtract 1 for each <code>delete</code> or <code>delete[]</code> that executes, and write the tally down whenever you reach a marker. When a function is called twice, walk through its body twice.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Walk through each program, adding 1 at every <code>new</code> / <code>new[]</code> and subtracting 1 at every <code>delete</code> / <code>delete[]</code>.</p>
+<p>Example 1:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Blocks allocated</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Make(1)</code> creates a block</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>b = a</code> copies an address only</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>Make(2)</code> creates a block</td>
+<td>2</td>
+</tr>
+<tr>
+<td>marker (A)</td>
+<td>2</td>
+</tr>
+<tr>
+<td><code>delete b</code> releases the first block</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>new int[3]{}</code> creates a block</td>
+<td>2</td>
+</tr>
+<tr>
+<td>marker (B)</td>
+<td>2</td>
+</tr>
+<tr>
+<td><code>delete c</code>, <code>delete[] d</code></td>
+<td>0</td>
+</tr>
+<tr>
+<td>marker (C)</td>
+<td>0</td>
+</tr>
+</tbody>
+</table></div>
+<p>Example 2 follows the same bookkeeping, with <code>Grow</code> contributing a pair of markers per call. The assignment <code>data = Grow(data, 2)</code> does not allocate or release anything, so it never appears as a change in the tally.</p>
+<p>The point of the exercise is the distinction between a block and a pointer. The tally changes only at <code>new</code>, <code>new[]</code>, <code>delete</code> and <code>delete[]</code>, never at an assignment, a copy of a pointer, or the end of a function that merely drops a pointer variable.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="39-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Sensor with a Heap Log</h3>
+    <label class="solved"><input type="checkbox" data-solved="39-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A <code>Sensor</code> records integer readings. It keeps two things on the free store: an optional <strong>calibration offset</strong> (a single <code>int</code>) that is added to every reading, and a <strong>log</strong> (an array of <code>int</code>s) that holds the readings. Both are created only when needed and must be released by <code>Shutdown</code>.</p>
+<p>Implement the member functions of this class. Keep the class declaration exactly as shown.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Sensor</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Calibrate</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">offset</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="nf">IsCalibrated</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Start</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">capacity</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Record</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">raw</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Reading</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Count</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Shutdown</span><span class="p">();</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">offset_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">readings_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">capacity_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<ul>
+<li><code>Calibrate(offset)</code> stores the offset in a single <code>int</code> on the free store. Calling it again replaces the offset; at no time may more than one offset block exist.</li>
+<li><code>IsCalibrated()</code> is <code>true</code> once an offset exists.</li>
+<li><code>Start(capacity)</code> creates the log: an array of <code>capacity</code> <code>int</code>s on the free store, with <code>count_</code> set to 0. It throws <code>std::runtime_error</code> if the log already exists or if <code>capacity &lt;= 0</code>.</li>
+<li><code>Record(raw)</code> appends <code>raw + offset</code> to the log, where <code>offset</code> is the calibration offset, or 0 if the sensor was never calibrated. It throws <code>std::runtime_error</code> if there is no log or the log is full.</li>
+<li><code>Reading(index)</code> returns the recorded value at <code>index</code>. It throws <code>std::runtime_error</code> if <code>index</code> is not in <code>[0, Count())</code>.</li>
+<li><code>Count()</code> returns the number of readings recorded so far.</li>
+<li><code>Shutdown()</code> releases the offset and the log (each with the correct form of <code>delete</code>) and returns the sensor to its original empty state: not calibrated, no log, count 0. It is safe to call at any time, any number of times, including before anything was created.</li>
+</ul>
+<p>Classes that release their own memory automatically are a later topic. For now the caller is responsible for calling <code>Shutdown</code>.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>offset</code>, <code>raw</code>: any <code>int</code> in the range given below.</li>
+<li><code>capacity</code>: the number of readings the log can hold.</li>
+<li><code>index</code>: the position of a reading.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The member functions return values as described above and throw <code>std::runtime_error</code> on the listed misuses. The examples print results and the outcome of failed calls.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Sensor s;
+s.Calibrate(10);
+s.Calibrate(5);
+s.Start(3);
+s.Record(1);
+s.Record(2);
+std::cout &lt;&lt; &quot;count=&quot; &lt;&lt; s.Count() &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; s.Reading(0) &lt;&lt; &quot; &quot; &lt;&lt; s.Reading(1) &lt;&lt; &quot;\n&quot;;
+s.Shutdown();
+std::cout &lt;&lt; &quot;calibrated after shutdown: &quot; &lt;&lt; (s.IsCalibrated() ? &quot;yes&quot; : &quot;no&quot;) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>count=2
+6 7
+calibrated after shutdown: no</pre></div></div></div><div class="why"><p>The second <code>Calibrate</code> replaces the first offset, so the offset in effect is 5, and the readings are 1 + 5 and 2 + 5. After <code>Shutdown</code> the sensor is back to its original state, including having no offset.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Sensor s;
+try {
+  s.Record(1);
+} catch (const std::runtime_error&amp;) {
+  std::cout &lt;&lt; &quot;record before start failed\n&quot;;
+}
+s.Start(2);
+s.Record(4);
+s.Record(5);
+try {
+  s.Record(6);
+} catch (const std::runtime_error&amp;) {
+  std::cout &lt;&lt; &quot;record when full failed\n&quot;;
+}
+try {
+  s.Start(9);
+} catch (const std::runtime_error&amp;) {
+  std::cout &lt;&lt; &quot;second start failed\n&quot;;
+}
+std::cout &lt;&lt; &quot;count=&quot; &lt;&lt; s.Count() &lt;&lt; &quot;\n&quot;;
+s.Shutdown();
+s.Shutdown();
+try {
+  s.Reading(0);
+} catch (const std::runtime_error&amp;) {
+  std::cout &lt;&lt; &quot;reading failed\n&quot;;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>record before start failed
+record when full failed
+second start failed
+count=2
+reading failed</pre></div></div></div><div class="why"><p>Each misuse throws and leaves the sensor unchanged: the failed <code>Record(6)</code> and the failed second <code>Start(9)</code> do not disturb the two readings already stored. Calling <code>Shutdown</code> twice in a row must be harmless, and afterwards no readings remain, so <code>Reading(0)</code> throws.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>-1,000,000 &lt;= offset, raw &lt;= 1,000,000</code></li>
+<li><code>1 &lt;= capacity &lt;= 1,000</code> for every <code>Start</code> call that is expected to succeed.</li>
+<li>Use <code>new</code> and <code>delete</code> for the offset and <code>new[]</code> and <code>delete[]</code> for the log. Do not use <code>std::vector</code> or any other container.</li>
+<li>If <code>Start</code> is called while a log exists and also with <code>capacity &lt;= 0</code>, throw <code>std::runtime_error</code> (either condition is enough).</li>
+<li>Every <code>Sensor</code> the driver creates is shut down before the program ends, so no block may be left allocated after <code>Shutdown</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="39-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Keep the invariant that each pointer is either <code>nullptr</code> or points to a live block. Then <code>Shutdown</code> needs no <code>if</code> statements at all, because <code>delete</code> and <code>delete[]</code> on a null pointer do nothing, but it must reset both pointers to <code>nullptr</code> afterwards so that a second <code>Shutdown</code>, or a later <code>Start</code>, starts from a clean slate. Check every error condition before you change any member.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Sensor</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Calibrate</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">offset</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="nf">IsCalibrated</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Start</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">capacity</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Record</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">raw</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Reading</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Count</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Shutdown</span><span class="p">();</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">offset_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">readings_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">capacity_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Sensor::Calibrate</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">offset</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">offset_</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">offset_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="n">offset</span><span class="p">};</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">*</span><span class="n">offset_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">offset</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">Sensor::IsCalibrated</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">offset_</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Sensor::Start</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">readings_</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"cannot start"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">readings_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">capacity</span><span class="p">]{};</span>
+<span class="w">  </span><span class="n">capacity_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">capacity</span><span class="p">;</span>
+<span class="w">  </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Sensor::Record</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">raw</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">readings_</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">count_</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">capacity_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"cannot record"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">offset</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">offset_</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="o">*</span><span class="n">offset_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">readings_</span><span class="p">[</span><span class="n">count_</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">raw</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">offset</span><span class="p">;</span>
+<span class="w">  </span><span class="n">count_</span><span class="o">++</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Sensor::Reading</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">index</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">index</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">count_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"bad index"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">readings_</span><span class="p">[</span><span class="n">index</span><span class="p">];</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Sensor::Count</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Sensor::Shutdown</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">offset_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">offset_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">readings_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">readings_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">capacity_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The offset is a single object, so it is created with <code>new int{...}</code> and released with plain <code>delete</code>; the log is an array, so it is created with <code>new int[capacity]{}</code> and released with <code>delete[]</code>. <code>Calibrate</code> reuses the existing block when there is one, which keeps at most one offset block alive. Each error check comes before any member is modified, which is why a failed <code>Record</code> or <code>Start</code> leaves the sensor exactly as it was. Resetting the pointers to <code>nullptr</code> in <code>Shutdown</code> is what makes the second call harmless and lets <code>Start</code> work again.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="39-allocation-of-memory-to-variables-on-the-stack.html"><span>Previous</span><strong>Allocation of memory to variables on the stack</strong></a><a class="next" href="41-dynamic-allocation-of-objects-on-the-free-store-continued.html"><span>Next lesson</span><strong>Dynamic allocation of objects on the free store, continued</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/39.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

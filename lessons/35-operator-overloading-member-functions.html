@@ -1,0 +1,843 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Operator overloading: member functions · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="34">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#operators-that-modify" data-marks=""><span>Operators that modify</span></a></li><li><a href="#the-implicit-this-parameter" data-marks="q:34.param-count"><span>The implicit this parameter</span></a></li><li><a href="#compound-assignment" data-marks="q:34.other-private q:34.copy-return c:34.fix-chain"><span>Compound assignment</span></a></li><li><a href="#increment-and-decrement" data-marks="q:34.pre-post q:34.late-save"><span>Increment and decrement</span></a></li><li><a href="#subscript-operator" data-marks="q:34.subscript-ref q:34.const-overload"><span>Subscript operator</span></a></li><li><a href="#stream-insertion" data-marks="q:34.why-not-member q:34.missing-return-stream q:34.stream-signature c:34.print-time"><span>Stream insertion</span></a></li><li><a href="#member-or-non-member" data-marks="q:34.choose-form"><span>Member or non-member</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:34.r-plus-by-value q:34.r-self-add q:34.r-dangling q:34.r-member-stream"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="34-1"><span>Season Records</span></a></li><li><a href="#problem-2" data-pmark="34-2"><span>Day of the Week</span></a></li><li><a href="#problem-3" data-pmark="34-3"><span>Latest Reading</span></a></li><li><a href="#problem-4" data-pmark="34-4"><span>Pantry Inventory</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 7, lesson 35 of 76</p>
+      <h1>Operator overloading: member functions</h1>
+      <p class="lede">Operators that modify an object, such as +=, ++, and [], belong inside the class as member functions, while &lt;&lt; must stay outside it so the stream can be its left operand.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="operators-that-modify">Operators that modify</h2>
+<p>Every operator in the last lesson was a non-member function, and every one of them left its operands alone: <code>==</code> returned a <code>bool</code>, <code>+</code> and <code>-</code> returned a new object. Now consider <code>+=</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">Fraction</span><span class="w"> </span><span class="nf">a</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+<span class="n">Fraction</span><span class="w"> </span><span class="nf">b</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span>
+
+<span class="n">a</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">b</span><span class="p">;</span><span class="w">   </span><span class="c1">// a should change; b should not</span></code></pre></div>
+<p>This expression is not symmetric. <code>a</code> and <code>b</code> play different roles, because <code>a</code> is the one being modified. The same is true of <code>++a</code>, <code>--a</code>, and <code>a[i] = x</code>. For these operators one particular object is the target, and the natural home for the operator is inside that object's class, as a <strong>member function</strong>.</p>
+<p>You could still write <code>+=</code> as a non-member, <code>Fraction&amp; operator+=(Fraction&amp; lhs, const Fraction&amp; rhs)</code>, and the language would accept it. But <code>Fraction</code> only offers getters, so a non-member has no way to store the new numerator. A member function can read and write the private data directly, and its place inside the class declaration tells every reader that this operator changes the object it belongs to.</p>
+<p>This lesson covers compound assignment, increment and decrement, subscripting, and the one operator that looks like a candidate for membership but cannot be one: stream insertion with <code>&lt;&lt;</code>.</p>
+<h2 id="the-implicit-this-parameter">The implicit this parameter</h2>
+<p>When you call an ordinary member function, the object before the dot is passed along invisibly. Inside the function that object is reached through the pointer <code>this</code>, and a bare name like <code>numerator_</code> means <code>this-&gt;numerator_</code>. Member operators work the same way. The object on the <strong>left</strong> of the operator is the invoking object:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">a</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">b</span><span class="w">          </span><span class="c1">// operator syntax</span>
+<span class="n">a</span><span class="p">.</span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="c1">// the same thing, written as a member function call</span></code></pre></div>
+<p>Here <code>a</code> arrives through <code>this</code>, and <code>b</code> is the one explicit argument. So a member operator has <strong>one fewer explicit parameter</strong> than the non-member version of the same operator:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Operator form</th>
+<th>Non-member parameters</th>
+<th>Member parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Binary, such as <code>a += b</code></td>
+<td>2: <code>(lhs, rhs)</code></td>
+<td>1: <code>(rhs)</code>, and the left operand is <code>*this</code></td>
+</tr>
+<tr>
+<td>Unary, such as <code>-a</code> or <code>++a</code></td>
+<td>1: <code>(operand)</code></td>
+<td>0, and the operand is <code>*this</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>In declaration form, the difference looks like this:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// Non-member: two explicit parameters.</span>
+<span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">lhs</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+
+<span class="c1">// Member: one explicit parameter; the invoking object is implicit.</span>
+<span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Fraction</span><span class="o">::</span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span></code></pre></div>
+<p>Do not copy the non-member parameter list into a member. A member <code>operator+=</code> declared with two explicit parameters is rejected, because together with the implicit left operand it would have three operands: <code>error: overloaded 'operator+=' must be a binary operator (has 3 parameters)</code>.</p>
+<section class="deck" data-deck="34.param-count" aria-label="Check yourself"></section>
+<h2 id="compound-assignment">Compound assignment</h2>
+<p>Declare the operator inside the class like any other member function and define it with the <code>Fraction::</code> prefix:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Fraction</span><span class="o">::</span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">numerator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">numerator_</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">denominator_</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">numerator_</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">denominator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">denominator_</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">denominator_</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Two details are worth a careful look.</p>
+<p><strong>Access to the other object's private data.</strong> The function reads <code>rhs.numerator_</code> and <code>rhs.denominator_</code> directly, with no getters. Access control in C++ applies per class, not per object. A member function of <code>Fraction</code> may touch the private members of any <code>Fraction</code>, not only the one it was called on. The non-member <code>operator+</code> from the last lesson had to use <code>GetNumerator()</code> instead, and that is the practical difference between member and non-member.</p>
+<p><strong>Returning <code>*this</code>.</strong> The function ends with <code>return *this;</code> and its return type is <code>Fraction&amp;</code>. Since <code>this</code> is a pointer to the invoking object, <code>*this</code> is the object itself, and returning it by reference hands the caller the same object, not a copy. This makes <code>+=</code> usable inside a larger expression, and you have been relying on the same idea already: <code>std::cout &lt;&lt; "x = " &lt;&lt; x</code> works because each <code>&lt;&lt;</code> returns a reference to the stream, which becomes the left operand of the next <code>&lt;&lt;</code>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Fraction</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">numerator</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">denominator</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">numerator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">numerator</span><span class="p">;</span>
+<span class="w">    </span><span class="n">denominator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">denominator</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetNumerator</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">numerator_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetDenominator</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">numerator_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Fraction</span><span class="o">::</span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">numerator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">numerator_</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">denominator_</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">numerator_</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">denominator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">denominator_</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">denominator_</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="n">Print</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">f</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">f</span><span class="p">.</span><span class="n">GetNumerator</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"/"</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">f</span><span class="p">.</span><span class="n">GetDenominator</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="nf">a</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="nf">b</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span>
+<span class="w">  </span><span class="n">a</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a = "</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"b = "</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">b</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="nf">a2</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+<span class="w">  </span><span class="n">a2</span><span class="p">.</span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="n">b</span><span class="p">);</span><span class="w">   </span><span class="c1">// exactly what "a2 += b" means</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a2 = "</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">a2</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="nf">x</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="nf">y</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="nf">z</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+<span class="w">  </span><span class="n">x</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">z</span><span class="p">;</span><span class="w">        </span><span class="c1">// x.operator+=(y.operator+=(z))</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"x = "</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">x</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"y = "</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">y</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>a = 6/8
+b = 1/2
+a2 = 6/8
+x = 48/64
+y = 8/16</pre></div>
+<p><code>a</code> becomes <code>6/8</code> and <code>b</code> is untouched. The explicit call <code>a2.operator+=(b)</code> gives the same result as <code>a2 += b</code>, because the second is just a nicer spelling of the first. In the chain, <code>+=</code> groups from the right, so <code>y += z</code> runs first. It changes <code>y</code> to <code>8/16</code> and returns a reference to <code>y</code>, and that reference is the argument of <code>x += (...)</code>. Then <code>x</code> becomes 1/4 + 8/16, which is <code>48/64</code>, or 3/4. If <code>operator+=</code> returned <code>void</code>, there would be nothing to pass to the outer call, and the chain would not compile.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: returning a copy instead of a reference</p>
+<p>Return type <code>Fraction</code> (without <code>&amp;</code>) still compiles, but every chained use then modifies a temporary copy:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Score</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">Score</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span><span class="w">   </span><span class="c1">// the object itself</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Score</span><span class="w"> </span><span class="k">operator</span><span class="o">-=</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">-=</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span><span class="w">   </span><span class="c1">// a copy of the object: a bug</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Score</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">10</span><span class="p">};</span>
+<span class="w">  </span><span class="p">(</span><span class="n">s</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="mi">5</span><span class="p">)</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"s = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">s</span><span class="p">.</span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">Score</span><span class="w"> </span><span class="n">t</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">10</span><span class="p">};</span>
+<span class="w">  </span><span class="p">(</span><span class="n">t</span><span class="w"> </span><span class="o">-=</span><span class="w"> </span><span class="mi">5</span><span class="p">)</span><span class="w"> </span><span class="o">-=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"t = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">t</span><span class="p">.</span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>s = 20
+t = 5</pre></div>
+<p>Both <code>s</code> and <code>t</code> should have changed by 10, as they would for plain <code>int</code>s. <code>s</code> did. In <code>t</code>, the second <code>-=</code> was applied to the copy returned by the first, so <code>t</code> lost only 5. Every compound assignment operator (<code>+=</code>, <code>-=</code>, <code>*=</code>, and the rest) should return <code>*this</code> by reference.</p>
+</div>
+<section class="deck" data-deck="34.other-private 34.copy-return" aria-label="Check yourself"></section><section class="exercise" id="ex-fix-chain" data-exercise="34.fix-chain" aria-label="Exercise"></section>
+<h2 id="increment-and-decrement">Increment and decrement</h2>
+<p>For an <code>int i</code>, <code>++i</code> is the <strong>prefix</strong> form: it increments <code>i</code> and evaluates to the new value. <code>i++</code> is the <strong>postfix</strong> form: it increments <code>i</code> but evaluates to the old value. Your own types can support both, but there is a puzzle: both are spelled <code>operator++</code>. C++ settles it with a convention. The postfix version takes one extra parameter of type <code>int</code>. The value is never used; it exists only to give the two functions different signatures.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">++</span><span class="p">();</span><span class="w">     </span><span class="c1">// prefix: no extra parameter</span>
+<span class="n">Fraction</span><span class="w"> </span><span class="k">operator</span><span class="o">++</span><span class="p">(</span><span class="kt">int</span><span class="p">);</span><span class="w">   </span><span class="c1">// postfix: dummy int parameter</span></code></pre></div>
+<p>For <code>Fraction</code>, "increment" will mean "add 1". Since 1 equals <code>denominator_/denominator_</code>, that means adding <code>denominator_</code> to <code>numerator_</code>: incrementing 3/4 gives 7/4.</p>
+<p>The prefix version changes the object and returns a reference to it, like compound assignment. The postfix version must return the state from <strong>before</strong> the change, so it saves a copy, changes the object, and returns the copy:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Fraction</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">numerator</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">denominator</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">numerator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">numerator</span><span class="p">;</span>
+<span class="w">    </span><span class="n">denominator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">denominator</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetNumerator</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">numerator_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetDenominator</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">++</span><span class="p">();</span><span class="w">     </span><span class="c1">// prefix</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="k">operator</span><span class="o">++</span><span class="p">(</span><span class="kt">int</span><span class="p">);</span><span class="w">   </span><span class="c1">// postfix</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">numerator_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Fraction</span><span class="o">::</span><span class="k">operator</span><span class="o">++</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">numerator_</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">Fraction</span><span class="w"> </span><span class="n">Fraction</span><span class="o">::</span><span class="k">operator</span><span class="o">++</span><span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="n">old</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span><span class="w">        </span><span class="c1">// save the current state</span>
+<span class="w">  </span><span class="n">numerator_</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span><span class="w">  </span><span class="c1">// change the object</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">old</span><span class="p">;</span><span class="w">                  </span><span class="c1">// hand back the saved state</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="n">Print</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">f</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">f</span><span class="p">.</span><span class="n">GetNumerator</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"/"</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">f</span><span class="p">.</span><span class="n">GetDenominator</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="nf">f</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">++</span><span class="n">f</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a = "</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"f = "</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">f</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">f</span><span class="o">++</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"b = "</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">b</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"f = "</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">f</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>a = 7/4
+f = 7/4
+b = 7/4
+f = 11/4</pre></div>
+<p><code>++f</code> incremented first and then copied the new value 7/4 into <code>a</code>. <code>f++</code> copied the current value 7/4 into <code>b</code> and then incremented, leaving <code>f</code> at 11/4. The definition of the postfix version leaves its <code>int</code> parameter unnamed, which tells the compiler you know it is unused and avoids an "unused parameter" warning.</p>
+<p>Decrement works the same way: <code>operator--()</code> takes no extra parameter and returns by reference, and <code>operator--(int)</code> takes the dummy <code>int</code> and returns by value.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: returning the saved copy by reference</p>
+<p>The postfix version must return by value. A local variable is destroyed when the function returns, so a reference to it dangles:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Fraction</span><span class="o">::</span><span class="k">operator</span><span class="o">++</span><span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">   </span><span class="c1">// wrong</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="n">old</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="n">numerator_</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">old</span><span class="p">;</span><span class="w">   </span><span class="c1">// reference to a variable that no longer exists</span>
+<span class="p">}</span></code></pre></div>
+<p>The compiler warns about this ("reference to stack memory associated with local variable returned"). Treat that warning as a bug.</p>
+</div>
+<p>Because the postfix form makes a copy, prefer <code>++x</code> over <code>x++</code> when you do not need the old value. For an <code>int</code> the difference is invisible, but for a bigger type the copy is wasted work.</p>
+<section class="deck" data-deck="34.pre-post 34.late-save" aria-label="Check yourself"></section>
+<h2 id="subscript-operator">Subscript operator</h2>
+<p>The subscript operator <code>[]</code> is another operator that the language requires to be a member function. <code>board[1]</code> is always <code>board.operator[](1)</code>. It is most useful when it returns a <strong>reference</strong> to an element, because a reference lets the caller both read and write:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">board</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">25</span><span class="p">;</span><span class="w">       </span><span class="c1">// writes through the returned reference</span>
+<span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">board</span><span class="p">[</span><span class="mi">1</span><span class="p">];</span><span class="w">    </span><span class="c1">// reads</span></code></pre></div>
+<p>You normally provide two versions. A non-const object gets a version that returns <code>int&amp;</code>; a <code>const</code> object gets one that returns <code>const int&amp;</code>. Both are member functions with the same name and parameters, and they differ only in the trailing <code>const</code>, which is part of a member function's signature. The compiler calls the plain version on a non-const object and the <code>const</code> version on a <code>const</code> object (or through a <code>const</code> reference), so a read-only view of the object cannot be used to change it.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Scoreboard</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Scoreboard</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">scores_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">scores</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">CheckIndex</span><span class="p">(</span><span class="n">index</span><span class="p">);</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">scores_</span><span class="p">[</span><span class="n">index</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">CheckIndex</span><span class="p">(</span><span class="n">index</span><span class="p">);</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">scores_</span><span class="p">[</span><span class="n">index</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">CheckIndex</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">index</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">index</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">scores_</span><span class="p">.</span><span class="n">size</span><span class="p">()))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"index out of range"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">scores_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Scoreboard</span><span class="w"> </span><span class="n">board</span><span class="p">({</span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="mi">20</span><span class="p">,</span><span class="w"> </span><span class="mi">30</span><span class="p">});</span>
+
+<span class="w">  </span><span class="n">board</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">25</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">board</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">board</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">board</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">Scoreboard</span><span class="o">&amp;</span><span class="w"> </span><span class="n">view</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">board</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">view</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">board</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"caught: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>10 25 30
+25
+caught: index out of range</pre></div>
+<p>Both overloads check the index first and throw <code>std::out_of_range</code> instead of letting <code>std::vector</code> read outside its storage. <code>board[1] = 25</code> calls the non-const version and writes through the reference. <code>view[1]</code> calls the <code>const</code> version, which returns a <code>const int&amp;</code>, so reading works and writing is refused:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">const</span><span class="w"> </span><span class="n">Scoreboard</span><span class="o">&amp;</span><span class="w"> </span><span class="n">view</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">board</span><span class="p">;</span>
+<span class="n">view</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">99</span><span class="p">;</span><span class="w">   </span><span class="c1">// error: cannot assign to return value because function 'operator[]' returns a const value</span></code></pre></div>
+<section class="deck" data-deck="34.subscript-ref 34.const-overload" aria-label="Check yourself"></section>
+<h2 id="stream-insertion">Stream insertion</h2>
+<p>You will want almost every class to work with <code>std::cout</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">Fraction</span><span class="w"> </span><span class="nf">f</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+<span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">f</span><span class="p">;</span><span class="w">   </span><span class="c1">// we want this to print 3/4</span></code></pre></div>
+<p>You might expect <code>operator&lt;&lt;</code> to be a member of <code>Fraction</code>, like the operators above. It cannot be. A member operator's left operand is the invoking object, so a member <code>Fraction::operator&lt;&lt;</code> would have to be called as <code>f &lt;&lt; std::cout</code>, which is backwards. Here the left operand is <code>std::cout</code>, an <code>std::ostream</code>. Making the operator a member of <code>std::ostream</code> instead would mean editing the standard library. The fix is to make it a non-member, where the parameters can be in whatever order you need:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">&lt;&lt;</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">os</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">f</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">os</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">f</span><span class="p">.</span><span class="n">GetNumerator</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"/"</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">f</span><span class="p">.</span><span class="n">GetDenominator</span><span class="p">();</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">os</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The stream is the first parameter and is taken by non-const reference: streams cannot be copied, and inserting into a stream changes it. The <code>Fraction</code> is the second parameter, by <code>const</code> reference. Because this is a non-member, it reads the data through the getters. The body inserts whatever text you choose, and it returns the stream so a chain can continue: <code>std::cout &lt;&lt; a &lt;&lt; " + " &lt;&lt; b</code> runs <code>std::cout &lt;&lt; a</code>, which returns <code>std::cout</code>, which becomes the left operand of the next <code>&lt;&lt;</code>.</p>
+<p>Keep the output to the object itself and do not print a newline, so the caller decides what comes before and after it.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Fraction</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">numerator</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">denominator</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">numerator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">numerator</span><span class="p">;</span>
+<span class="w">    </span><span class="n">denominator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">denominator</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetNumerator</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">numerator_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetDenominator</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">numerator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">numerator_</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">denominator_</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">numerator_</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">denominator_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">denominator_</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">denominator_</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">numerator_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">denominator_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Fraction</span><span class="w"> </span><span class="k">operator</span><span class="o">+</span><span class="p">(</span><span class="n">Fraction</span><span class="w"> </span><span class="n">lhs</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">lhs</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">rhs</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">lhs</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">&lt;&lt;</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">os</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">f</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">os</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">f</span><span class="p">.</span><span class="n">GetNumerator</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"/"</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">f</span><span class="p">.</span><span class="n">GetDenominator</span><span class="p">();</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">os</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="nf">a</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Fraction</span><span class="w"> </span><span class="nf">b</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" + "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a is still "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a += b gives "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a is now "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>1/2 + 3/4 = 10/8
+a is still 1/2
+a += b gives 10/8
+a is now 10/8</pre></div>
+<p>This program also shows the two lessons working together. The member <code>+=</code> changes <code>a</code>. The non-member <code>+</code> is written in terms of it: its first parameter is taken <strong>by value</strong>, so <code>lhs</code> is a private copy that <code>+=</code> can modify freely, and the caller's <code>a</code> stays unchanged. And because <code>+=</code> returns a reference to the object, <code>(a += b)</code> can be printed directly.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: breaking the chain</p>
+<p>If <code>operator&lt;&lt;</code> returns <code>void</code> (or forgets to return <code>os</code>), the first <code>&lt;&lt;</code> works and the second has nothing to attach to:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="k">operator</span><span class="o">&lt;&lt;</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">os</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Fraction</span><span class="o">&amp;</span><span class="w"> </span><span class="n">f</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">os</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">f</span><span class="p">.</span><span class="n">GetNumerator</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"/"</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">f</span><span class="p">.</span><span class="n">GetDenominator</span><span class="p">();</span>
+<span class="p">}</span>
+
+<span class="c1">// std::cout &lt;&lt; a &lt;&lt; " and " &lt;&lt; b;   // error</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>error: invalid operands to binary expression ('void' and 'const char[6]')</code></pre></div>
+<p>Making it a member by mistake fails differently. With <code>std::ostream&amp; operator&lt;&lt;(std::ostream&amp; os) const</code> inside <code>Fraction</code>, the call <code>std::cout &lt;&lt; f</code> does not compile, and only the backwards <code>f &lt;&lt; std::cout</code> does.</p>
+</div>
+<section class="deck" data-deck="34.why-not-member 34.missing-return-stream 34.stream-signature" aria-label="Check yourself"></section><section class="exercise" id="ex-print-time" data-exercise="34.print-time" aria-label="Exercise"></section>
+<h2 id="member-or-non-member">Member or non-member</h2>
+<p>The central question is whether the operator modifies one of its operands. These guidelines cover nearly every case:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Situation</th>
+<th>Define it as</th>
+<th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The language requires it</td>
+<td>Member</td>
+<td><code>=</code>, <code>[]</code>, <code>()</code>, <code>-&gt;</code></td>
+</tr>
+<tr>
+<td>It modifies its left operand</td>
+<td>Member</td>
+<td><code>+=</code>, <code>-=</code>, <code>*=</code>, <code>++</code>, <code>--</code></td>
+</tr>
+<tr>
+<td>It is symmetric: no operand changes</td>
+<td>Non-member</td>
+<td><code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>+</code>, <code>-</code></td>
+</tr>
+<tr>
+<td>The left operand is not your class</td>
+<td>Non-member</td>
+<td><code>&lt;&lt;</code> with a stream on the left, <code>3 * p</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>The first row needs one note. Assignment <code>=</code> is one of the operators that must be a member, and you will meet it later in the course, when classes manage memory themselves. For now the compiler provides a working <code>=</code> for the classes you write. A final remark for later: C++20 adds a three-way comparison operator <code>&lt;=&gt;</code>, which can generate all the relational operators from one function. It is the subject of a subsequent lesson.</p>
+<section class="deck" data-deck="34.choose-form" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>A <strong>member</strong> operator receives its left operand through <code>this</code>, so it has one fewer explicit parameter than the non-member form. <code>a += b</code> is <code>a.operator+=(b)</code>.</li>
+<li>A member function can access the private members of any object of its class, including the right-hand operand, so <code>+=</code> can read <code>rhs.numerator_</code> directly.</li>
+<li>Compound assignment operators change <code>*this</code> and <strong>return <code>*this</code> by reference</strong>, so that <code>a += b += c</code> and <code>(a += b) += c</code> work and modify the right object.</li>
+<li>Prefix <code>++</code> and <code>--</code> take no extra parameter and return a reference to the changed object. Postfix versions take an unused <code>int</code> parameter and return the <strong>old value by value</strong>.</li>
+<li>Never return a reference to a local variable. Prefer prefix increment when the old value is not needed.</li>
+<li><code>operator[]</code> must be a member. Return a reference so the caller can write, and provide both a non-const and a <code>const</code> overload. Check the index and throw <code>std::out_of_range</code>.</li>
+<li><code>operator&lt;&lt;</code> cannot be a member, because its left operand is the stream. Write it as a non-member taking <code>std::ostream&amp;</code> and <code>const T&amp;</code>, use getters, and return the stream.</li>
+<li>Operators that must be members: <code>=</code>, <code>[]</code>, <code>()</code>, <code>-&gt;</code>. Operators that modify the left operand should be members. Symmetric operators and operators with a non-class left operand should be non-members.</li>
+<li>A non-member <code>+</code> is easy to write in terms of <code>+=</code>: copy the left operand, apply <code>+=</code>, return the copy.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="34.r-plus-by-value 34.r-self-add 34.r-dangling 34.r-member-stream"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="34-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Season Records</h3>
+    <label class="solved"><input type="checkbox" data-solved="34-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A league tracks each team's season record as a win count and a loss count. Two operations are needed:</p>
+<ul>
+<li><code>record += other</code> merges another record into this one by adding wins to wins and losses to losses.</li>
+<li><code>record *= times</code> projects the record over several equal seasons by multiplying both counts by <code>times</code>.</li>
+</ul>
+<p>Both change the record they are called on, so both belong inside the class as <strong>member</strong> operators, and both must return the record itself by reference so they can be chained.</p>
+<p>Your file starts with this class. Write the two member functions below it, using <code>Tally::</code> in the definitions.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Tally</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Tally</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">wins</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">losses</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">wins_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">wins</span><span class="p">;</span>
+<span class="w">    </span><span class="n">losses_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">losses</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetWins</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">wins_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetLosses</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">losses_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">*=</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">times</span><span class="p">);</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">wins_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">losses_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>rhs</code>: the record to add into the one on the left of <code>+=</code>. It is never modified.</li>
+<li><code>times</code>: the factor to multiply both counts by.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Each operator updates the left-hand object and returns a reference to it. The examples print <code>wins-losses</code> for the records involved.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Tally a(3, 1);
+Tally b(2, 4);
+a += b;
+std::cout &lt;&lt; a.GetWins() &lt;&lt; &quot;-&quot; &lt;&lt; a.GetLosses() &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; b.GetWins() &lt;&lt; &quot;-&quot; &lt;&lt; b.GetLosses() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>5-5
+2-4</pre></div></div></div><div class="why"><p><code>a</code> absorbs <code>b</code>: 3 + 2 wins and 1 + 4 losses. <code>b</code> is only read, so it keeps 2-4.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Tally a(1, 2);
+Tally b(4, 0);
+(a += b) *= 3;
+std::cout &lt;&lt; a.GetWins() &lt;&lt; &quot;-&quot; &lt;&lt; a.GetLosses() &lt;&lt; &quot;\n&quot;;
+a *= 0;
+std::cout &lt;&lt; a.GetWins() &lt;&lt; &quot;-&quot; &lt;&lt; a.GetLosses() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>15-6
+0-0</pre></div></div></div><div class="why"><p><code>a += b</code> makes <code>a</code> 5-2 and returns <code>a</code> itself, so <code>*= 3</code> then triples <code>a</code>'s own counts to 15-6. Multiplying by 0 wipes the record.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= wins, losses &lt;= 10,000</code> and <code>0 &lt;= times &lt;= 1,000</code> for every call, so all results fit in an <code>int</code>.</li>
+<li>Both operators are member functions. Their return type is <code>Tally&amp;</code>.</li>
+<li><code>operator+=</code> must not modify <code>rhs</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="34-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>A member function can use <code>wins_</code> and <code>losses_</code> directly, and it can also read <code>rhs.wins_</code> and <code>rhs.losses_</code> because <code>rhs</code> is a <code>Tally</code> too. Both functions end with <code>return *this;</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Tally</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Tally</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">wins</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">losses</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">wins_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">wins</span><span class="p">;</span>
+<span class="w">    </span><span class="n">losses_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">losses</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetWins</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">wins_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetLosses</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">losses_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">*=</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">times</span><span class="p">);</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">wins_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">losses_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Tally</span><span class="o">::</span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">wins_</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">wins_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">losses_</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">losses_</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Tally</span><span class="o">::</span><span class="k">operator</span><span class="o">*=</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">times</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">wins_</span><span class="w"> </span><span class="o">*=</span><span class="w"> </span><span class="n">times</span><span class="p">;</span>
+<span class="w">  </span><span class="n">losses_</span><span class="w"> </span><span class="o">*=</span><span class="w"> </span><span class="n">times</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Inside a member function, <code>wins_</code> means the invoking object's <code>wins_</code>, and <code>rhs.wins_</code> is allowed because access control is per class. Returning <code>*this</code> by reference is what makes <code>(a += b) *= 3</code> modify <code>a</code>; if the return type were <code>Tally</code>, the <code>*= 3</code> would be applied to a temporary copy and <code>a</code> would stay at 5-2.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="34-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Day of the Week</h3>
+    <label class="solved"><input type="checkbox" data-solved="34-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A calendar widget stores the current weekday as a number from 0 (Monday) to 6 (Sunday). Stepping to the next day or the previous day should wrap around the week: the day after Sunday is Monday, and the day before Monday is Sunday.</p>
+<p>Your file starts with this class. Write the four increment and decrement operators as <strong>member</strong> functions, and the stream insertion operator as a <strong>non-member</strong> function.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Weekday</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Weekday</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">index_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">index</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetIndex</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">index_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Weekday</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">++</span><span class="p">();</span><span class="w">     </span><span class="c1">// prefix:  move to the next day, return the new day</span>
+<span class="w">  </span><span class="n">Weekday</span><span class="w"> </span><span class="k">operator</span><span class="o">++</span><span class="p">(</span><span class="kt">int</span><span class="p">);</span><span class="w">   </span><span class="c1">// postfix: move to the next day, return the old day</span>
+<span class="w">  </span><span class="n">Weekday</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">--</span><span class="p">();</span><span class="w">     </span><span class="c1">// prefix:  move to the previous day, return the new day</span>
+<span class="w">  </span><span class="n">Weekday</span><span class="w"> </span><span class="k">operator</span><span class="o">--</span><span class="p">(</span><span class="kt">int</span><span class="p">);</span><span class="w">   </span><span class="c1">// postfix: move to the previous day, return the old day</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">index_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">&lt;&lt;</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">os</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Weekday</span><span class="o">&amp;</span><span class="w"> </span><span class="n">day</span><span class="p">);</span></code></pre></div>
+<p><code>operator&lt;&lt;</code> writes the three-letter name of the day, with no spaces and no newline: <code>Mon</code>, <code>Tue</code>, <code>Wed</code>, <code>Thu</code>, <code>Fri</code>, <code>Sat</code>, <code>Sun</code> for indexes 0 through 6.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>The <code>Weekday</code> constructor receives an index from 0 to 6.</li>
+<li><code>operator&lt;&lt;</code> receives the stream and the day to print.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The operators change or print a <code>Weekday</code> as described. The examples print the days with <code>std::cout</code>, separated by spaces.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Weekday d(5);
+Weekday before = d++;
+std::cout &lt;&lt; before &lt;&lt; &quot; &quot; &lt;&lt; d &lt;&lt; &quot;\n&quot;;
+Weekday after = ++d;
+std::cout &lt;&lt; after &lt;&lt; &quot; &quot; &lt;&lt; d &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Sat Sun
+Mon Mon</pre></div></div></div><div class="why"><p><code>d</code> starts on Saturday. <code>d++</code> returns the old value (Saturday) and leaves <code>d</code> on Sunday. <code>++d</code> then wraps from Sunday to Monday and returns the new value, so both <code>after</code> and <code>d</code> are Monday.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Weekday d(0);
+--d;
+std::cout &lt;&lt; d &lt;&lt; &quot;\n&quot;;
+Weekday old = d--;
+std::cout &lt;&lt; old &lt;&lt; &quot; &quot; &lt;&lt; d &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Sun
+Sun Sat</pre></div></div></div><div class="why"><p><code>--d</code> on Monday wraps back to Sunday. <code>d--</code> then returns the old value (Sunday) and moves <code>d</code> to Saturday.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The index is always between 0 and 6 inclusive, before and after every operation.</li>
+<li>The increment and decrement operators are member functions; <code>operator&lt;&lt;</code> is a non-member function that uses <code>GetIndex()</code>.</li>
+<li>Prefix versions return <code>Weekday&amp;</code> (a reference to the object itself). Postfix versions return a <code>Weekday</code> by value and take an unused <code>int</code> parameter.</li>
+<li><code>operator&lt;&lt;</code> must return the stream it was given, so that <code>std::cout &lt;&lt; a &lt;&lt; " " &lt;&lt; b</code> works.</li>
+</ul></div>
+  <div class="vs" data-vs="34-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Use the remainder operator to wrap: moving forward is <code>(index_ + 1) % 7</code>. For moving backward, add 6 instead of subtracting 1, so the value never goes negative. Write the prefix versions first; each postfix version can copy <code>*this</code>, call the prefix version, and return the copy. For the names, put the seven strings in a <code>std::vector&lt;std::string&gt;</code> and index it.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Weekday</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Weekday</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">index_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">index</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetIndex</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">index_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Weekday</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">++</span><span class="p">();</span>
+<span class="w">  </span><span class="n">Weekday</span><span class="w"> </span><span class="k">operator</span><span class="o">++</span><span class="p">(</span><span class="kt">int</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Weekday</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">--</span><span class="p">();</span>
+<span class="w">  </span><span class="n">Weekday</span><span class="w"> </span><span class="k">operator</span><span class="o">--</span><span class="p">(</span><span class="kt">int</span><span class="p">);</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">index_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Weekday</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Weekday</span><span class="o">::</span><span class="k">operator</span><span class="o">++</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">index_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">index_</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">7</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">Weekday</span><span class="w"> </span><span class="n">Weekday</span><span class="o">::</span><span class="k">operator</span><span class="o">++</span><span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Weekday</span><span class="w"> </span><span class="n">old</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="o">++</span><span class="p">(</span><span class="o">*</span><span class="k">this</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">old</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">Weekday</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Weekday</span><span class="o">::</span><span class="k">operator</span><span class="o">--</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">index_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">index_</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">6</span><span class="p">)</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">7</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">Weekday</span><span class="w"> </span><span class="n">Weekday</span><span class="o">::</span><span class="k">operator</span><span class="o">--</span><span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Weekday</span><span class="w"> </span><span class="n">old</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="o">--</span><span class="p">(</span><span class="o">*</span><span class="k">this</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">old</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">&lt;&lt;</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">os</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Weekday</span><span class="o">&amp;</span><span class="w"> </span><span class="n">day</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">names</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="s">"Mon"</span><span class="p">,</span><span class="w"> </span><span class="s">"Tue"</span><span class="p">,</span><span class="w"> </span><span class="s">"Wed"</span><span class="p">,</span><span class="w"> </span><span class="s">"Thu"</span><span class="p">,</span>
+<span class="w">                                          </span><span class="s">"Fri"</span><span class="p">,</span><span class="w"> </span><span class="s">"Sat"</span><span class="p">,</span><span class="w"> </span><span class="s">"Sun"</span><span class="p">};</span>
+<span class="w">  </span><span class="n">os</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">names</span><span class="p">[</span><span class="n">day</span><span class="p">.</span><span class="n">GetIndex</span><span class="p">()];</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">os</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Adding 6 modulo 7 is the same as subtracting 1 modulo 7, but it never produces a negative number, which would make <code>%</code> return a negative remainder and index outside the vector. The postfix operators save a copy, reuse the prefix operator to do the change, and return the copy by value. <code>operator&lt;&lt;</code> cannot be a member because the stream is on the left, so it reads the index through the getter and returns <code>os</code> to keep chains working.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="34-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Latest Reading</h3>
+    <label class="solved"><input type="checkbox" data-solved="34-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A sensor log keeps its readings in the order they arrived. Reading a log by position is awkward when you usually want the newest value, so the log supports <strong>negative indexes</strong> that count from the end, as in some other languages: <code>readings[0]</code> is the oldest reading, <code>readings[-1]</code> is the newest, and <code>readings[-2]</code> is the one before that.</p>
+<p>Your file starts with this class. Write the two subscript operators below it as member functions. Both overloads are required: the non-const one lets callers change a reading, and the <code>const</code> one lets them read from a <code>const</code> log.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">ReadingLog</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">ReadingLog</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">readings</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">readings_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">readings</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">readings_</span><span class="p">.</span><span class="n">size</span><span class="p">());</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">);</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">readings_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>For a log of size <code>n</code>, valid indexes are <code>-n</code> through <code>n - 1</code>. A negative index <code>-k</code> means position <code>n - k</code>. Any other index must throw <code>std::out_of_range</code> with the message <code>"index out of range"</code>. You may add a non-member helper function if it helps.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>index</code>: the position to access. It may be negative, and it may be far outside the valid range.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The operators return a reference to the reading that <code>index</code> refers to, or throw. The examples read and write readings through the operators and print them.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;int&gt; data = {4, 8, 15, 16};
+ReadingLog readings(data);
+readings[-1] = 99;
+readings[0] += 1;
+std::cout &lt;&lt; readings[0] &lt;&lt; &quot; &quot; &lt;&lt; readings[3] &lt;&lt; &quot; &quot; &lt;&lt; readings[-4] &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>5 99 5</pre></div></div></div><div class="why"><p><code>readings[-1]</code> is the last reading, and assigning through it changes 16 to 99. <code>readings[0] += 1</code> changes the first reading from 4 to 5, which only works because the operator returns a reference. Position 3 is the last reading (99), and <code>-4</code> counts back four places from the end, landing on the first reading again (5).</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;int&gt; data = {7, 9};
+const ReadingLog readings(data);
+std::cout &lt;&lt; readings[1] &lt;&lt; &quot; &quot; &lt;&lt; readings[-2] &lt;&lt; &quot;\n&quot;;
+try {
+  std::cout &lt;&lt; readings[2] &lt;&lt; &quot;\n&quot;;
+} catch (const std::out_of_range&amp; e) {
+  std::cout &lt;&lt; &quot;std::out_of_range: &quot; &lt;&lt; e.what() &lt;&lt; &quot;\n&quot;;
+}
+try {
+  std::cout &lt;&lt; readings[-3] &lt;&lt; &quot;\n&quot;;
+} catch (const std::out_of_range&amp; e) {
+  std::cout &lt;&lt; &quot;std::out_of_range: &quot; &lt;&lt; e.what() &lt;&lt; &quot;\n&quot;;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>9 7
+std::out_of_range: index out of range
+std::out_of_range: index out of range</pre></div></div></div><div class="why"><p>Because <code>readings</code> is <code>const</code>, these calls use the <code>const</code> overload. With two readings the valid indexes are -2, -1, 0, and 1, so <code>readings[1]</code> is 9 and <code>readings[-2]</code> is 7. Index 2 is one past the end, and -3 is one before the start; both throw.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= Size() &lt;= 1,000</code>, and the log may be empty (then every index is out of range).</li>
+<li><code>index</code> can be any <code>int</code> from <code>-2,000,000,000</code> to <code>2,000,000,000</code>.</li>
+<li>Both operators are member functions, and each returns a reference (<code>int&amp;</code> or <code>const int&amp;</code>) to the element inside the log, not a copy.</li>
+<li>The exception message must be exactly <code>index out of range</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="34-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Decide whether <code>index</code> is valid first: it must be at least <code>-size</code> and less than <code>size</code>. If it is valid and negative, add <code>size</code> to it to get an ordinary position. A small helper that takes an index and a size and returns the position (or throws) lets both overloads share the logic.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">ReadingLog</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">ReadingLog</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">readings</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">readings_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">readings</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">readings_</span><span class="p">.</span><span class="n">size</span><span class="p">());</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">);</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">readings_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">ResolveIndex</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">index</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="o">-</span><span class="n">size</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">index</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"index out of range"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">index</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">index</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">size</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">index</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">ReadingLog</span><span class="o">::</span><span class="k">operator</span><span class="p">[](</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">readings_</span><span class="p">[</span><span class="n">ResolveIndex</span><span class="p">(</span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="n">Size</span><span class="p">())];</span>
+<span class="p">}</span>
+
+<span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">ReadingLog</span><span class="o">::</span><span class="k">operator</span><span class="p">[](</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">readings_</span><span class="p">[</span><span class="n">ResolveIndex</span><span class="p">(</span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="n">Size</span><span class="p">())];</span>
+<span class="p">}</span></code></pre></div>
+<p>The helper does the range check before any arithmetic, so extreme values of <code>index</code> cannot overflow, and it converts a negative index to a normal position. Both operators return <code>readings_[...]</code>, which is a reference to the stored element, so <code>readings[-1] = 99</code> writes into the log. The <code>const</code> overload returns <code>const int&amp;</code>, so a <code>const ReadingLog</code> can be read but not modified.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="34-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Pantry Inventory</h3>
+    <label class="solved"><input type="checkbox" data-solved="34-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A pantry app keeps a count for each named item. The class below stores the counts in a <code>std::map</code> so items are always kept in alphabetical order. Make it pleasant to use:</p>
+<ul>
+<li><code>inventory["flour"]</code> gives the count of an item. On a non-const inventory it returns a reference, so <code>inventory["flour"] = 3</code> and <code>inventory["flour"] += 2</code> work, and asking for an item that is not stored <strong>creates</strong> it with count 0.</li>
+<li>On a <code>const</code> inventory, <code>inventory["flour"]</code> returns the count by value, returns 0 for an item that is not stored, and never adds anything.</li>
+<li><code>a += b</code> adds every count in <code>b</code> into <code>a</code>, creating items that <code>a</code> did not have.</li>
+<li><code>a + b</code> is a new inventory holding the combined counts. Neither <code>a</code> nor <code>b</code> changes.</li>
+<li><code>std::cout &lt;&lt; inventory</code> prints <code>{item: count, item: count}</code> in alphabetical order, or <code>{}</code> if nothing is stored. Items whose count is 0 are printed like any other.</li>
+</ul>
+<p>The subscript operators and <code>+=</code> are members, because they work on one particular inventory. <code>+</code> and <code>&lt;&lt;</code> are non-members: <code>+</code> changes neither operand, and <code>&lt;&lt;</code> has the stream on its left. Your file starts with this class. Write the definitions below it.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Inventory</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">item</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">item</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Inventory</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Inventory</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">GetItems</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">items_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">items_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Inventory</span><span class="w"> </span><span class="k">operator</span><span class="o">+</span><span class="p">(</span><span class="n">Inventory</span><span class="w"> </span><span class="n">lhs</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Inventory</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+<span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">&lt;&lt;</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">os</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Inventory</span><span class="o">&amp;</span><span class="w"> </span><span class="n">inventory</span><span class="p">);</span></code></pre></div></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>item</code>: the name of an item. Any string is allowed.</li>
+<li><code>rhs</code>, <code>lhs</code>: the inventories to combine.</li>
+<li><code>inventory</code>: the inventory to print.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The examples print inventories with <code>std::cout &lt;&lt;</code> and print single counts as integers. The format of an inventory is <code>{apple: 7, pear: 2}</code>: braces, then <code>name: count</code> pairs separated by a comma and a space, with no trailing newline from <code>operator&lt;&lt;</code> itself.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Inventory shelf;
+std::cout &lt;&lt; shelf &lt;&lt; &quot;\n&quot;;
+shelf[&quot;apple&quot;] = 3;
+shelf[&quot;pear&quot;] += 2;
+shelf[&quot;apple&quot;] += 4;
+std::cout &lt;&lt; shelf &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; shelf[&quot;plum&quot;] &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; shelf &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>{}
+{apple: 7, pear: 2}
+0
+{apple: 7, pear: 2, plum: 0}</pre></div></div></div><div class="why"><p>A new inventory is empty and prints as <code>{}</code>. Writing through the reference creates <code>apple</code> and <code>pear</code>. Asking for <code>plum</code> on a non-const inventory creates it with count 0, so it shows up in the last line, just like <code>std::map::operator[]</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Inventory a;
+a[&quot;fig&quot;] = 5;
+a[&quot;kiwi&quot;] = 1;
+Inventory b;
+b[&quot;kiwi&quot;] = 4;
+b[&quot;lime&quot;] = 2;
+Inventory total = a + b;
+std::cout &lt;&lt; total &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; a &lt;&lt; &quot;\n&quot;;
+const Inventory&amp; view = total;
+std::cout &lt;&lt; view[&quot;kiwi&quot;] &lt;&lt; &quot; &quot; &lt;&lt; view[&quot;mango&quot;] &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; view &lt;&lt; &quot;\n&quot;;
+a += a;
+std::cout &lt;&lt; a &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>{fig: 5, kiwi: 5, lime: 2}
+{fig: 5, kiwi: 1}
+5 0
+{fig: 5, kiwi: 5, lime: 2}
+{fig: 10, kiwi: 2}</pre></div></div></div><div class="why"><p><code>kiwi</code> appears in both inventories, so its counts add (1 + 4); the other items are copied over. The sum leaves <code>a</code> untouched. Through the <code>const</code> reference <code>view</code>, <code>view["mango"]</code> is 0 and <code>mango</code> is not added, so the next line is unchanged. Adding an inventory to itself doubles every count.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Counts are <code>int</code>s between 0 and 1,000,000, and no sum exceeds 2,000,000,000.</li>
+<li>At most 100 distinct items per inventory; item names have at most 20 characters.</li>
+<li><code>operator[]</code> (both versions) and <code>operator+=</code> are members. <code>operator+</code> and <code>operator&lt;&lt;</code> are non-members; they may use only the public interface (<code>GetItems()</code>, <code>operator[]</code>, <code>operator+=</code>).</li>
+<li><code>operator+=</code> returns <code>*this</code> by reference. <code>operator&lt;&lt;</code> returns the stream it received.</li>
+<li>The <code>const</code> <code>operator[]</code> must not insert an item.</li>
+</ul></div>
+  <div class="vs" data-vs="34-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The non-const <code>operator[]</code> is exactly what <code>std::map</code>'s own <code>operator[]</code> already does. For the <code>const</code> version, <code>items_.count(item)</code> tells you whether the key exists, and <code>items_.at(item)</code> reads it without inserting. For <code>+=</code>, loop over <code>rhs.GetItems()</code> or <code>rhs.items_</code> and add each count into your own map with <code>items_[name] += count</code>. Once <code>+=</code> works, <code>operator+</code> is three lines: it takes <code>lhs</code> by value, so <code>lhs</code> is already a private copy to add into.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Inventory</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">item</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">item</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Inventory</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Inventory</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">GetItems</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">items_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">items_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Inventory</span><span class="o">::</span><span class="k">operator</span><span class="p">[](</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">item</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">items_</span><span class="p">[</span><span class="n">item</span><span class="p">];</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">Inventory</span><span class="o">::</span><span class="k">operator</span><span class="p">[](</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">item</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">items_</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">item</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">items_</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">item</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="n">Inventory</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Inventory</span><span class="o">::</span><span class="k">operator</span><span class="o">+=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Inventory</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">items_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">items_</span><span class="p">[</span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="p">]</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">second</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">Inventory</span><span class="w"> </span><span class="k">operator</span><span class="o">+</span><span class="p">(</span><span class="n">Inventory</span><span class="w"> </span><span class="n">lhs</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Inventory</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">lhs</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">rhs</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">lhs</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">&lt;&lt;</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">os</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Inventory</span><span class="o">&amp;</span><span class="w"> </span><span class="n">inventory</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">os</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"{"</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">inventory</span><span class="p">.</span><span class="n">GetItems</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">first</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">os</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", "</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">os</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">second</span><span class="p">;</span>
+<span class="w">    </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">os</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"}"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">os</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The non-const subscript simply forwards to <code>std::map</code>'s, which inserts a zero-initialized entry for a missing key and returns a reference to the stored count. The <code>const</code> version cannot insert (the map is const there), so it checks first and returns 0 for a missing key. <code>+=</code> is a member because it changes the object and can read <code>rhs.items_</code> directly. When <code>rhs</code> is the same object as <code>*this</code> the loop only updates existing keys, so nothing is inserted during the iteration and every count is simply doubled. <code>operator+</code> and <code>operator&lt;&lt;</code> are non-members: <code>+</code> modifies neither operand (its <code>lhs</code> is a by-value copy), and <code>&lt;&lt;</code> has the stream on its left. <code>operator&lt;&lt;</code> leaves the stream untouched except for the text it writes, and returns it.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="34-operator-overloading-non-member-functions.html"><span>Previous</span><strong>Operator overloading: non-member functions</strong></a><a class="next" href="36-streams-and-input-validation.html"><span>Next lesson</span><strong>Streams and input validation</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/34.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

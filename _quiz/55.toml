@@ -1,0 +1,537 @@
+[[mcq]]
+id = "reverse-order"
+after = "Destructors"
+ask = '''What does this print?'''
+code = '''
+struct Tag {
+  char c;
+  ~Tag() { std::cout << c; }
+};
+
+int main() {
+  Tag x{'x'};
+  {
+    Tag y{'y'};
+  }
+  Tag z{'z'};
+  std::cout << '.';
+}
+'''
+verify = "output"
+right = ['''`y.zx`''', '''`y` dies at the inner brace, before `z` even exists. At the end of `main` the two survivors go in reverse order of construction: `z`, then `x`.''']
+wrong = [
+  ['''`.zyx`''', '''This keeps `y` alive to the end of `main`. Its own block ends first, so its destructor runs there.'''],
+  ['''`y.xz`''', '''Objects in one scope are destroyed last-built first, so `z` goes before `x`.'''],
+  ['''`.yxz`''', '''This runs every destructor after the last statement, in order of construction. Neither is how scopes end.'''],
+]
+
+[[mcq]]
+id = "pointer-scope"
+after = "When destructors run"
+ask = '''What does this print?'''
+code = '''
+struct Tag {
+  char c;
+  ~Tag() { std::cout << c; }
+};
+
+int main() {
+  {
+    Tag* p = new Tag{'p'};
+    Tag q{'q'};
+    Tag* r = new Tag{'r'};
+    delete r;
+  }
+  std::cout << '.';
+}
+'''
+verify = "output"
+right = ['''`rq.`''', '''`delete r` destroys that object at once, and `q` is destroyed at the brace. `p` going out of scope destroys nothing, so `p` is never printed.''']
+wrong = [
+  ['''`rqp.`''', '''The pointer `p` goes away, but the object it points to does not. Only `delete` would run its destructor.'''],
+  ['''`r.q`''', '''`q` is a local of the inner block, so it is destroyed before the line after the block.'''],
+  ['''`.rqp`''', '''Nothing waits for the end of `main` here: `delete` acts immediately and `q` ends with its block.'''],
+]
+
+[[mcq]]
+id = "member-order"
+after = "When destructors run"
+ask = '''What does this print?'''
+code = '''
+struct Part {
+  char c;
+  ~Part() { std::cout << c; }
+};
+
+struct Car {
+  Part engine{'e'};
+  Part wheel{'w'};
+  ~Car() { std::cout << 'C'; }
+};
+
+int main() {
+  Car car;
+}
+'''
+verify = "output"
+right = ['''`Cwe`''', '''The owner's destructor body runs first, while the members still exist. The members then go in reverse order of declaration.''']
+wrong = [
+  ['''`weC`''', '''Members are not destroyed before the body. The body may still need to use them.'''],
+  ['''`Cew`''', '''That is construction order. Destruction runs backwards: `wheel` before `engine`.'''],
+  ['''`C`''', '''Writing `~Car` does not stop the members being destroyed. That happens automatically afterwards.'''],
+]
+
+[[mcq]]
+id = "raii-shape"
+after = "RAII: acquire, then release"
+ask = '''Which class follows RAII for its array?'''
+right = ['''Constructor does `new[]`, destructor `delete[]`''', '''The array then lives exactly as long as the object, and no caller has to remember a cleanup step.''']
+wrong = [
+  ['''Constructor does `new[]`, `Close()` does `delete[]`''', '''Every caller must remember to call `Close`, and an early return or exception skips it.'''],
+  ['''`Init()` does `new[]`, destructor `delete[]`''', '''The object can exist without its resource, so every method would have to check whether `Init` ran.'''],
+  ['''Caller does `new[]`, destructor does nothing''', '''Then the class does not own the array at all, and the release is back in the caller's hands.'''],
+]
+
+[[mcq]]
+id = "default-destructor"
+after = "A class that owns an array"
+ask = '''What is wrong with this program?'''
+code = '''
+class Bag {
+ public:
+  Bag() : data_(new int[4]{}) {}
+
+ private:
+  int* data_;
+};
+
+int main() {
+  Bag bag;
+}
+'''
+verify = "leak"
+right = ['''The array is leaked''', '''The generated destructor destroys the member `data_`, which is only a pointer. Nothing ever runs `delete[]` on the block.''']
+wrong = [
+  ['''Nothing: `data_` is freed with `bag`''', '''The 8-byte pointer is freed with `bag`. What it points to is on the free store and stays there.'''],
+  ['''The array is deleted twice''', '''No `delete` appears at all, and there is only one object.'''],
+  ['''`data_` is left uninitialized''', '''The member initializer list sets it to the new array.'''],
+]
+
+[[mcq]]
+id = "throw-unwind"
+after = "Early returns and exceptions"
+ask = '''What does this print?'''
+code = '''
+struct Guard {
+  ~Guard() { std::cout << "close "; }
+};
+
+void Run() {
+  Guard g;
+  throw std::runtime_error("x");
+}
+
+int main() {
+  try {
+    Run();
+    std::cout << "ok ";
+  } catch (const std::runtime_error&) {
+    std::cout << "caught";
+  }
+}
+'''
+verify = "output"
+right = ['''`close caught`''', '''The exception leaves `Run`, so `g` is destroyed during unwinding, before the handler in `main` starts.''']
+wrong = [
+  ['''`caught close`''', '''Unwinding destroys the locals on the way to the handler, so the destructor comes first.'''],
+  ['''`caught`''', '''A throw does not skip destructors. That guarantee is what RAII relies on.'''],
+  ['''`close ok caught`''', '''The exception passes straight through the call, so the line that prints `ok` is never reached.'''],
+]
+
+[[mcq]]
+id = "ctor-throws"
+after = "Constructors that throw"
+ask = '''What does this print?'''
+code = '''
+class Job {
+ public:
+  explicit Job(int n) {
+    std::cout << "in ";
+    if (n < 0) {
+      throw n;
+    }
+  }
+  ~Job() { std::cout << "out "; }
+};
+
+int main() {
+  try {
+    Job a(1);
+    Job b(-1);
+  } catch (int) {
+    std::cout << "err";
+  }
+}
+'''
+verify = "output"
+right = ['''`in in out err`''', '''`a` was fully built, so unwinding destroys it. `b` never finished constructing, so it has no destructor call.''']
+wrong = [
+  ['''`in in out out err`''', '''The destructor of `b` does not run, because its constructor threw.'''],
+  ['''`in in err`''', '''`a` is a complete object in the scope being left, so it is destroyed before the handler.'''],
+  ['''`in in err out`''', '''`a` belongs to the `try` block, which is left before the `catch` body starts.'''],
+]
+
+[[mcq]]
+id = "validate-first"
+after = "Constructors that throw"
+ask = '''Why does this constructor leak when `n` is 0?'''
+code = '''
+class Table {
+ public:
+  explicit Table(int n) : data_(new int[10]) {
+    if (n == 0) {
+      throw std::invalid_argument("empty");
+    }
+  }
+  ~Table() { delete[] data_; }
+
+ private:
+  int* data_;
+};
+'''
+verify = "compiles"
+right = ['''The destructor never runs after the throw''', '''The array is already acquired when the constructor throws, and an unfinished object gets no destructor call. Check `n` before allocating.''']
+wrong = [
+  ['''The destructor runs before the throw''', '''A destructor never runs in the middle of its own constructor.'''],
+  ['''`delete[]` cannot free 10 unused elements''', '''`delete[]` releases a block whether or not its elements were ever written.'''],
+  ['''The member initializer runs twice over''', '''`data_` is initialized once, just before the constructor body.'''],
+]
+
+[[mcq]]
+id = "shallow-double-free"
+after = "Why copying is dangerous"
+ask = '''What happens here?'''
+code = '''
+class Box {
+ public:
+  Box() : p_(new int{1}) {}
+  ~Box() { delete p_; }
+
+ private:
+  int* p_;
+};
+
+int main() {
+  Box a;
+  Box b = a;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "double-free"
+right = ['''The one `int` is deleted twice''', '''The generated copy copies the address in `p_`. `b` is destroyed and deletes it, then `a` deletes the same block.''']
+wrong = [
+  ['''Each box deletes its own `int`''', '''Only one `new` runs. The copy does not call the default constructor or allocate anything.'''],
+  ['''The `int` owned by `b` is leaked''', '''`b` never had an `int` of its own, so there is nothing extra to leak.'''],
+  ['''It fails to compile at `Box b = a;`''', '''That is the result only when the copy constructor is declared `= delete`.'''],
+]
+
+[[mcq]]
+id = "deleted-copy-use"
+after = "Why copying is dangerous"
+ask = '''`Buf` has its copy constructor `= delete`. Which function can take a `Buf` variable you already have?'''
+right = ['''`void Show(const Buf& b);`''', '''A reference is another name for your object, so nothing is copied.''']
+wrong = [
+  ['''`void Show(Buf b);`''', '''A by-value parameter is a new object copy-constructed from the argument, which is deleted.'''],
+  ['''`void Show(const Buf b);`''', '''`const` does not stop the parameter being a copy. It only makes the copy read-only.'''],
+  ['''`void Show(Buf* b);` as `Show(b)`''', '''`b` is a `Buf`, not an address, so this call does not match. It would need `&b`.'''],
+]
+
+[[type]]
+id = "destructor-name"
+after = "A class that owns an array"
+ask = '''Write the declaration of the destructor for this class, ending with a semicolon.'''
+code = '''
+class Stack {
+ public:
+  ____
+
+ private:
+  int* data_ = nullptr;
+};
+
+Stack::~Stack() { delete[] data_; }
+
+int main() {
+  Stack s;
+  std::cout << "ok";
+}
+'''
+verify = "fill"
+prints = "ok"
+answers = ["~Stack();"]
+why = '''A destructor is the class name with `~` in front, with no parameters and no return type.'''
+
+[[code]]
+id = "grid-owner"
+after = "A class that owns an array"
+title = "Own a two-level array"
+kind = "function"
+prompt = '''
+Finish `Grid`. The constructor allocates `rows` row arrays of `cols` zeros each. The destructor releases every block.
+
+`rows` and `cols` are at least 1.
+'''
+starter = '''
+class Grid {
+ public:
+  Grid(int rows, int cols) {
+    // allocate here
+  }
+  ~Grid() {
+    // release here
+  }
+  Grid(const Grid&) = delete;
+  Grid& operator=(const Grid&) = delete;
+
+  int& At(int r, int c) { return cells_[r][c]; }
+
+ private:
+  int rows_ = 0;
+  int** cells_ = nullptr;
+};
+'''
+solution = '''
+class Grid {
+ public:
+  Grid(int rows, int cols) {
+    rows_ = rows;
+    cells_ = new int*[rows];
+    for (int r = 0; r < rows; ++r) {
+      cells_[r] = new int[cols]();
+    }
+  }
+  ~Grid() {
+    for (int r = 0; r < rows_; ++r) {
+      delete[] cells_[r];
+    }
+    delete[] cells_;
+  }
+  Grid(const Grid&) = delete;
+  Grid& operator=(const Grid&) = delete;
+
+  int& At(int r, int c) { return cells_[r][c]; }
+
+ private:
+  int rows_ = 0;
+  int** cells_ = nullptr;
+};
+'''
+hint = '''The destructor needs to know how many rows there are, so store that in the constructor. Release the rows before the outer array.'''
+takeaway = '''Whatever the constructor acquires, the destructor releases, in the reverse order.'''
+leaks = true
+[[code.tests]]
+run = '''Grid g(2, 3);
+g.At(1, 2) = 8;
+std::cout << g.At(0, 0) << g.At(1, 2);'''
+expect = "08"
+[[code.tests]]
+run = '''Grid g(1, 1);
+std::cout << g.At(0, 0);'''
+expect = "0"
+
+[[code]]
+id = "safe-ctor"
+after = "Constructors that throw"
+title = "Validate, then allocate"
+kind = "function"
+prompt = '''
+Fix `Roll`. It holds `count` die values, all starting at 1. A `count` below 1 must throw `std::invalid_argument`, and no memory may be left behind when it does.
+'''
+starter = '''
+class Roll {
+ public:
+  explicit Roll(int count) : values_(new int[8]), count_(count) {
+    if (count < 1) {
+      throw std::invalid_argument("count");
+    }
+    for (int i = 0; i < count; ++i) {
+      values_[i] = 1;
+    }
+  }
+  ~Roll() { delete[] values_; }
+  Roll(const Roll&) = delete;
+  Roll& operator=(const Roll&) = delete;
+
+  int Total() const {
+    int sum = 0;
+    for (int i = 0; i < count_; ++i) {
+      sum += values_[i];
+    }
+    return sum;
+  }
+
+ private:
+  int* values_;
+  int count_;
+};
+'''
+solution = '''
+class Roll {
+ public:
+  explicit Roll(int count) : count_(count) {
+    if (count < 1) {
+      throw std::invalid_argument("count");
+    }
+    values_ = new int[count];
+    for (int i = 0; i < count; ++i) {
+      values_[i] = 1;
+    }
+  }
+  ~Roll() { delete[] values_; }
+  Roll(const Roll&) = delete;
+  Roll& operator=(const Roll&) = delete;
+
+  int Total() const {
+    int sum = 0;
+    for (int i = 0; i < count_; ++i) {
+      sum += values_[i];
+    }
+    return sum;
+  }
+
+ private:
+  int* values_ = nullptr;
+  int count_;
+};
+'''
+hint = '''Move the `new` below the check. Also look at how many elements it asks for.'''
+takeaway = '''A constructor that throws gets no destructor call, so check the arguments before you acquire anything.'''
+leaks = true
+[[code.tests]]
+run = '''Roll r(3);
+std::cout << r.Total();'''
+expect = "3"
+[[code.tests]]
+run = '''try {
+  Roll r(0);
+} catch (const std::invalid_argument&) {
+  std::cout << "bad";
+}'''
+expect = "bad"
+[[code.tests]]
+run = '''Roll r(20);
+std::cout << r.Total();'''
+expect = "20"
+
+# ---- recall
+
+[[mcq]]
+id = "r-heap-object"
+recall = true
+ask = '''How many times does the destructor of `Log` run?'''
+code = '''
+struct Log {
+  ~Log() { std::cout << "x"; }
+};
+
+int main() {
+  Log first;
+  Log* second = new Log;
+  Log* third = new Log;
+  delete third;
+}
+'''
+verify = "output"
+prints = "xx"
+right = ['''Twice''', '''Once for `third` at its `delete`, and once for `first` at the end of `main`. The object behind `second` is never ended.''']
+wrong = [
+  ['''Three times''', '''`second` is only a pointer going out of scope. Its object needs a `delete`.'''],
+  ['''Once''', '''`first` is a local object, so it is destroyed automatically in addition to the one deleted.'''],
+  ['''Not at all''', '''An explicit `delete` runs the destructor, and so does the end of a local object's scope.'''],
+]
+
+[[mcq]]
+id = "r-array-of-objects"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct Log {
+  ~Log() { std::cout << "x"; }
+};
+
+int main() {
+  Log* many = new Log[3];
+  std::cout << "a";
+  delete[] many;
+  std::cout << "b";
+}
+'''
+verify = "output"
+right = ['''`axxxb`''', '''`delete[]` runs the destructor of every element of the array, right there, before releasing the block.''']
+wrong = [
+  ['''`axb`''', '''Only one `delete[]` is written, but it ends all three objects, not just the first.'''],
+  ['''`abxxx`''', '''The destructors run at the `delete[]`, not at the end of `main`.'''],
+  ['''`ab`''', '''`delete[]` does more than release memory: it destroys each object first.'''],
+]
+
+[[mcq]]
+id = "r-assign-shallow"
+recall = true
+ask = '''`Box` owns an `int` and has a proper destructor but default copy operations. What happens after `a = b;`?'''
+code = '''
+class Box {
+ public:
+  Box() : p_(new int{0}) {}
+  ~Box() { delete p_; }
+
+ private:
+  int* p_;
+};
+
+int main() {
+  Box a;
+  Box b;
+  a = b;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "double-free"
+right = ['''One block leaks, another is freed twice''', '''The assignment copies `b`'s address over `a`'s. The block `a` owned is lost, and both destructors then delete `b`'s.''']
+wrong = [
+  ['''`a` deletes its old block, then copies''', '''The generated assignment copies the pointer and nothing else. It never deletes.'''],
+  ['''The two `int` values are exchanged''', '''Assignment goes one way, and it copies the pointer member, not the `int` behind it.'''],
+  ['''Both destructors free separate blocks''', '''After the assignment both pointers hold the same address.'''],
+]
+
+[[mcq]]
+id = "r-throw-between"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct Guard {
+  char c;
+  ~Guard() { std::cout << c; }
+};
+
+void Run() {
+  Guard a{'a'};
+  throw 1;
+  Guard b{'b'};
+}
+
+int main() {
+  try {
+    Run();
+  } catch (int) {
+    std::cout << '!';
+  }
+}
+'''
+verify = "output"
+right = ['''`a!`''', '''Only objects that were constructed get destroyed. `a` is destroyed during unwinding, and `b` never came into existence.''']
+wrong = [
+  ['''`ba!`''', '''`b` is declared after the `throw`, so it is never constructed and has no destructor call.'''],
+  ['''`!a`''', '''Unwinding destroys the locals of `Run` before the handler body starts.'''],
+  ['''`!`''', '''Leaving by exception still destroys the local objects already built.'''],
+]
+

@@ -1,0 +1,418 @@
+[[mcq]]
+id = "concept-check"
+after = "What the contract still needs"
+ask = '''A class declares `std::forward_iterator_tag` and supports range-based `for`. What tells you at compile time whether it meets the whole contract?'''
+right = ['''`static_assert(std::forward_iterator<It>);`''', '''The concept checks every required operation, so a missing one stops compilation.''']
+wrong = [
+  ['''The `std::forward_iterator_tag` alias itself''', '''The tag is only a promise you make. Declaring it does not check anything.'''],
+  ['''A range-based `for` loop that compiles''', '''That loop needs only `begin`, `end`, `*`, `++` and `!=`, much less than a forward iterator.'''],
+  ['''A `std::find` call that compiles''', '''`std::find` uses very few operations, so it can succeed on an incomplete iterator.'''],
+]
+
+[[mcq]]
+id = "neq-via-eq"
+after = "Equality: `operator==`"
+ask = '''This `operator==` has a bug. What does the program print?'''
+code = '''
+struct It {
+  int* n;
+  bool operator==(const It& o) const { return this == &o; }
+  bool operator!=(const It& o) const { return !(*this == o); }
+};
+
+int main() {
+  int x = 0;
+  It a{&x};
+  It b = a;
+  std::cout << (a == a) << (a == b) << (a != b);
+}
+'''
+verify = "output"
+right = ['''`101`''', '''It compares the addresses of the iterator objects, not of the positions. A copy at the same position counts as different.''']
+wrong = [
+  ['''`110`''', '''This is what a correct `n == o.n` would print. `this` is the address of the iterator itself.'''],
+  ['''`100`''', '''`!=` negates `==`, so it cannot also be false when `a == b` is false.'''],
+  ['''`001`''', '''Comparing an iterator with itself passes the same object, so the addresses match.'''],
+]
+
+[[mcq]]
+id = "post-vs-pre"
+after = "Postfix increment: `operator++(int)`"
+ask = '''`p` walks an array through a correct iterator. What does this print?'''
+code = '''
+struct It {
+  int* p;
+  int& operator*() const { return *p; }
+  It& operator++() { ++p; return *this; }
+  It operator++(int) { It old = *this; ++(*this); return old; }
+};
+
+int main() {
+  int a[4] = {10, 20, 30, 40};
+  It it{a};
+  std::cout << *it++ << " ";
+  std::cout << *++it << " ";
+  std::cout << *it;
+}
+'''
+verify = "output"
+right = ['''`10 30 30`''', '''`it++` hands back the old position, so `10` is read. `++it` moves first, to `30`, where `it` remains.''']
+wrong = [
+  ['''`20 30 30`''', '''Postfix `it++` does advance, but the expression's value is the copy taken before moving.'''],
+  ['''`10 20 30`''', '''The first statement already moved `it` to `20`, so `++it` goes on to `30`.'''],
+  ['''`10 30 40`''', '''`*it` does not move the iterator. Only the two increments do.'''],
+]
+
+[[mcq]]
+id = "post-body"
+after = "Postfix increment: `operator++(int)`"
+ask = '''Which line completes postfix `++` so that the program prints `1 2`?'''
+code = '''
+struct It {
+  int v;
+  It& operator++() { ++v; return *this; }
+  It operator++(int) {
+    ____
+  }
+};
+
+int main() {
+  It it{1};
+  It got = it++;
+  std::cout << got.v << " " << it.v;
+}
+'''
+verify = "fill"
+prints = "1 2"
+right = ['''`It old = *this; ++(*this); return old;`''', '''Save the current position, advance the real iterator, hand back the saved one.''']
+wrong = [
+  ['''`++(*this); return *this;`''', '''This returns the new position, which is prefix behaviour under a postfix signature.'''],
+  ['''`It old = *this; ++old; return old;`''', '''This advances the copy and returns it. The real iterator never moves.'''],
+  ['''`It& old = *this; ++(*this); return old;`''', '''`old` is a reference to this object, not a saved copy, so it shows the new position.'''],
+]
+
+[[mcq]]
+id = "default-gone"
+after = "The default constructor"
+ask = '''Which line fails to compile?'''
+code = '''
+struct It {
+  int* p = nullptr;
+  It(int* q) : p(q) {}
+};
+
+int main() {
+  int x = 0;
+  It a(&x);
+  It b = a;
+  It c;
+}
+'''
+verify = "error"
+error_line = 10
+right = ['''`It c;`''', '''Declaring any constructor stops the compiler from generating a default one. Add `It() = default;`.''']
+wrong = [
+  ['''`It b = a;`''', '''The copy constructor is still generated; declaring a constructor from `int*` does not remove it.'''],
+  ['''`It a(&x);`''', '''This calls the constructor that was written.'''],
+  ['''`int* p = nullptr;`''', '''A default member initializer is legal. It is used by constructors that do not set `p`.'''],
+]
+
+[[mcq]]
+id = "arrow-return"
+after = "Member access: `operator->`"
+ask = '''Which body completes `operator->` so that the program prints `9`?'''
+code = '''
+struct Item { int n = 9; };
+struct Node {
+  Item data;
+  Node* next = nullptr;
+};
+struct It {
+  Node* node;
+  Item* operator->() const { return ____; }
+};
+
+int main() {
+  Node x;
+  It it{&x};
+  std::cout << it->n;
+}
+'''
+verify = "fill"
+prints = "9"
+right = ['''`&node->data`''', '''`operator->` returns the address of the element, and the compiler then applies the built-in `->n` to it.''']
+wrong = [
+  ['''`node->data`''', '''This is the element itself, not a pointer to it, so it does not match the return type.'''],
+  ['''`node`''', '''This points to the node, not the element, and a `Node*` is not an `Item*`.'''],
+  ['''`&node`''', '''This is the address of the member pointer inside the iterator, a pointer to a pointer rather than an `Item*`.'''],
+]
+
+[[mcq]]
+id = "const-begin"
+after = "Const iteration"
+ask = '''Why is it wrong to fix a missing `begin() const` by writing `iterator begin() const`?'''
+right = ['''A `const` list could then be modified''', '''`iterator::operator*` returns `T&`, so code holding a `const` list could write to its elements.''']
+wrong = [
+  ['''It would not compile inside the class''', '''It does compile: copying `head_` into an iterator is allowed in a `const` function. That is the danger.'''],
+  ['''The loop could not move the iterator''', '''The returned iterator is an ordinary object that can be incremented.'''],
+  ['''Each call would have to copy the list''', '''Only a pointer is wrapped. No elements are copied.'''],
+]
+
+[[mcq]]
+id = "conditional-pick"
+after = "One class, two behaviors"
+ask = '''`It<>` is used with no template argument for `C`. What does this print?'''
+code = '''
+template <bool C = false>
+struct It {
+  using reference = std::conditional_t<C, const int&, int&>;
+  int v = 1;
+  reference Get() { return v; }
+};
+
+int main() {
+  It<> a;
+  It<true> b;
+  a.Get() += 4;
+  int copy = b.Get();
+  copy += 4;
+  std::cout << a.v << b.v << copy;
+}
+'''
+verify = "output"
+right = ['''`515`''', '''`C` defaults to false, so `a.Get()` is an `int&` and writes `a.v`. `b.Get()` is read-only, but copying its value into an `int` is allowed.''']
+wrong = [
+  ['''`115`''', '''This takes the default to give the `const` version. With `C` false the second type, `int&`, is chosen.'''],
+  ['''`555`''', '''`copy` is a separate `int`, so changing it cannot change `b.v`.'''],
+  ['''`551`''', '''`b` and `copy` are swapped: the value added to is `copy`, while `b.v` stays `1`.'''],
+]
+
+[[mcq]]
+id = "which-begin"
+after = "The container's side"
+ask = '''What does this print?'''
+code = '''
+struct List {
+  void Begin() { std::cout << "i"; }
+  void Begin() const { std::cout << "c"; }
+  void CBegin() const { std::cout << "c"; }
+};
+
+int main() {
+  List a;
+  const List& view = a;
+  a.Begin();
+  view.Begin();
+  a.CBegin();
+}
+'''
+verify = "output"
+right = ['''`icc`''', '''The `const` overload is picked by how the object is accessed. `CBegin` has only a `const` form, even on a non-`const` list.''']
+wrong = [
+  ['''`iic`''', '''`view` refers to the same object, but access through a `const` reference selects the `const` overload.'''],
+  ['''`ccc`''', '''A non-`const` object prefers the non-`const` overload.'''],
+  ['''`ici`''', '''A `const` member called on a non-`const` object still runs that member; here it prints `c`.'''],
+]
+
+[[mcq]]
+id = "const-vs-const-iter"
+after = "`const_iterator` is not a `const` iterator"
+ask = '''`v` is a non-const `std::vector<int>`. Which line fails to compile?'''
+code = '''
+std::vector<int> v = {1, 2};
+std::vector<int>::const_iterator a = v.begin();
+const std::vector<int>::iterator b = v.begin();
+++a;
+*b = 5;
+*a = 6;
+'''
+verify = "error"
+error_line = 6
+right = ['''`*a = 6;`''', '''A `const_iterator` can move, but what it refers to is read-only.''']
+wrong = [
+  ['''`++a;`''', '''`a` itself is not `const`, so it can advance.'''],
+  ['''`*b = 5;`''', '''`b` cannot move, but its elements are writable.'''],
+  ['''The declaration of `a`''', '''A standard `iterator` converts to a `const_iterator`, so this initialization is fine.'''],
+]
+
+[[type]]
+id = "postfix-sig"
+after = "`const_iterator` is not a `const` iterator"
+ask = '''Inside class `It`, type the declaration (ending in `;`) of the postfix increment operator.'''
+answers = ["It operator++(int);", "It operator++(int)"]
+why = '''`It operator++(int);` returns the old position by value. The unnamed `int` only tells it apart from prefix.'''
+
+[[code]]
+id = "deref-pointers"
+after = "`const_iterator` is not a `const` iterator"
+title = "Look through a stored pointer"
+kind = "function"
+prompt = '''
+Each node stores a `Book*`, not a `Book`. Make the iterator behave as if it pointed at the book: write `operator*` returning `Book&` and `operator->` returning `Book*`.
+'''
+given = '''
+struct Book {
+  std::string title;
+  int pages;
+};
+struct Node {
+  Book* book;
+  Node* next;
+};
+'''
+starter = '''
+class BookIt {
+ public:
+  explicit BookIt(Node* node) : node_(node) {}
+  // operator* and operator->
+  BookIt& operator++() {
+    node_ = node_->next;
+    return *this;
+  }
+  bool operator!=(const BookIt& o) const { return node_ != o.node_; }
+
+ private:
+  Node* node_;
+};
+'''
+starter_broken = true
+solution = '''
+class BookIt {
+ public:
+  explicit BookIt(Node* node) : node_(node) {}
+  Book& operator*() const { return *node_->book; }
+  Book* operator->() const { return node_->book; }
+  BookIt& operator++() {
+    node_ = node_->next;
+    return *this;
+  }
+  bool operator!=(const BookIt& o) const { return node_ != o.node_; }
+
+ private:
+  Node* node_;
+};
+'''
+hint = '''The node already holds an address. Which of the two operators needs `*` in front of it?'''
+takeaway = '''`operator*` returns the element by reference and `operator->` returns its address, however the node stores it.'''
+[[code.tests]]
+run = '''Book b{"Emma", 474};
+Node n{&b, nullptr};
+BookIt it(&n);
+std::cout << it->title << " " << (*it).pages;'''
+expect = "Emma 474"
+[[code.tests]]
+run = '''Book a{"A", 1}, b{"B", 2};
+Node y{&b, nullptr}, x{&a, &y};
+for (BookIt it(&x); it != BookIt(nullptr); ++it) {
+  it->pages += 10;
+}
+std::cout << a.pages << " " << b.pages;'''
+expect = "11 12"
+
+[[code]]
+id = "const-aliases"
+after = "The finished iterator"
+title = "One class, two access levels"
+kind = "function"
+prompt = '''
+Make `ArrayIt<true>` read-only and `ArrayIt<false>` (the default) writable. Fix only the `reference` and `pointer` aliases, using `std::conditional_t`.
+'''
+starter = '''
+template <bool IsConst = false>
+class ArrayIt {
+ public:
+  using reference = int&;
+  using pointer = int*;
+
+  explicit ArrayIt(int* p) : p_(p) {}
+  reference operator*() const { return *p_; }
+  pointer operator->() const { return p_; }
+
+ private:
+  int* p_;
+};
+'''
+solution = '''
+template <bool IsConst = false>
+class ArrayIt {
+ public:
+  using reference = std::conditional_t<IsConst, const int&, int&>;
+  using pointer = std::conditional_t<IsConst, const int*, int*>;
+
+  explicit ArrayIt(int* p) : p_(p) {}
+  reference operator*() const { return *p_; }
+  pointer operator->() const { return p_; }
+
+ private:
+  int* p_;
+};
+'''
+hint = '''The pattern is `std::conditional_t<condition, type_if_true, type_if_false>`.'''
+takeaway = '''One template parameter and two aliases turn an iterator into its `const_iterator`.'''
+[[code.tests]]
+run = '''int x = 1;
+*ArrayIt<>(&x) = 5;
+std::cout << x;'''
+expect = "5"
+[[code.tests]]
+run = '''std::cout << std::boolalpha
+    << std::is_same_v<ArrayIt<true>::reference, const int&> << " "
+    << std::is_same_v<ArrayIt<true>::pointer, const int*>;'''
+expect = "true true"
+[[code.tests]]
+run = '''int x = 3;
+const int y = *ArrayIt<true>(&x);
+std::cout << y << " " << std::boolalpha << std::is_same_v<ArrayIt<>::pointer, int*>;'''
+expect = "3 true"
+
+[[mcq]]
+id = "r-missing-member"
+recall = true
+ask = '''A library function runs `value = *it++;` on your iterator. Which member must exist that a range-based `for` never needed?'''
+right = ['''Postfix `operator++(int)`''', '''`it++` calls the postfix form. The loop uses only the prefix one.''']
+wrong = [
+  ['''Prefix `operator++()`''', '''This is what range-based `for` calls, and it does not serve the `it++` syntax.'''],
+  ['''The default constructor''', '''Nothing in that expression creates an iterator without a position.'''],
+  ['''`operator->`''', '''`->` is used for member access. The expression reads the whole element with `*`.'''],
+]
+
+[[mcq]]
+id = "r-copy-position"
+recall = true
+ask = '''What does this print?'''
+code = '''
+std::list<int> l = {1, 2, 3, 4};
+auto a = l.begin();
+auto b = a++;
+auto c = ++a;
+std::cout << *a << *b << *c;
+'''
+verify = "output"
+right = ['''`313`''', '''`b` receives the position before the first step. `++a` moves again, and `c` receives that new position.''']
+wrong = [
+  ['''`323`''', '''Postfix returns the old position, so `b` stays on the first element.'''],
+  ['''`312`''', '''Prefix returns the iterator after moving, so `c` matches `a`.'''],
+  ['''`213`''', '''Both statements move `a`, so it ends two steps from the start.'''],
+]
+
+[[mcq]]
+id = "r-mixed-types"
+recall = true
+ask = '''In your list, `iterator` and `const_iterator` are two instantiations with no conversion between them. What happens with `std::find(l.cbegin(), l.end(), 3)` on a non-const list?'''
+right = ['''It does not compile''', '''`cbegin` gives a `const_iterator` and `end` an `iterator`, but `std::find` needs both to have one type.''']
+wrong = [
+  ['''It runs, and searches read-only''', '''The template cannot choose a single iterator type from two unrelated ones.'''],
+  ['''It runs, but never finds the end''', '''The program is never built, so no loop runs.'''],
+  ['''It compiles only if `3` is present''', '''Whether code compiles never depends on the values in a container.'''],
+]
+
+[[mcq]]
+id = "r-default-use"
+recall = true
+ask = '''`It x;` uses the defaulted constructor, leaving `node_` null. Which later use is safe?'''
+right = ['''`x = list.begin();`''', '''Assigning gives it a real position. Until then it may only be assigned to or compared with another default one.''']
+wrong = [
+  ['''`std::cout << *x;`''', '''There is no node to read. Dereferencing it is undefined behaviour.'''],
+  ['''`++x;`''', '''Advancing reads `node_->next` through a null pointer.'''],
+  ['''`x->title = "a";`''', '''`->` also goes through the null node.'''],
+]

@@ -1,0 +1,333 @@
+[[mcq]]
+id = "which-region"
+after = "Where things live in memory"
+ask = '''Which of these variables lives on the call stack?'''
+code = '''
+int hits = 0;
+void Count() {
+  static int calls = 0;
+  int step = 1;
+  calls += step;
+  hits += calls;
+}
+'''
+verify = "compiles"
+right = ['''`step`''', '''`step` is an ordinary local, so each call gets its own in that call's frame.''']
+wrong = [
+  ['''`calls`''', '''Its name is local, but `static` puts it in static data, where it lasts for the whole run.'''],
+  ['''`hits`''', '''A global exists for the whole run, so it belongs to static data.'''],
+  ['''`Count`''', '''The function's instructions are stored in the code region.'''],
+]
+
+[[mcq]]
+id = "param-is-copy"
+after = "Activation records"
+ask = '''What does this print?'''
+code = '''
+void Edit(int a, int* b) {
+  a = a * 10;
+  *b = *b + a;
+}
+int main() {
+  int x = 2;
+  int y = 1;
+  Edit(x, &y);
+  std::cout << x << " " << y;
+}
+'''
+verify = "output"
+right = ['''`2 21`''', '''`a` is a separate variable in `Edit`'s frame, so `x` stays 2. `b` holds the address of `y` in `main`'s frame, which is still alive.''']
+wrong = [
+  ['''`20 21`''', '''A by-value parameter starts as a copy. Changing `a` cannot reach `x`.'''],
+  ['''`2 1`''', '''Writing through `*b` changes the caller's `y` itself.'''],
+  ['''`2 3`''', '''`a` is already 20 when it is added, because the first line changed the copy.'''],
+]
+
+[[mcq]]
+id = "lifo"
+after = "Pushing and popping"
+ask = '''`main` calls `A`, `A` calls `B` and then `C`. While `C` is running, which frames are on the stack, top first?'''
+right = ['''`C`, `A`, `main`''', '''`B` returned before `C` was called, so its frame has been popped. `A` and `main` are still waiting.''']
+wrong = [
+  ['''`C`, `B`, `A`, `main`''', '''A frame is removed as soon as its function returns. `B` is finished.'''],
+  ['''`C`, `main`''', '''`A` has not returned. It is paused in the middle of calling `C`.'''],
+  ['''`main`, `A`, `C`''', '''This lists the right frames from the bottom. The newest is on top.'''],
+]
+
+[[mcq]]
+id = "trace-order"
+after = "Pushing and popping"
+ask = '''What does this print?'''
+code = '''
+void Inner() { std::cout << "i "; }
+void Outer() {
+  std::cout << "o ";
+  Inner();
+  std::cout << "p ";
+}
+int main() {
+  Outer();
+  Inner();
+}
+'''
+verify = "output"
+right = ['''`o i p i`''', '''`Outer` pauses while `Inner` runs, then resumes where it left off. The second `Inner` call comes after `Outer` is popped.''']
+wrong = [
+  ['''`o p i i`''', '''A call runs the whole callee right away, before the caller's next line.'''],
+  ['''`o i i p`''', '''The call in `main` cannot start until `Outer` has returned.'''],
+  ['''`i o p i`''', '''`Outer` prints before it calls `Inner`.'''],
+]
+
+[[mcq]]
+id = "offsets"
+after = "The stack pointer"
+ask = '''Why can the same compiled code of a function work on two different sets of locals at once?'''
+right = ['''It finds each local at an offset from SP''', '''The offset is fixed, but SP differs from call to call, so the same instruction reaches a different frame.''']
+wrong = [
+  ['''Each call gets its own copy of the code''', '''The code exists once, in the code region. Only the data is per call.'''],
+  ['''Each local has one fixed memory address''', '''A fixed address would make two active calls share the variable.'''],
+  ['''The CPU searches for the locals by name''', '''Names are gone after compiling. Nothing is looked up at run time.'''],
+]
+
+[[mcq]]
+id = "after-recursive-call"
+after = "Recursion as stacked frames"
+ask = '''What does this print?'''
+code = '''
+void Show(int n) {
+  if (n == 0) {
+    return;
+  }
+  std::cout << n;
+  Show(n - 1);
+  std::cout << n;
+}
+int main() {
+  Show(3);
+}
+'''
+verify = "output"
+right = ['''`321123`''', '''The first print happens on the way down. After each call returns, that frame resumes with its own `n`, so the values come back in reverse.''']
+wrong = [
+  ['''`321`''', '''The statement after the recursive call still runs, once the callee returns.'''],
+  ['''`321321`''', '''The deepest frame finishes first, so the second round starts at 1.'''],
+  ['''`332211`''', '''Each call makes its recursive call between its two prints.'''],
+]
+
+[[mcq]]
+id = "depth-not-count"
+after = "The stack holds a chain, not a tree"
+ask = '''`Walk(3)` is called. What is the greatest number of `Walk` frames on the stack at one time?'''
+code = '''
+void Walk(int n) {
+  if (n == 0) {
+    return;
+  }
+  Walk(n - 1);
+  Walk(n - 1);
+}
+'''
+verify = "compiles"
+right = ['''4''', '''The longest chain is `Walk(3)`, `Walk(2)`, `Walk(1)`, `Walk(0)`. The other calls run after earlier ones have been popped.''']
+wrong = [
+  ['''15''', '''That is the total number of calls. They are never all active together.'''],
+  ['''3''', '''The call with `n == 0` also has a frame while it checks and returns.'''],
+  ['''8''', '''That is how many calls have `n == 0`. They happen one at a time.'''],
+]
+
+[[mcq]]
+id = "which-overflows"
+after = "Stack overflow"
+ask = '''Each function is called with 7. Which one overflows the stack?'''
+right = ['''`int F(int n) { return n == 0 ? 0 : F(n - 2); }`''', '''From 7 the values go 5, 3, 1, -1 and on. They skip over 0, so the base case is never reached.''']
+wrong = [
+  ['''`int F(int n) { return n <= 0 ? 0 : F(n - 2); }`''', '''`<= 0` catches the step past zero, at -1.'''],
+  ['''`int F(int n) { return n == 0 ? 0 : F(n - 1); }`''', '''Counting down by 1 from 7 does land on 0.'''],
+  ['''`int F(int n) { return n == 0 ? 0 : F(n / 2); }`''', '''Integer halving goes 7, 3, 1, 0 and stops.'''],
+]
+
+[[mcq]]
+id = "after-pop"
+after = "Dead frames and dangling addresses"
+ask = '''`p` holds the address of a local of a function that has returned. What does C++ say about reading `*p`?'''
+right = ['''The behaviour is undefined''', '''The variable no longer exists. The old bytes may still hold the value, or a later call may have overwritten them.''']
+wrong = [
+  ['''It reads the old value until the next call''', '''That is often what happens, but nothing guarantees it.'''],
+  ['''It reads 0, since popping clears the frame''', '''Popping only moves SP. Nothing is erased.'''],
+  ['''The program always stops with a segfault''', '''The memory is still part of the stack, so the read may go unnoticed.'''],
+]
+
+[[type]]
+id = "frames-count"
+after = "Recursion as stacked frames"
+ask = '''Type what this prints.'''
+code = '''
+int F(int n) {
+  if (n <= 1) {
+    return 1;
+  }
+  return n + F(n - 2);
+}
+int main() {
+  std::cout << F(6);
+}
+'''
+verify = "output"
+answers = ["13"]
+why = '''The frames are `F(6)`, `F(4)`, `F(2)`, `F(0)`. The base returns 1, then each caller adds its own `n`: 3, 7, 13.'''
+
+[[code]]
+id = "digit-sum"
+after = "Recursion as stacked frames"
+title = "Sum the digits recursively"
+kind = "function"
+prompt = '''
+Return the sum of the decimal digits of `n`, where `n` is 0 or more. Use recursion, not a loop.
+'''
+starter = '''
+int DigitSum(int n) {
+  return n;
+}
+'''
+solution = '''
+int DigitSum(int n) {
+  if (n < 10) {
+    return n;
+  }
+  return n % 10 + DigitSum(n / 10);
+}
+'''
+hint = '''A one-digit number is its own sum. Otherwise take the last digit and recurse on the rest.'''
+takeaway = '''Each frame keeps its own digit while it waits for the answer about the smaller number.'''
+[[code.tests]]
+run = '''std::cout << DigitSum(7) << " " << DigitSum(0);'''
+expect = "7 0"
+[[code.tests]]
+run = '''std::cout << DigitSum(4096);'''
+expect = "19"
+[[code.tests]]
+run = '''std::cout << DigitSum(1000000);'''
+expect = "1"
+
+[[code]]
+id = "fix-base"
+after = "Stack overflow"
+title = "Make it stop"
+kind = "function"
+prompt = '''
+`CountStairs(n)` should count the hops of size 3 needed to get from `n` down to the floor (0 or below). It never stops for some inputs. Fix the base case.
+'''
+starter = '''
+int CountStairs(int n) {
+  if (n == 0) {
+    return 0;
+  }
+  return 1 + CountStairs(n - 3);
+}
+'''
+solution = '''
+int CountStairs(int n) {
+  if (n <= 0) {
+    return 0;
+  }
+  return 1 + CountStairs(n - 3);
+}
+'''
+hint = '''Which values does `n` take when you start at 7?'''
+takeaway = '''A base case has to catch every way the recursion can arrive, including stepping past the target.'''
+[[code.tests]]
+run = '''std::cout << CountStairs(9);'''
+expect = "3"
+[[code.tests]]
+run = '''std::cout << CountStairs(7);'''
+expect = "3"
+[[code.tests]]
+run = '''std::cout << CountStairs(0) << " " << CountStairs(-2);'''
+expect = "0 0"
+
+[[mcq]]
+id = "r-shared-pointer"
+recall = true
+ask = '''What does this print?'''
+code = '''
+void Mark(int n, int* count) {
+  int local = 0;
+  if (n > 0) {
+    Mark(n - 1, count);
+    ++local;
+    ++*count;
+  }
+  std::cout << local;
+}
+int main() {
+  int count = 0;
+  Mark(3, &count);
+  std::cout << " " << count;
+}
+'''
+verify = "output"
+right = ['''`0111 3`''', '''Each frame has its own `local`, but every frame holds the address of the one `count` in `main`. The base frame prints 0 first.''']
+wrong = [
+  ['''`0123 3`''', '''This shares `local` between frames. Each call starts its own at 0.'''],
+  ['''`1110 3`''', '''The deepest frame finishes first, so its 0 is printed first.'''],
+  ['''`0111 1`''', '''`count` is not copied per frame. All three increments reach the same `int`.'''],
+]
+
+[[mcq]]
+id = "r-separate-locals"
+recall = true
+ask = '''What does this print?'''
+code = '''
+int Grow(int n) {
+  int total = n;
+  if (n < 3) {
+    Grow(n + 1);
+  }
+  return total;
+}
+int main() {
+  std::cout << Grow(1);
+}
+'''
+verify = "output"
+right = ['''`1`''', '''Each call has its own `total`. The deeper results are never used, so the first frame returns its own 1.''']
+wrong = [
+  ['''`6`''', '''Nothing adds the frames' values together. The result of `Grow(n + 1)` is discarded.'''],
+  ['''`3`''', '''The deepest frame's `total` does not replace the caller's.'''],
+  ['''`2`''', '''The second frame returns 2 to the first, which ignores it.'''],
+]
+
+[[mcq]]
+id = "r-unwind-math"
+recall = true
+ask = '''What does this print?'''
+code = '''
+int F(int n) {
+  if (n == 0) {
+    return 0;
+  }
+  int below = F(n - 1);
+  return below * 2 + n;
+}
+int main() {
+  std::cout << F(3);
+}
+'''
+verify = "output"
+right = ['''`11`''', '''The frames finish from the bottom of the chain: `F(1)` is 1, `F(2)` is 1 × 2 + 2 = 4, and `F(3)` is 4 × 2 + 3.''']
+wrong = [
+  ['''`6`''', '''This adds 3 + 2 + 1 and forgets that each frame doubles what came back.'''],
+  ['''`17`''', '''This computes from `n = 3` downward. The deepest call has to finish first.'''],
+  ['''`3`''', '''The returned value of each call is used, in `below`, not discarded.'''],
+]
+
+[[mcq]]
+id = "r-big-local"
+recall = true
+ask = '''A function declares `int grid[5000000];` and the program crashes on entry. Why?'''
+right = ['''The frame is larger than the whole stack''', '''That is about 20 MB of locals, and a typical stack is only a few megabytes.''']
+wrong = [
+  ['''Arrays can hold at most a million items''', '''There is no such language limit. The problem is where this one lives.'''],
+  ['''The elements were never initialized''', '''Leaving them unset does not crash by itself.'''],
+  ['''The free store has run out of space''', '''A local array is on the stack, not the free store.'''],
+]

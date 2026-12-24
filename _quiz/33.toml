@@ -1,0 +1,395 @@
+[[mcq]]
+id = "self-recursion"
+after = "Defining an operator"
+ask = '''What is wrong with this operator?'''
+code = '''
+struct Id {
+  int n;
+};
+bool operator==(const Id& lhs, const Id& rhs) {
+  return lhs == rhs;
+}
+'''
+verify = "compiles"
+right = ['''It calls itself and never finishes''', '''`lhs == rhs` compares two `Id`s, which is this very function. Compare the members instead: `lhs.n == rhs.n`.''']
+wrong = [
+  ['''It compares the two addresses''', '''`lhs` and `rhs` are references, so they stand for the objects themselves, not for pointers.'''],
+  ['''It does not compile without `friend`''', '''No special access is involved. The code compiles, which is what makes the bug easy to miss.'''],
+  ['''It compares copies, not the originals''', '''The parameters are references, so nothing is copied.'''],
+]
+
+[[mcq]]
+id = "why-const-ref"
+after = "Defining an operator"
+ask = '''`operator==` takes `(Box& lhs, Box& rhs)` without `const`. Which comparison stops compiling?'''
+code = '''
+struct Box {
+  int n;
+};
+bool operator==(Box& lhs, Box& rhs) { return lhs.n == rhs.n; }
+int main() {
+  Box a{1};
+  Box b{2};
+  const Box c{1};
+  bool x = (a == b);
+  bool y = (b == a);
+  bool z = (a == c);
+  bool w = (a == a);
+}
+'''
+verify = "error"
+error_line = 11
+right = ['''`a == c`''', '''`c` is `const`, and a plain `Box&` cannot bind to it. `const Box&` accepts both kinds, and temporaries too.''']
+wrong = [
+  ['''`a == b`''', '''Both are ordinary objects, which a `Box&` can refer to.'''],
+  ['''`b == a`''', '''The order makes no difference, since neither object is `const`.'''],
+  ['''`a == a`''', '''Two references may refer to the same object.'''],
+]
+
+[[mcq]]
+id = "which-call"
+after = "How the compiler reads operators"
+ask = '''What does this print?'''
+code = '''
+struct T {
+  int n;
+};
+T operator-(const T& a, const T& b) { return T{a.n - b.n}; }
+int main() {
+  T x{10};
+  T y{4};
+  std::cout << operator-(y, x).n << " " << (x - y).n;
+}
+'''
+verify = "output"
+right = ['''`-6 6`''', '''The first argument is the left operand. So `operator-(y, x)` means `y - x`, and `x - y` means `operator-(x, y)`.''']
+wrong = [
+  ['''`6 6`''', '''Order matters for `-`. Passing `y` first computes 4 - 10.'''],
+  ['''`6 -6`''', '''This puts the right operand into the first parameter, which is backwards.'''],
+  ['''`-6 -6`''', '''`x - y` passes `x` first, giving 10 - 4.'''],
+]
+
+[[mcq]]
+id = "private-access"
+after = "Operators on classes"
+ask = '''Why does this fail to compile?'''
+code = '''
+class Coin {
+ public:
+  explicit Coin(int v) : v_(v) {}
+  int Value() const { return v_; }
+ private:
+  int v_;
+};
+bool operator==(const Coin& a, const Coin& b) {
+  return a.v_ == b.v_;
+}
+'''
+verify = "error"
+error_line = 9
+right = ['''A non-member cannot name `v_`''', '''Being named `operator==` grants no special access. Use `a.Value() == b.Value()`.''']
+wrong = [
+  ['''Operators must be declared inside the class''', '''This one is fine outside. It only has to go through the public interface.'''],
+  ['''`const` objects cannot have members read''', '''Reading a member of a `const` object is allowed. Changing it is not.'''],
+  ['''`operator==` cannot take class types''', '''Class types are exactly what overloading is for.'''],
+]
+
+[[mcq]]
+id = "plus-return"
+after = "Comparison and arithmetic"
+ask = '''What does this print?'''
+code = '''
+struct Score {
+  int pts;
+};
+Score operator+(const Score& a, const Score& b) {
+  return Score{a.pts + b.pts};
+}
+int main() {
+  Score x{3};
+  Score y{4};
+  Score z = x + y + x;
+  std::cout << x.pts << " " << z.pts;
+}
+'''
+verify = "output"
+right = ['''`3 10`''', '''`x + y` makes a new `Score` of 7, which is then added to `x`. Neither operand is modified.''']
+wrong = [
+  ['''`7 10`''', '''This treats `+` like `+=`. The function builds a new object and leaves `x` alone.'''],
+  ['''`10 10`''', '''Only `z` receives the result. `x` is read twice and never written.'''],
+  ['''`3 7`''', '''The chain has two additions. The result of the first becomes the left operand of the second.'''],
+]
+
+[[mcq]]
+id = "ordering-from-less"
+after = "Comparison and arithmetic"
+ask = '''`operator<` exists for `Rank`. Which body makes `a <= b` correct, using only `<`?'''
+right = ['''`return !(b < a);`''', '''`a <= b` is true exactly when `b` is not smaller than `a`.''']
+wrong = [
+  ['''`return !(a < b);`''', '''This is `a >= b`: it says `a` is not smaller.'''],
+  ['''`return a < b;`''', '''This is strict. It is false when the two are equal.'''],
+  ['''`return b < a;`''', '''This is `a > b`, the opposite of what you want.'''],
+]
+
+[[code]]
+id = "money-plus"
+after = "Comparison and arithmetic"
+title = "Add two prices"
+kind = "function"
+prompt = '''
+`Money` keeps dollars and cents, with `cents` always 0 to 99. Write the non-member `operator+`. The result must keep `cents` in range by carrying into dollars. All values are non-negative.
+'''
+given = '''
+class Money {
+ public:
+  Money(int dollars, int cents) : dollars_(dollars), cents_(cents) {}
+  int Dollars() const { return dollars_; }
+  int Cents() const { return cents_; }
+
+ private:
+  int dollars_;
+  int cents_;
+};
+'''
+starter = '''
+Money operator+(const Money& lhs, const Money& rhs) {
+  return lhs;
+}
+'''
+solution = '''
+Money operator+(const Money& lhs, const Money& rhs) {
+  int cents = lhs.Cents() + rhs.Cents();
+  int dollars = lhs.Dollars() + rhs.Dollars() + cents / 100;
+  return Money(dollars, cents % 100);
+}
+'''
+hint = '''Add the cents first. `/ 100` gives the carry and `% 100` what is left.'''
+takeaway = '''An arithmetic operator reads both operands through the public interface and returns a new object by value.'''
+[[code.tests]]
+run = '''Money m = Money(1, 20) + Money(2, 30);
+std::cout << m.Dollars() << " " << m.Cents();'''
+expect = "3 50"
+[[code.tests]]
+run = '''Money m = Money(1, 75) + Money(0, 25);
+std::cout << m.Dollars() << " " << m.Cents();'''
+expect = "2 0"
+[[code.tests]]
+run = '''Money a(4, 99);
+Money m = a + a + Money(0, 2);
+std::cout << m.Dollars() << " " << m.Cents() << " " << a.Cents();'''
+expect = "10 0 99"
+
+[[mcq]]
+id = "unary-or-binary"
+after = "Unary and binary forms"
+ask = '''Both overloads of `operator-` are non-members. What does this print?'''
+code = '''
+struct V {
+  int n;
+};
+V operator-(const V& a) { return V{-a.n}; }
+V operator-(const V& a, const V& b) { return V{a.n - b.n}; }
+int main() {
+  V p{2};
+  V q{9};
+  std::cout << (-p - q).n;
+}
+'''
+verify = "output"
+right = ['''`-11`''', '''The first `-` has one operand, so it negates `p` to -2. The second has two, giving -2 - 9.''']
+wrong = [
+  ['''`7`''', '''This negates the whole of `p - q`. Unary minus applies to `p` alone, before the subtraction.'''],
+  ['''`-7`''', '''This ignores the leading `-`, which is a real call to the one-parameter version.'''],
+  ['''`11`''', '''`-2 - 9` stays negative. The operands are not swapped.'''],
+]
+
+[[mcq]]
+id = "illegal-overload"
+after = "Rules for overloading"
+ask = '''Which of these definitions is rejected?'''
+code = '''
+struct T {
+  int n;
+};
+T operator+(T a, int b) { return T{a.n + b}; }
+T operator+(int a, T b) { return T{a + b.n}; }
+bool operator<(T a, T b) { return a.n > b.n; }
+int operator*(int a, int b) { return a + b; }
+'''
+verify = "error"
+error_line = 7
+right = ['''`int operator*(int a, int b)`''', '''At least one parameter must be a class or enumeration type. You cannot redefine arithmetic on built-in types.''']
+wrong = [
+  ['''`T operator+(T a, int b)`''', '''One parameter is your own type, which is enough.'''],
+  ['''`T operator+(int a, T b)`''', '''The user-defined type may be either operand.'''],
+  ['''`bool operator<(T a, T b)`''', '''Its body is misleading, but the language does not check what an operator means.'''],
+]
+
+[[mcq]]
+id = "precedence-fixed"
+after = "Rules for overloading"
+ask = '''You overload `+` and `*` for a type `M`. What happens in `a + b * c`?'''
+right = ['''`b * c` is evaluated, then added to `a`''', '''Overloading changes what an operator does, never its precedence or grouping.''']
+wrong = [
+  ['''`a + b` is evaluated, then multiplied by `c`''', '''Left to right applies only among operators of equal precedence. `*` still binds tighter.'''],
+  ['''The order follows which function you defined first''', '''The order of definitions has no effect on how expressions are parsed.'''],
+  ['''It does not compile without parentheses''', '''It parses the same way it would for numbers, so no parentheses are needed.'''],
+]
+
+[[mcq]]
+id = "left-operand"
+after = "Why non-member functions"
+ask = '''Only `T operator*(const T& t, int k)` is defined. `t` is a `T`. Which line fails?'''
+code = '''
+struct T {
+  int n;
+};
+T operator*(const T& t, int k) { return T{t.n * k}; }
+int main() {
+  T t{2};
+  T a = t * 3;
+  T b = a * 2;
+  T c = 3 * t;
+}
+'''
+verify = "error"
+error_line = 9
+right = ['''`T c = 3 * t;`''', '''Arguments are matched in order, so this needs `(int, T)`. A second overload, often `return t * k;`, fixes it.''']
+wrong = [
+  ['''`T a = t * 3;`''', '''The types are `(T, int)`, which matches the function as written.'''],
+  ['''`T b = a * 2;`''', '''`a` is a `T` returned by the earlier call, so this matches too.'''],
+  ['''`T t{2};`''', '''A struct with a public `int` can be brace-initialized.'''],
+]
+
+[[code]]
+id = "both-orders"
+after = "Why non-member functions"
+title = "Scale from either side"
+kind = "function"
+prompt = '''
+Make both `size * k` and `k * size` work for `Size`, multiplying width and height by `k`.
+'''
+given = '''
+struct Size {
+  int w;
+  int h;
+};
+'''
+starter = '''
+Size operator*(const Size& s, int k) {
+  return s;
+}
+
+Size operator*(int k, const Size& s) {
+  return s;
+}
+'''
+solution = '''
+Size operator*(const Size& s, int k) {
+  return Size{s.w * k, s.h * k};
+}
+
+Size operator*(int k, const Size& s) {
+  return s * k;
+}
+'''
+hint = '''Write one version properly and have the other call it with the operands swapped.'''
+takeaway = '''Each operand order is its own overload; let one call the other so the arithmetic exists once.'''
+[[code.tests]]
+run = '''Size s = Size{2, 5} * 3;
+std::cout << s.w << " " << s.h;'''
+expect = "6 15"
+[[code.tests]]
+run = '''Size s = 4 * Size{1, 7};
+std::cout << s.w << " " << s.h;'''
+expect = "4 28"
+[[code.tests]]
+run = '''Size a{3, 3};
+Size b = 0 * a;
+std::cout << b.w << " " << a.w;'''
+expect = "0 3"
+
+[[type]]
+id = "name-equals"
+after = "How the compiler reads operators"
+ask = '''Rewrite `a == b` as an explicit function call to fill the blank.'''
+code = '''
+struct K {
+  int n;
+};
+bool operator==(const K& x, const K& y) { return x.n == y.n; }
+int main() {
+  K a{5};
+  K b{5};
+  std::cout << ____;
+}
+'''
+verify = "fill"
+prints = "1"
+answers = ["operator==(a, b)", "operator==(b, a)"]
+why = '''An overloaded operator is a function named `operator==`, so you can call it by that name. `a == b` is the usual spelling.'''
+
+[[mcq]]
+id = "r-sort-needs"
+recall = true
+ask = '''You want `std::sort` to order a `std::vector<Task>`. What is the minimum you must define?'''
+right = ['''An `operator<` for `Task`''', '''`std::sort` compares elements only with `<`.''']
+wrong = [
+  ['''All six comparison operators''', '''`std::ranges::sort` asks for all of them. `std::sort` uses only `<`.'''],
+  ['''`operator==` and `operator<` together''', '''Sorting never tests equality with `==`.'''],
+  ['''A function named `Less` for `Task`''', '''`std::sort` called with just the two iterators looks for `operator<`, not for a name you chose.'''],
+]
+
+[[mcq]]
+id = "r-value-equality"
+recall = true
+ask = '''`Frac` has `num` and `den`. Using this operator, what is `Frac{2, 4} == Frac{3, 6}`?'''
+code = '''
+bool operator==(const Frac& a, const Frac& b) {
+  return a.num * b.den == b.num * a.den;
+}
+'''
+verify = "none"
+right = ['''`true`''', '''2 × 6 and 3 × 4 are both 12. The operator compares the values, not the stored fields.''']
+wrong = [
+  ['''`false`''', '''A field-by-field test would say so, but this body cross-multiplies.'''],
+  ['''`12`''', '''The `==` in the body produces a `bool`, not either product.'''],
+  ['''A compile error''', '''Both members are accessible and the types match the operator.'''],
+]
+
+[[mcq]]
+id = "r-ref-return"
+recall = true
+ask = '''Why should `operator+` return `Money` rather than `Money&`?'''
+right = ['''Its result is a new object local to the function''', '''A reference to a local would dangle as soon as the function returned.''']
+wrong = [
+  ['''A reference return cannot be used in a chain''', '''Chaining works fine with references. The trouble is what this one would refer to.'''],
+  ['''Operators are not allowed to return references''', '''They may. Some do, when the object outlives the call.'''],
+  ['''The operands are `const`, so the result is copied''', '''The `const` on the operands does not decide the return type.'''],
+]
+
+[[mcq]]
+id = "r-not-equal"
+recall = true
+ask = '''This hand-written `!=` disagrees with `==`. What does the program print?'''
+code = '''
+struct P {
+  int x;
+  int y;
+};
+bool operator==(const P& a, const P& b) { return a.x == b.x && a.y == b.y; }
+bool operator!=(const P& a, const P& b) { return a.x != b.x && a.y != b.y; }
+int main() {
+  P a{1, 2};
+  P b{1, 3};
+  std::cout << (a == b) << " " << (a != b);
+}
+'''
+verify = "output"
+right = ['''`0 0`''', '''The points differ only in `y`, so `&&` in `!=` fails. Writing `return !(a == b);` makes the two impossible to contradict.''']
+wrong = [
+  ['''`0 1`''', '''That is what a correct `!=` gives. This one requires both members to differ.'''],
+  ['''`1 0`''', '''`==` needs both members to match, and `y` does not.'''],
+  ['''`1 1`''', '''Neither function returns true for points that share only `x`.'''],
+]
+

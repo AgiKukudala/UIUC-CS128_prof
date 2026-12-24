@@ -1,0 +1,376 @@
+[[mcq]]
+id = "static-vs-auto"
+after = "Three kinds of memory"
+ask = '''What does this print?'''
+code = '''
+void Tick() {
+  static int a = 5;
+  int b = 5;
+  ++a;
+  ++b;
+  std::cout << a << b << " ";
+}
+int main() {
+  Tick();
+  Tick();
+}
+'''
+verify = "output"
+right = ['''`66 76`''', '''`a` is initialized once and keeps its value. `b` is created again at 5 in every call.''']
+wrong = [
+  ['''`66 66`''', '''A `static` local survives between calls, and its `= 5` does not run again.'''],
+  ['''`66 77`''', '''`b` is automatic, so it is destroyed when each call ends.'''],
+  ['''`66 67`''', '''This swaps the two: it is the `static` one that accumulates.'''],
+]
+
+[[mcq]]
+id = "same-layout-new-frame"
+after = "How locals get their space"
+ask = '''What does this print?'''
+code = '''
+void F(int depth, const int* outer) {
+  int x = depth;
+  if (depth == 0) {
+    F(1, &x);
+  } else {
+    std::cout << (&x == outer) << " " << x << " " << *outer;
+  }
+}
+int main() {
+  F(0, nullptr);
+}
+'''
+verify = "output"
+right = ['''`0 1 0`''', '''Both frames use the same layout, but they are two frames, so there are two different `x` objects alive at once.''']
+wrong = [
+  ['''`1 1 1`''', '''The layout fixes offsets inside a frame, not one address for `x`.'''],
+  ['''`0 1 1`''', '''`outer` still points at the first call's `x`, which holds 0.'''],
+  ['''`1 0 0`''', '''The second call creates its own `x` set to 1, separate from the first.'''],
+]
+
+[[mcq]]
+id = "array-size"
+after = "Sizes fixed at compile time"
+ask = '''Which line is not allowed in standard C++?'''
+code = '''
+void F(int n) {
+  constexpr int kA = 8;
+  const int kB = kA * 2;
+  int x[kA];
+  int y[kB];
+  int z[n];
+  std::vector<int> v(n);
+}
+'''
+verify = "error"
+error_line = 6
+right = ['''`int z[n];`''', '''`n` is known only when the function runs, so the compiler cannot fix the size of the frame.''']
+wrong = [
+  ['''`int y[kB];`''', '''`kB` is a `const` computed from a constant, so it is known while compiling.'''],
+  ['''`int x[kA];`''', '''A `constexpr` value is exactly what an array size needs.'''],
+  ['''`std::vector<int> v(n);`''', '''The vector object has a fixed size. Its `n` elements go to the free store.'''],
+]
+
+[[mcq]]
+id = "loop-fresh"
+after = "Lifetime ends at the brace"
+ask = '''What does this print?'''
+code = '''
+int total = 0;
+for (int i = 0; i < 3; ++i) {
+  int run = 10;
+  run += i;
+  total += run;
+}
+std::cout << total;
+'''
+verify = "output"
+right = ['''`33`''', '''`run` is created anew at 10 on every pass: 10, 11, 12.''']
+wrong = [
+  ['''`34`''', '''This carries `run` over: 10, 11, 13. It is destroyed at each closing brace.'''],
+  ['''`13`''', '''`total` was declared outside the loop, so it keeps all three additions.'''],
+  ['''`30`''', '''`i` is added to `run` before `run` is added to `total`.'''],
+]
+
+[[mcq]]
+id = "alive-not-visible"
+after = "Lifetime ends at the brace"
+ask = '''While `Helper` is running, what is true of `n` in `Run`?'''
+code = '''
+void Helper(int* p) {
+  *p += 1;
+}
+void Run() {
+  int n = 0;
+  Helper(&n);
+}
+'''
+verify = "compiles"
+right = ['''It is alive but not in scope''', '''`Run`'s frame is still on the stack, so the object exists. `Helper` cannot use the name, only the address.''']
+wrong = [
+  ['''It is in scope but not alive''', '''Scope is about where the name can be written, and `Helper` cannot write it.'''],
+  ['''It is neither alive nor in scope''', '''`Run` has not finished, so none of its locals has been destroyed.'''],
+  ['''It is a copy that `Helper` now owns''', '''Only the address was passed. There is one `n`.'''],
+]
+
+[[mcq]]
+id = "which-dangles"
+after = "What's wrong with Problematic()"
+ask = '''Which function returns something that dangles?'''
+code = '''
+int& A(int& n) { return n; }
+int& B(int n) { return n; }
+int C(int n) { return n; }
+const char* D() { return "ok"; }
+'''
+verify = "none"
+right = ['''`B`''', '''A by-value parameter is a local of this call. Its frame is gone before the caller can use the reference.''']
+wrong = [
+  ['''`A`''', '''The reference is to the caller's own variable, which outlives the call.'''],
+  ['''`C`''', '''The value is copied out, so nothing refers to the dead frame.'''],
+  ['''`D`''', '''String literals live in static memory for the whole run.'''],
+]
+
+[[mcq]]
+id = "inner-block"
+after = "What's wrong with Problematic()"
+ask = '''Where does this program first go wrong?'''
+code = '''
+int main() {
+  int keep = 1;
+  int* p = &keep;
+  {
+    int temp = 2;
+    p = &temp;
+  }
+  std::cout << *p;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "stack-use-after-scope"
+right = ['''Reading `*p` after the inner block''', '''`temp` was destroyed at the closing brace, although `main` is still running. `p` dangles.''']
+wrong = [
+  ['''Assigning `&temp` to `p`''', '''At that moment `temp` is alive, so holding its address is fine.'''],
+  ['''Changing `p` after it was set''', '''An ordinary pointer may be pointed somewhere else.'''],
+  ['''Nowhere, as `main` has not returned''', '''A lifetime ends at the enclosing block's brace, not only when a function returns.'''],
+]
+
+[[mcq]]
+id = "safe-return"
+after = "Safe ways to return data"
+ask = '''Which call leaves `r` dangling, given `Pick` returns one of its arguments by reference?'''
+code = '''
+const std::string& Pick(const std::string& a, const std::string& b) {
+  return a < b ? a : b;
+}
+std::string x = "x";
+std::string y = "y";
+'''
+verify = "none"
+right = ['''`const std::string& r = Pick(x, std::string("a"));`''', '''The temporary `"a"` is the smaller one, and it dies at the end of the statement. `r` still refers to it.''']
+wrong = [
+  ['''`const std::string& r = Pick(x, y);`''', '''Both arguments are variables that stay alive.'''],
+  ['''`std::string r = Pick(x, std::string("a"));`''', '''`r` is a copy, made before the temporary is destroyed.'''],
+  ['''`const std::string& r = Pick(y, x);`''', '''The order only changes which parameter is which. Both live on.'''],
+]
+
+[[mcq]]
+id = "static-ref"
+after = "Safe ways to return data"
+ask = '''What does this print?'''
+code = '''
+int& Slot() {
+  static int s = 0;
+  return s;
+}
+int main() {
+  Slot() = 4;
+  int copy = Slot();
+  copy += 1;
+  std::cout << Slot() << " " << copy;
+}
+'''
+verify = "output"
+right = ['''`4 5`''', '''The reference names the one static `s`, so writing through it lasts. `copy` is a separate `int`.''']
+wrong = [
+  ['''`5 5`''', '''`int copy` takes the value, not the reference. Changing it leaves `s` alone.'''],
+  ['''`0 1`''', '''`s` is initialized only once, so later calls do not reset the 4.'''],
+  ['''`0 5`''', '''`Slot() = 4` writes into `s` itself.'''],
+]
+
+[[mcq]]
+id = "choose-storage"
+after = "Limits and what comes next"
+ask = '''A function needs a buffer of `n` integers, where the user picks `n`, possibly millions. What should it use?'''
+right = ['''`std::vector<int> buf(n);`''', '''The small vector object sits in the frame. Its elements live on the free store, sized at run time.''']
+wrong = [
+  ['''`int buf[n];`''', '''A local array needs a compile-time size, and millions of items could overflow the stack.'''],
+  ['''`int buf[10000000];`''', '''A constant size compiles, but about 40 MB is far more than the stack holds.'''],
+  ['''`static int buf[n];`''', '''Static memory also needs a size known at compile time.'''],
+]
+
+[[type]]
+id = "keyword-static"
+after = "Three kinds of memory"
+ask = '''Fill in the keyword so that the calls print `123`.'''
+code = '''
+void Next() {
+  ____ int n = 0;
+  std::cout << ++n;
+}
+int main() {
+  Next();
+  Next();
+  Next();
+}
+'''
+verify = "fill"
+prints = "123"
+answers = ["static"]
+why = '''A `static` local is created once and keeps its value between calls, though its name is visible only inside the function.'''
+
+[[code]]
+id = "fix-dangling"
+after = "Safe ways to return data"
+title = "Fix the dangling return"
+kind = "function"
+starter_broken = true
+prompt = '''
+`Shout` returns a reference to its own local, which the compiler warns about. Fix it so that the caller gets a safe result: the word followed by `!`.
+'''
+starter = '''
+std::string& Shout(const std::string& word) {
+  std::string loud = word + "!";
+  return loud;
+}
+'''
+solution = '''
+std::string Shout(const std::string& word) {
+  std::string loud = word + "!";
+  return loud;
+}
+'''
+hint = '''Only the return type needs to change.'''
+takeaway = '''Something built inside the function goes back by value.'''
+[[code.tests]]
+run = '''std::cout << Shout("go");'''
+expect = "go!"
+[[code.tests]]
+run = '''std::string a = Shout("one");
+std::string b = Shout("two");
+std::cout << a << " " << b;'''
+expect = "one! two!"
+
+[[code]]
+id = "two-results"
+after = "Safe ways to return data"
+title = "Return two results"
+kind = "function"
+prompt = '''
+Write `Totals` so that the caller's variables receive the sum of the positive values and the sum of the negative values. Both must be right even if the variables hold something else beforehand.
+'''
+starter = '''
+void Totals(const std::vector<int>& values, int* positive, int* negative) {
+  for (int v : values) {
+    if (v > 0) {
+      *positive += v;
+    } else {
+      *negative += v;
+    }
+  }
+}
+'''
+solution = '''
+void Totals(const std::vector<int>& values, int* positive, int* negative) {
+  *positive = 0;
+  *negative = 0;
+  for (int v : values) {
+    if (v > 0) {
+      *positive += v;
+    } else {
+      *negative += v;
+    }
+  }
+}
+'''
+hint = '''What do the caller's variables hold before your loop starts?'''
+takeaway = '''An out-parameter is the caller's variable, with whatever was in it, so set it before adding to it.'''
+[[code.tests]]
+run = '''int p = 0, n = 0;
+Totals({3, -1, 4, -5}, &p, &n);
+std::cout << p << " " << n;'''
+expect = "7 -6"
+[[code.tests]]
+run = '''int p = 100, n = 100;
+Totals({}, &p, &n);
+std::cout << p << " " << n;'''
+expect = "0 0"
+
+[[mcq]]
+id = "r-regions"
+recall = true
+ask = '''Which object is destroyed when execution leaves the block that declared it?'''
+right = ['''`int i = 0;` inside an `if`''', '''It is automatic, so it lives only until that closing brace.''']
+wrong = [
+  ['''`static int i = 0;` inside an `if`''', '''A `static` local lasts until the program ends.'''],
+  ['''The literal `"menu"` inside an `if`''', '''String literals are in static memory for the whole run.'''],
+  ['''A global `int i;` used inside an `if`''', '''A global is not tied to any block.'''],
+]
+
+[[mcq]]
+id = "r-address-down"
+recall = true
+ask = '''Which use of a local's address is always safe?'''
+right = ['''Passing it to a function you call''', '''The callee finishes before your frame is popped, so the local is alive the whole time.''']
+wrong = [
+  ['''Returning it to your caller''', '''Your frame is popped as you return.'''],
+  ['''Storing it in a global pointer''', '''The global outlives the local and dangles once you return.'''],
+  ['''Keeping it past the local's block''', '''The local is destroyed at the brace, so the address dangles.'''],
+]
+
+[[mcq]]
+id = "r-recursion-static"
+recall = true
+ask = '''What does this print?'''
+code = '''
+void Down(int n) {
+  static int shared = 0;
+  int own = n;
+  ++shared;
+  if (n > 1) {
+    Down(n - 1);
+  }
+  std::cout << own << shared << " ";
+}
+int main() {
+  Down(3);
+}
+'''
+verify = "output"
+right = ['''`13 23 33`''', '''Every frame has its own `own`, but all share `shared`, which is already 3 when the first line is printed.''']
+wrong = [
+  ['''`11 22 33`''', '''The prints happen after the recursion, when `shared` has reached its final value.'''],
+  ['''`31 22 13`''', '''The deepest call prints first, because the output comes after the recursive call.'''],
+  ['''`11 21 31`''', '''`shared` is one variable for all calls, so it keeps counting.'''],
+]
+
+[[mcq]]
+id = "r-scope-shadow"
+recall = true
+ask = '''What does this print?'''
+code = '''
+int v = 1;
+{
+  int v = 2;
+  v += 10;
+  std::cout << v << " ";
+}
+std::cout << v;
+'''
+verify = "output"
+right = ['''`12 1`''', '''The inner `v` is a second object that hides the outer one. It is destroyed at the brace.''']
+wrong = [
+  ['''`12 12`''', '''`int v = 2;` declares a new variable. It does not assign to the outer one.'''],
+  ['''`11 11`''', '''The inner block works on its own `v`, which starts at 2.'''],
+  ['''`12 2`''', '''Nothing ever stores 2 in the outer `v`.'''],
+]

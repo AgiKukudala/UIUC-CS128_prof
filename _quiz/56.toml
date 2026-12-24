@@ -1,0 +1,412 @@
+[[mcq]]
+id = "which-readable"
+after = "Size and capacity"
+ask = '''A vector has `size_ == 2` and `capacity_ == 6`. Which indices hold elements?'''
+right = ['''0 and 1''', '''Elements occupy indices 0 up to, but not including, `size_`. The other four slots are spare room.''']
+wrong = [
+  ['''0 through 5''', '''That is every slot in the block. Capacity is room, not contents.'''],
+  ['''0, 1 and 2''', '''Index `size_` is the first spare slot, the place the next element will go.'''],
+  ['''1 and 2''', '''Indexing starts at 0, so two elements use indices 0 and 1.'''],
+]
+
+[[mcq]]
+id = "at-condition"
+after = "Reading and removing"
+ask = '''Which condition makes this `At` reject exactly the bad indices, so it prints `7 no`?'''
+code = '''
+int size_ = 2;
+int array_[4] = {5, 7};
+
+int At(int index) {
+  if (____) {
+    throw std::out_of_range("bad");
+  }
+  return array_[index];
+}
+
+int main() {
+  try {
+    std::cout << At(1) << " ";
+    std::cout << At(2);
+  } catch (const std::out_of_range&) {
+    std::cout << "no";
+  }
+}
+'''
+verify = "fill"
+prints = "7 no"
+right = ['''`index >= size_`''', '''Valid indices are 0 to `size_ - 1`, so `size_` itself is the first one to reject.''']
+wrong = [
+  ['''`index > size_`''', '''This lets `index == size_` through and returns a spare slot.'''],
+  ['''`index >= 4`''', '''4 is the capacity. Slots 2 and 3 are allocated but hold no element.'''],
+  ['''`index >= size_ - 1`''', '''This rejects the last real element, so even `At(1)` throws.'''],
+]
+
+[[mcq]]
+id = "no-shrink"
+after = "Growing the block"
+ask = '''What does this print?'''
+code = '''
+int size = 3;
+int capacity = 8;
+
+void Reserve(int wanted) {
+  if (wanted <= capacity) {
+    return;
+  }
+  capacity = wanted;
+}
+
+int main() {
+  Reserve(5);
+  Reserve(20);
+  Reserve(10);
+  std::cout << size << " " << capacity;
+}
+'''
+verify = "output"
+right = ['''`3 20`''', '''Only the call for 20 exceeds the current capacity. Reserving never shrinks and never changes the size.''']
+wrong = [
+  ['''`3 10`''', '''This lets the last call win. 10 is not more than 20, so it returns at once.'''],
+  ['''`20 20`''', '''Reserving makes room. It adds no elements, so the size stays 3.'''],
+  ['''`3 43`''', '''The argument is the total room wanted, not an amount to add.'''],
+]
+
+[[mcq]]
+id = "forgot-capacity"
+after = "Growing the block"
+ask = '''`Grow` never updates `capacity`. Why does a later `Push` write outside the block?'''
+code = '''
+int size = 0;
+int capacity = 2;
+int* data = new int[2];
+
+void Grow() {
+  int* bigger = new int[4];
+  for (int i = 0; i < size; ++i) {
+    bigger[i] = data[i];
+  }
+  delete[] data;
+  data = bigger;
+}
+
+int main() {
+  for (int i = 0; i < 5; ++i) {
+    if (size == capacity) { Grow(); }
+    data[size++] = i;
+  }
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-buffer-overflow"
+right = ['''`size` moves past the stale `capacity`''', '''After the third element `size` is 3 and `capacity` still says 2. The test never succeeds again, so the fifth write lands past the 4 slots.''']
+wrong = [
+  ['''Each later push reallocates the block''', '''That needs `size == capacity` to stay true. One more element moves `size` beyond it.'''],
+  ['''The old block is used after `delete[]`''', '''`data` is pointed at the new block right after the release.'''],
+  ['''The new block still has only 2 slots''', '''It really has 4. Only the number that records the room is wrong.'''],
+]
+
+[[mcq]]
+id = "growth-trace"
+after = "How much to grow"
+ask = '''Capacity starts at 0, goes to 1 on the first push, then doubles when full. What is the capacity after 6 pushes?'''
+right = ['''8''', '''It goes 1, 2, 4, 8, growing on pushes 1, 2, 3 and 5. Six elements leave two spare slots.''']
+wrong = [
+  ['''6''', '''That is the size. The capacity jumps in doublings and is usually larger.'''],
+  ['''32''', '''This doubles on every push. It doubles only when the block is already full.'''],
+  ['''4''', '''Four slots are full after the fourth push, so the fifth one doubles again.'''],
+]
+
+[[mcq]]
+id = "reserve-up-front"
+after = "How much to grow"
+ask = '''A vector is empty. After `reserve(50)`, how many reallocations do 50 calls to `push_back` cause?'''
+right = ['''0''', '''The block already has 50 slots, so every push just writes to the next spare one.''']
+wrong = [
+  ['''7''', '''That is roughly how many doublings it would take starting from empty. `reserve` has paid for the room.'''],
+  ['''1''', '''The one allocation happened inside `reserve`. The 50th push fills the last slot without growing.'''],
+  ['''50''', '''Only a full block is replaced, and this one is not full until after the last push.'''],
+]
+
+[[mcq]]
+id = "at-bound"
+after = "Reading and removing"
+ask = '''A vector has `size_` 3 and `capacity_` 4. What does `v[3]` do with an unchecked `operator[]`?'''
+right = ['''Reads a spare slot, unreported''', '''Index 3 is inside the allocated block, so the memory tools see a legal access. It holds no element, which is why `at` compares with `size_`.''']
+wrong = [
+  ['''Throws `std::out_of_range`''', '''That is `at`. `operator[]` performs no check.'''],
+  ['''Is reported as a buffer overflow''', '''The block has 4 slots, so index 3 is within it. ASan cannot know the slot is unused.'''],
+  ['''Grows the vector to 4 elements''', '''Reading through `operator[]` never changes the size.'''],
+]
+
+[[mcq]]
+id = "pop-then-push"
+after = "Reading and removing"
+ask = '''What does this print?'''
+code = '''
+int array[4] = {5, 6, 7};
+int size = 3;
+--size;
+std::cout << size << " " << array[2] << " ";
+array[size++] = 9;
+std::cout << size << " " << array[2];
+'''
+verify = "output"
+right = ['''`2 7 3 9`''', '''`pop_back` style removal only lowers the size, so the 7 is still in the slot. The next push writes over it.''']
+wrong = [
+  ['''`2 0 3 9`''', '''Lowering the size clears nothing. The old value stays until something overwrites it.'''],
+  ['''`2 7 3 7`''', '''`size++` yields the old value, 2, so the write goes to `array[2]`.'''],
+  ['''`3 7 4 7`''', '''`--size` changes the size before the first print.'''],
+]
+
+[[mcq]]
+id = "stale-reference"
+after = "Putting it together"
+ask = '''The vector is full when `Add` is called. Why is the last line in `main` undefined?'''
+code = '''
+struct Vec {
+  int* data = new int[1]{10};
+  void Add(int v) {
+    int* bigger = new int[2]{data[0], v};
+    delete[] data;
+    data = bigger;
+  }
+  ~Vec() { delete[] data; }
+};
+
+int main() {
+  Vec v;
+  int& first = v.data[0];
+  v.Add(20);
+  std::cout << first;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''`first` names a slot in the freed block''', '''Growth moves the elements to a new block. The reference stays bound to the old slot, which no longer exists.''']
+wrong = [
+  ['''`Add` never copies the first element''', '''`data[0]` is the first value used to initialize the new block.'''],
+  ['''The destructor has already run on `v`''', '''`v` lives until the end of `main`.'''],
+  ['''A reference cannot bind to an element''', '''It can, and it works well until the element's block is replaced.'''],
+]
+
+[[mcq]]
+id = "sized-then-push"
+after = "Putting it together"
+ask = '''A constructor makes `count` zeros with capacity `count`. Growth doubles. What are size and capacity after `VectorInt v(5);` and one `push_back`?'''
+right = ['''Size 6, capacity 10''', '''The vector starts full with 5 elements. The push doubles the room to 10 and adds one element after the zeros.''']
+wrong = [
+  ['''Size 1, capacity 5''', '''The sized constructor creates 5 real elements, not just room for them. That would be `reserve(5)`.'''],
+  ['''Size 6, capacity 6''', '''This grows by exactly one slot. Doubling takes 5 to 10.'''],
+  ['''Size 6, capacity 8''', '''Doubling applies to the current capacity, 5, and does not round to a power of two.'''],
+]
+
+[[type]]
+id = "full-condition"
+after = "How much to grow"
+ask = '''Complete the capacity expression so that a full vector doubles and an empty one gets 1 slot.'''
+code = '''
+int capacity_ = 0;
+int next = capacity_ == 0 ? 1 : ____;
+std::cout << next;
+'''
+verify = "fill"
+prints = "1"
+answers = ["capacity_ * 2", "2 * capacity_", "capacity_ + capacity_"]
+why = '''The empty case is handled first, so this branch only has to double: `capacity_ * 2`.'''
+
+[[code]]
+id = "append-all"
+after = "How much to grow"
+title = "Append with one growth"
+kind = "function"
+prompt = '''
+Add `Append(v, n)` to the class. It adds the `n` values of `v` to the end. If they do not fit, grow **once**, to exactly `size_ + n` slots.
+'''
+given = '''
+class Vec {
+ public:
+  Vec() = default;
+  ~Vec() { delete[] data_; }
+  Vec(const Vec&) = delete;
+  Vec& operator=(const Vec&) = delete;
+
+  void Append(const int* v, int n);
+
+  void Show() const {
+    for (int i = 0; i < size_; ++i) {
+      std::cout << data_[i] << " ";
+    }
+    std::cout << "cap " << cap_;
+  }
+
+ private:
+  int* data_ = nullptr;
+  int size_ = 0;
+  int cap_ = 0;
+};
+'''
+starter = '''
+void Vec::Append(const int* v, int n) {
+  // your code here
+}
+'''
+solution = '''
+void Vec::Append(const int* v, int n) {
+  if (size_ + n > cap_) {
+    int* bigger = new int[size_ + n];
+    for (int i = 0; i < size_; ++i) {
+      bigger[i] = data_[i];
+    }
+    delete[] data_;
+    data_ = bigger;
+    cap_ = size_ + n;
+  }
+  for (int i = 0; i < n; ++i) {
+    data_[size_] = v[i];
+    ++size_;
+  }
+}
+'''
+hint = '''Grow only when `size_ + n` is more than `cap_`. Then the copying of new values is the same in both cases.'''
+takeaway = '''Reserve the whole amount first, and the appends after it need no further checks.'''
+leaks = true
+[[code.tests]]
+run = '''Vec x;
+int a[3] = {1, 2, 3};
+x.Append(a, 3);
+x.Show();'''
+expect = "1 2 3 cap 3"
+[[code.tests]]
+run = '''Vec x;
+int a[2] = {4, 5};
+x.Append(a, 2);
+x.Append(a, 2);
+x.Show();'''
+expect = "4 5 4 5 cap 4"
+[[code.tests]]
+run = '''Vec x;
+int a[1] = {9};
+x.Append(a, 1);
+x.Append(a, 0);
+x.Show();'''
+expect = "9 cap 1"
+
+[[code]]
+id = "checked-back"
+after = "Reading and removing"
+title = "A checked Back"
+kind = "function"
+prompt = '''
+Write `Back`, which returns a reference to the last element so the caller can change it. On an empty vector it throws `std::out_of_range`.
+'''
+given = '''
+class Vec {
+ public:
+  void Push(int v) { data_[size_++] = v; }
+  void Pop() { --size_; }
+  int& Back();
+
+ private:
+  int data_[8] = {};
+  int size_ = 0;
+};
+'''
+starter = '''
+int& Vec::Back() {
+  return data_[0];
+}
+'''
+solution = '''
+int& Vec::Back() {
+  if (size_ == 0) {
+    throw std::out_of_range("empty");
+  }
+  return data_[size_ - 1];
+}
+'''
+hint = '''The last element is not at `size_`. Check for empty before you compute the index.'''
+takeaway = '''Check against the size, and remember that the last element is at `size_ - 1`.'''
+[[code.tests]]
+run = '''Vec v;
+v.Push(3);
+v.Push(8);
+std::cout << v.Back();'''
+expect = "8"
+[[code.tests]]
+run = '''Vec v;
+v.Push(3);
+v.Push(8);
+v.Back() = 5;
+v.Pop();
+std::cout << v.Back();
+v.Push(1);
+std::cout << v.Back();'''
+expect = "31"
+[[code.tests]]
+run = '''Vec v;
+try {
+  v.Back();
+} catch (const std::out_of_range&) {
+  std::cout << "empty";
+}'''
+expect = "empty"
+
+# ---- recall
+
+[[mcq]]
+id = "r-throwing-new"
+recall = true
+ask = '''In `reserve`, `new` comes before anything is changed. What is the state if it throws `std::bad_alloc`?'''
+right = ['''The vector is unchanged and usable''', '''Nothing has been deleted or reassigned yet, so `array_`, `size_` and `capacity_` still describe the old block.''']
+wrong = [
+  ['''The vector is left holding `nullptr`''', '''`new` throws instead of returning a value, and `array_` is not assigned until later.'''],
+  ['''The old block has been freed already''', '''The `delete[]` comes after the copy, which comes after the `new`.'''],
+  ['''The elements are partly copied over''', '''There is no new block to copy into when the allocation fails.'''],
+]
+
+[[mcq]]
+id = "r-overwrite-first"
+recall = true
+ask = '''This growth has a fault. What is it?'''
+code = '''
+int main() {
+  int size = 2;
+  int* data = new int[2]{3, 4};
+  data = new int[4]{};
+  for (int i = 0; i < size; ++i) {
+    data[i] = data[i];
+  }
+  std::cout << data[0];
+  delete[] data;
+}
+'''
+verify = "leak"
+right = ['''The old block is lost before copying''', '''Assigning the new block straight to `data` drops the only pointer to the old one: the values cannot be copied, and it cannot be freed.''']
+wrong = [
+  ['''The new block is never released''', '''The final `delete[] data;` releases it.'''],
+  ['''The loop reads past the old block''', '''`data` is the new four-element block by then, and indices 0 and 1 are inside it.'''],
+  ['''The old block is freed twice''', '''It is never freed at all, since no `delete[]` reaches it.'''],
+]
+
+[[mcq]]
+id = "r-pop-cost"
+recall = true
+ask = '''A vector has size 100 and capacity 128. After 100 calls to `pop_back`, what are they?'''
+right = ['''Size 0, capacity 128''', '''`pop_back` only lowers `size_`. The block is kept for later pushes.''']
+wrong = [
+  ['''Size 0, capacity 0''', '''Removing elements does not release or shrink the block.'''],
+  ['''Size 0, capacity 28''', '''Capacity does not fall along with the size, one for one.'''],
+  ['''Size 100, capacity 28''', '''The counts are swapped: removing changes the size, not the room.'''],
+]
+
+[[mcq]]
+id = "r-add-one-cost"
+recall = true
+ask = '''A vector grows by one slot each time. How many element copies do the first 5 pushes from empty cause?'''
+right = ['''10''', '''Each push copies what is already there: 0 + 1 + 2 + 3 + 4. The total grows with the square of the length.''']
+wrong = [
+  ['''5''', '''One copy per push would count only the new value. The existing elements move too.'''],
+  ['''7''', '''That is the doubling policy: copies of 1, 2 and 4 elements.'''],
+  ['''15''', '''This counts the new value as a copy each time. The first push has nothing to move.'''],
+]

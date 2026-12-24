@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Command-line arguments · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="16">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-programs-take-arguments" data-marks=""><span>Why programs take arguments</span></a></li><li><a href="#what-the-shell-passes" data-marks="q:16.quote-count"><span>What the shell passes</span></a></li><li><a href="#argc-and-argv" data-marks="q:16.argc-index"><span>argc and argv</span></a></li><li><a href="#working-with-stdstring" data-marks="q:16.compare-argv q:16.collect-from-one c:16.join-dashes"><span>Working with std::string</span></a></li><li><a href="#converting-text-to-numbers" data-marks="q:16.stoi-prefix q:16.catch-flow q:16.to-int"><span>Converting text to numbers</span></a></li><li><a href="#checking-the-arguments" data-marks="q:16.usage-count c:16.repeat-word"><span>Checking the arguments</span></a></li><li><a href="#mistakes-to-avoid" data-marks="q:16.guard-order q:16.star"><span>Mistakes to avoid</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:16.r-text-plus q:16.r-unquoted-name q:16.r-whole-check q:16.r-stod-mix"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="16-1"><span>Longest Argument</span></a></li><li><a href="#problem-2" data-pmark="16-2"><span>Total of Whole Numbers</span></a></li><li><a href="#problem-3" data-pmark="16-3"><span>Command-Line Calculator</span></a></li><li><a href="#problem-4" data-pmark="16-4"><span>Say It With Options</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 3, lesson 17 of 76</p>
+      <h1>Command-line arguments</h1>
+      <p class="lede">Command-line arguments let a program take its input from the command that starts it; main receives them through argc and argv as text that you convert and validate.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-programs-take-arguments">Why programs take arguments</h2>
+<p>Every program you have written so far has its input baked into the source. To change the name it greets or the number it doubles, you edit the code and compile again. Real tools do not work that way. When you run <code>clang++ -o main main.cc</code>, the compiler learns which file to read and where to put the result from the words you typed after its name. Those words are <strong>command-line arguments</strong>.</p>
+<p>Arguments let one compiled program do many jobs, and they let other programs and scripts run it without a person editing anything. This lesson shows how your program receives its arguments, how to turn them into usable values, and how to respond when someone gets them wrong.</p>
+<h2 id="what-the-shell-passes">What the shell passes</h2>
+<p>The general shape of a command is:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>./program_name arg1 arg2 ... argN</code></pre></div>
+<p>The <strong>shell</strong> (the program that reads the commands you type) splits the line at whitespace. The first piece is the name of the program, exactly as you typed it, and each later piece is one <strong>argument</strong>. Your program receives the program name as its first argument, so the name counts.</p>
+<p>To pass an argument that contains a space, wrap it in quotes. The shell removes the quotes before your program runs, so the program never sees them.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>You type</th>
+<th>Your program receives</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>./howdy Student Name</code></td>
+<td><code>./howdy</code>, <code>Student</code>, <code>Name</code> (3 arguments)</td>
+</tr>
+<tr>
+<td><code>./howdy "Student Name"</code></td>
+<td><code>./howdy</code>, <code>Student Name</code> (2 arguments)</td>
+</tr>
+<tr>
+<td><code>./howdy 42 3.14</code></td>
+<td><code>./howdy</code>, <code>42</code>, <code>3.14</code> (3 arguments)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Notice the last row: <code>42</code> is two characters of text, not a number. The shell has no idea what types are, so every argument arrives as text. Some characters also mean something to the shell itself. An unquoted <code>*</code> is replaced by the names of the files in the current directory, so <code>./calc 6 * 7</code> would hand your program a list of filenames. Quote anything special: <code>./calc 6 '*' 7</code>.</p>
+<section class="deck" data-deck="16.quote-count" aria-label="Check yourself"></section>
+<h2 id="argc-and-argv">argc and argv</h2>
+<p>To receive arguments, <code>main</code> uses a longer signature than the <code>int main()</code> you have used so far:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">argc</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="n">argv</span><span class="p">[])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">// ...</span>
+<span class="p">}</span></code></pre></div>
+<p>The two parameters are conventionally named:</p>
+<ul>
+<li><strong><code>argc</code></strong>, the <em>argument count</em>: an <code>int</code> holding how many arguments there are, <strong>including the program name</strong>. With no arguments, <code>argc</code> is 1.</li>
+<li><strong><code>argv</code></strong>, the <em>argument vector</em>: the arguments themselves. <code>argv[0]</code> is the program name, and <code>argv[1]</code> through <code>argv[argc - 1]</code> are the arguments the user typed.</li>
+</ul>
+<p>The spelling <code>char* argv[]</code> means "a list of C-style strings". The <code>*</code> and <code>[]</code> get their full explanation in later lessons on pointers and arrays. For now all you need is that <code>argv[i]</code> is argument number <code>i</code>, for <code>i</code> from 0 to <code>argc - 1</code>. For <code>./howdy Student Name</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>argc = 3
+
+argv[0]  -&gt;  "./howdy"
+argv[1]  -&gt;  "Student"
+argv[2]  -&gt;  "Name"</code></pre></div>
+<p>This program prints whatever it was given:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">argc</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="n">argv</span><span class="p">[])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"argc = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">argc</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">argc</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"argv["</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"] = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">argv</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Compile it to an executable named <code>show</code> and try it:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-o<span class="w"> </span>show<span class="w"> </span>show.cc
+<span class="gp">$ </span>./show<span class="w"> </span>Student<span class="w"> </span>Name
+<span class="go">argc = 3</span>
+<span class="go">argv[0] = ./show</span>
+<span class="go">argv[1] = Student</span>
+<span class="go">argv[2] = Name</span>
+<span class="gp">$ </span>./show<span class="w"> </span><span class="s2">"Student Name"</span>
+<span class="go">argc = 2</span>
+<span class="go">argv[0] = ./show</span>
+<span class="go">argv[1] = Student Name</span>
+<span class="gp">$ </span>./show
+<span class="go">argc = 1</span>
+<span class="go">argv[0] = ./show</span></code></pre></div>
+<p>The loop counter is an <code>int</code>, not an <code>unsigned int</code>, because <code>argc</code> is an <code>int</code>. Comparing a signed and an unsigned number is a warning, and with <code>-Wall -Wextra -Werror</code> a warning is an error.</p>
+<p>If your program does not use its arguments, write <code>int main()</code> instead. Declaring <code>argc</code> or <code>argv</code> and then ignoring them is an unused-parameter warning, which <code>-Werror</code> also turns into an error.</p>
+<section class="deck" data-deck="16.argc-index" aria-label="Check yourself"></section>
+<h2 id="working-with-stdstring">Working with std::string</h2>
+<p>A C-style string is a bare sequence of characters from the C language. It has no <code>size()</code>, you cannot join two with <code>+</code>, and <code>==</code> compares where they live in memory instead of what they say. The <code>std::string</code> you already know does all of those things properly. So convert each argument as soon as you read it:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">argv</span><span class="p">[</span><span class="mi">1</span><span class="p">];</span></code></pre></div>
+<p>When a program accepts any number of arguments, collect them in a <code>std::vector&lt;std::string&gt;</code>. Everything you know about vectors and strings then applies:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">argc</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="n">argv</span><span class="p">[])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">args</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">argc</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">args</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">argv</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">args</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" arguments</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">arg</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">args</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"["</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">arg</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"]</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>0 arguments</pre></div>
+<p>That is the output when the program is run with no arguments. The loop starts at <code>i = 1</code> to skip the program name, which is why <code>args</code> holds only what the user typed. Start at <code>i = 0</code> instead if you want the program name in the vector too. With arguments, the brackets show exactly where each one begins and ends:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>./list<span class="w"> </span><span class="s2">"Student Name"</span><span class="w"> </span><span class="m">42</span>
+<span class="go">2 arguments</span>
+<span class="go">[Student Name]</span>
+<span class="go">[42]</span></code></pre></div>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: comparing argv elements with ==</p>
+<p><code>argv[1] == "encrypt"</code> does not compare text. It compares the memory addresses of two C-style strings and is almost never true. Convert first, then compare:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">argv</span><span class="p">[</span><span class="mi">1</span><span class="p">];</span>
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">mode</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"encrypt"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">// ...</span>
+<span class="p">}</span></code></pre></div>
+</div>
+<section class="deck" data-deck="16.compare-argv 16.collect-from-one" aria-label="Check yourself"></section><section class="exercise" id="ex-join-dashes" data-exercise="16.join-dashes" aria-label="Exercise"></section>
+<h2 id="converting-text-to-numbers">Converting text to numbers</h2>
+<p>Because arguments are text, <code>"12"</code> and <code>"30"</code> are not numbers yet. Joining them gives <code>"1230"</code>, not 42. The <code>&lt;string&gt;</code> header provides functions that read a number out of text. You need two of them:</p>
+<ul>
+<li><code>std::stoi(text)</code> converts a string to an <code>int</code>.</li>
+<li><code>std::stod(text)</code> converts a string to a <code>double</code>.</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"12"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"30"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">a</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stod</span><span class="p">(</span><span class="s">"3.5"</span><span class="p">)</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>1230
+42
+7</pre></div>
+<p>Both functions skip leading spaces, accept a leading sign, and <strong>stop at the first character that does not belong to a number</strong>. They only fail when they cannot find a number at all:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Call</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>std::stoi("1234")</code></td>
+<td><code>1234</code></td>
+</tr>
+<tr>
+<td><code>std::stoi("-7")</code></td>
+<td><code>-7</code></td>
+</tr>
+<tr>
+<td><code>std::stoi("12abc")</code></td>
+<td><code>12</code> (reads <code>12</code>, ignores the rest)</td>
+</tr>
+<tr>
+<td><code>std::stoi("abc")</code></td>
+<td>throws <code>std::invalid_argument</code></td>
+</tr>
+<tr>
+<td><code>std::stoi("99999999999")</code></td>
+<td>throws <code>std::out_of_range</code> (too big for an <code>int</code>)</td>
+</tr>
+<tr>
+<td><code>std::stod("3.14")</code></td>
+<td><code>3.14</code></td>
+</tr>
+<tr>
+<td><code>std::stod("2e3")</code></td>
+<td><code>2000</code></td>
+</tr>
+<tr>
+<td><code>std::stod("3.14abc")</code></td>
+<td><code>3.14</code></td>
+</tr>
+<tr>
+<td><code>std::stod("abc")</code></td>
+<td>throws <code>std::invalid_argument</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>To <strong>throw</strong> is to stop normal execution and signal an error. If nothing handles it, the program is terminated on the spot. For a program that runs <code>std::stoi</code> on its first argument without any protection, a typo looks like this:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>$ ./twice abc
+libc++abi: terminating due to uncaught exception of type std::invalid_argument: stoi: no conversion</code></pre></div>
+<p>The exact message depends on your system. A user typo should not crash your program, so wrap the conversion in a <code>try</code> block and put the recovery in a <code>catch</code> block. If the code in <code>try</code> throws, execution jumps straight to the matching <code>catch</code>. (Exceptions get a full lesson later; this pattern is all you need for now.)</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">text</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"forty"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">text</span><span class="p">);</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"parsed "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"not a number: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">text</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"too big: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">text</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>not a number: forty</pre></div>
+<p><code>std::stoi("forty")</code> throws <code>std::invalid_argument</code>, so the line that would print <code>parsed</code> never runs. Writing <code>catch (const std::exception&amp;)</code> catches both kinds of failure at once, which is enough when you do not care which went wrong.</p>
+<section class="deck" data-deck="16.stoi-prefix 16.catch-flow 16.to-int" aria-label="Check yourself"></section>
+<h2 id="checking-the-arguments">Checking the arguments</h2>
+<p>A well-behaved program checks two things before it trusts its arguments:</p>
+<ol>
+<li><strong>The count.</strong> Compare <code>argc</code> (or the size of your vector) with the number you need. Remember that the program name is included, so a program that wants two real arguments needs <code>argc == 3</code>.</li>
+<li><strong>The type.</strong> Convert each numeric argument inside <code>try</code>, and reject it if the conversion throws.</li>
+</ol>
+<p>When a check fails, print a short <strong>usage message</strong> that shows the correct way to run the program, then stop. Convention is to write error text to <code>std::cerr</code> (so it stays out of the program's normal output) and to return a <strong>nonzero status</strong> from <code>main</code>. A status of 0 means success. The shell keeps the last status in <code>$?</code>.</p>
+<p>Here is a complete program that follows those rules. Notice that <code>main</code> only checks and converts. The real work happens in a small function that takes ordinary values, so it could be called from anywhere, with no command line involved:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">PrintGreetings</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">times</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">times</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Hello, "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"!</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">argc</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="n">argv</span><span class="p">[])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">args</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">argc</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">args</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">argv</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">args</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cerr</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Usage: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">args</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" NAME TIMES</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">times</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">times</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="mi">2</span><span class="p">]);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">exception</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cerr</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"TIMES must be a whole number</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">times</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cerr</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"TIMES must be at least 1</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">PrintGreetings</span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span><span class="w"> </span><span class="n">times</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>./greet<span class="w"> </span>world<span class="w"> </span><span class="m">2</span>
+<span class="go">Hello, world!</span>
+<span class="go">Hello, world!</span>
+<span class="gp">$ </span>./greet<span class="w"> </span><span class="s2">"big wide world"</span><span class="w"> </span><span class="m">1</span>
+<span class="go">Hello, big wide world!</span>
+<span class="gp">$ </span>./greet<span class="w"> </span>world
+<span class="go">Usage: ./greet NAME TIMES</span>
+<span class="gp">$ </span><span class="nb">echo</span><span class="w"> </span><span class="nv">$?</span>
+<span class="go">1</span>
+<span class="gp">$ </span>./greet<span class="w"> </span>world<span class="w"> </span>many
+<span class="go">TIMES must be a whole number</span>
+<span class="gp">$ </span>./greet<span class="w"> </span>world<span class="w"> </span><span class="m">0</span>
+<span class="go">TIMES must be at least 1</span></code></pre></div>
+<div class="admonition note">
+<p class="admonition-title">Usage errors in this site's practice problems</p>
+<p>The practice problems here check a program's standard output and require it to exit with status 0. So in those problems you are asked to print the usage message to <code>std::cout</code> and <code>return 0;</code>. In your own command-line tools, prefer <code>std::cerr</code> and a nonzero status, as above.</p>
+</div>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: trusting stoi to reject bad input</p>
+<p><code>std::stoi</code> stops at the first character it cannot use, so <code>./greet world 2x</code> is accepted and treated as 2, and <code>3.9</code> becomes 3. If you need the <strong>whole</strong> argument to be a number, check its characters yourself before converting:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">bool</span><span class="w"> </span><span class="nf">IsWholeNumber</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">text</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">char</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="sc">'0'</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="sc">'9'</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>An argument that passes this check is only digits, so <code>std::stoi</code> will not throw <code>std::invalid_argument</code> on it. A very long run of digits can still throw <code>std::out_of_range</code>, so also limit the length if your program accepts large values.</p>
+</div>
+<section class="deck" data-deck="16.usage-count" aria-label="Check yourself"></section><section class="exercise" id="ex-repeat-word" data-exercise="16.repeat-word" aria-label="Exercise"></section>
+<h2 id="mistakes-to-avoid">Mistakes to avoid</h2>
+<p><strong>Reading an argument that is not there.</strong> <code>argv[1]</code> only exists when <code>argc</code> is at least 2. Using it with no arguments is undefined behavior, and in practice it usually crashes the program, because there is nothing there to read. Check <code>argc</code> before you index, always.</p>
+<p><strong>Forgetting that the program name counts.</strong> <code>./prog hello</code> has <code>argc == 2</code>. If you want exactly one real argument, test <code>argc != 2</code>, and read it from <code>argv[1]</code>, not <code>argv[0]</code>.</p>
+<p><strong>Forgetting the quotes.</strong> <code>./greet big wide world 3</code> is five real arguments, not two. If an argument contains spaces, the person running the program has to quote it, and your usage message should show that.</p>
+<p><strong>Mixing signed and unsigned.</strong> <code>argc</code> is an <code>int</code>, but <code>args.size()</code> is unsigned. Compare each only with its own kind (or with a plain literal such as <code>3</code>), and use an <code>int</code> loop counter when looping up to <code>argc</code>.</p>
+<p><strong>Doing the work in <code>main</code>.</strong> Parsing arguments is one job and acting on them is another. Keep <code>main</code> to checking and converting, and hand ordinary values to a function that does the work. That function is easy to test without a terminal.</p>
+<section class="deck" data-deck="16.guard-order 16.star" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Command-line arguments follow the program name: <code>./program arg1 arg2</code>. The shell splits on whitespace, and quotes group words into one argument and are removed before your program sees them. Quote special characters such as <code>*</code>.</li>
+<li>To receive arguments, write <code>int main(int argc, char* argv[])</code>. <code>argc</code> counts the arguments <strong>including the program name</strong>, so it is at least 1.</li>
+<li><code>argv[0]</code> is the program name and <code>argv[1]</code> to <code>argv[argc - 1]</code> are the user's arguments. Check <code>argc</code> before indexing.</li>
+<li>Arguments arrive as C-style strings. Convert each to <code>std::string</code> immediately, for example by pushing them into a <code>std::vector&lt;std::string&gt;</code>.</li>
+<li>Never compare <code>argv[i]</code> to a string literal with <code>==</code>. Convert to <code>std::string</code> first.</li>
+<li><code>std::stoi</code> converts text to an <code>int</code> and <code>std::stod</code> converts to a <code>double</code>. Both stop at the first unusable character and throw <code>std::invalid_argument</code> or <code>std::out_of_range</code> when they cannot convert.</li>
+<li>Catch those exceptions with <code>try</code> and <code>catch</code>, and check characters yourself if the whole argument must be a number.</li>
+<li>Validate the count and the types, print a usage message when something is wrong, and return a nonzero status from <code>main</code> (the practice problems here use status 0 and standard output instead).</li>
+<li>Use <code>int main()</code> when you do not need arguments, and an <code>int</code> loop counter when looping to <code>argc</code>.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="16.r-text-plus 16.r-unquoted-name 16.r-whole-check 16.r-stod-mix"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="16-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Longest Argument</h3>
+    <label class="solved"><input type="checkbox" data-solved="16-1"><span>Solved</span></label></header>
+  <div class="prose"><p>Write a program that looks at the arguments it was given on the command line and reports how many there are and which one is the longest.</p>
+<p>The program name does not count as one of the arguments. Print one line, <code>count: N</code>, where <code>N</code> is the number of arguments the user typed. If there is at least one argument, print a second line, <code>longest: ARG</code>, where <code>ARG</code> is the argument with the most characters. If several arguments tie for longest, report the one that was typed first.</p>
+<p>Use <code>int main(int argc, char* argv[])</code>. Convert the arguments to <code>std::string</code> before you work with them. The program always exits with status 0.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>The command-line arguments. The program reads nothing from standard input.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The line <code>count: N</code>, followed by the line <code>longest: ARG</code> only when <code>N</code> is at least 1.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Arguments</div><pre>pear &quot;red apple&quot; fig</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>count: 3
+longest: red apple</pre></div></div></div><div class="why"><p>The shell turns the quoted text into a single argument, so there are three arguments: <code>pear</code>, <code>red apple</code>, and <code>fig</code>. <code>red apple</code> has 9 characters, more than either of the others.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Arguments</div><pre><span class="empty">(empty)</span></pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>count: 0</pre></div></div></div><div class="why"><p>With no arguments, <code>argc</code> is 1 (only the program name), so the count is 0 and there is no longest argument to report.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= N &lt;= 50</code></li>
+<li>Each argument is at most 40 characters long.</li>
+<li>A quoted argument counts as one argument, and its spaces count as characters.</li>
+<li>On a tie for longest, the argument typed first wins.</li>
+<li>The program name (<code>argv[0]</code>) is not counted and is never reported.</li>
+</ul></div>
+  <div class="vs" data-vs="16-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p><code>argc</code> counts the program name, so the real arguments are <code>argv[1]</code> through <code>argv[argc - 1]</code>. Copy them into a <code>std::vector&lt;std::string&gt;</code> starting from index 1. Then the count is the vector's size. When looking for the longest, replace your best only if an argument is <strong>strictly longer</strong>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">argc</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="n">argv</span><span class="p">[])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">args</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">argc</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">args</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">argv</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"count: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">args</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">args</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">longest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">args</span><span class="p">[</span><span class="mi">0</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">arg</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">args</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">arg</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">longest</span><span class="p">.</span><span class="n">size</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">longest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">arg</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"longest: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">longest</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The loop starts at 1 to skip the program name, so <code>args.size()</code> is exactly the number of arguments the user typed. The program returns early when there are none, which also avoids reading <code>args[0]</code> from an empty vector. The comparison <code>arg.size() &gt; longest.size()</code> is strict, so a later argument of equal length never replaces an earlier one, and the first of a tie is kept.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="16-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Total of Whole Numbers</h3>
+    <label class="solved"><input type="checkbox" data-solved="16-2"><span>Solved</span></label></header>
+  <div class="prose"><p>Write a command-line program named <code>total</code> that adds up the whole numbers given as its arguments.</p>
+<p>A <strong>whole number</strong> here is an optional leading minus sign followed by one or more digits, such as <code>7</code>, <code>0</code>, or <code>-12</code>. Text such as <code>2.5</code>, <code>4x</code>, <code>+3</code>, <code>-</code>, or <code>ten</code> is <strong>not</strong> a whole number.</p>
+<ul>
+<li>If there is at least one argument and every argument is a whole number, print <code>total: SUM</code>, where <code>SUM</code> is the sum of all of them.</li>
+<li>Otherwise (no arguments, or at least one argument that is not a whole number), print the usage line <code>usage: total INTEGER...</code> and print nothing else.</li>
+</ul>
+<p>In both cases the program exits with status 0. The usage line goes to standard output so that the examples can capture it; a real tool would use <code>std::cerr</code> and a nonzero status.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>The command-line arguments. The program reads nothing from standard input.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Either the single line <code>total: SUM</code> or the single line <code>usage: total INTEGER...</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Arguments</div><pre>3 10 -4</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>total: 9</pre></div></div></div><div class="why"><p>All three arguments are whole numbers, and 3 + 10 + (-4) = 9.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Arguments</div><pre>8 2.5</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>usage: total INTEGER...</pre></div></div></div><div class="why"><p><code>2.5</code> is not a whole number, so the program prints the usage line and no total. Note that <code>std::stoi("2.5")</code> would quietly return 2, so the characters of each argument have to be checked before converting.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>At most 50 arguments.</li>
+<li>A valid whole number has at most 6 digits, so every valid input fits comfortably in an <code>int</code>, including the sum.</li>
+<li>An invalid argument can be any text, including an empty string (<code>""</code>), a lone <code>-</code>, or a very long string.</li>
+<li>The program must not crash or print anything other than the two lines described.</li>
+</ul></div>
+  <div class="vs" data-vs="16-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Write a helper <code>bool IsWholeNumber(const std::string&amp; text)</code> that handles the optional <code>-</code> and then checks that every remaining character is between <code>'0'</code> and <code>'9'</code> (and that at least one digit remains). Check <strong>all</strong> arguments with it before you convert or add anything, so that one bad argument anywhere produces only the usage line. After that, <code>std::stoi</code> is safe.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">IsWholeNumber</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">digits</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">text</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">digits</span><span class="p">.</span><span class="n">empty</span><span class="p">()</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">digits</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="sc">'-'</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">digits</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">digits</span><span class="p">.</span><span class="n">substr</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">digits</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">char</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">digits</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="sc">'0'</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="sc">'9'</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">argc</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="n">argv</span><span class="p">[])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">args</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">argc</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">args</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">argv</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">all_valid</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">!</span><span class="n">args</span><span class="p">.</span><span class="n">empty</span><span class="p">();</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">arg</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">args</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">IsWholeNumber</span><span class="p">(</span><span class="n">arg</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">all_valid</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">all_valid</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"usage: total INTEGER...</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">arg</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">args</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">arg</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"total: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Validation happens in a first pass over every argument, and arithmetic happens in a second pass, so the program never prints a partial total. <code>IsWholeNumber</code> does the type check by looking at characters, because <code>std::stoi</code> alone accepts things like <code>2.5</code> and <code>4x</code> by stopping at the first character it cannot use. Starting <code>all_valid</code> as <code>!args.empty()</code> also folds the "no arguments" case into the same usage path.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="16-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Command-Line Calculator</h3>
+    <label class="solved"><input type="checkbox" data-solved="16-3"><span>Solved</span></label></header>
+  <div class="prose"><p>Write a command-line program named <code>calc</code> that applies one arithmetic operator to two numbers given as arguments:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>calc NUMBER OP NUMBER</code></pre></div>
+<p><code>OP</code> is one of <code>+</code>, <code>-</code>, <code>*</code>, or <code>/</code>. (On a real command line the <code>*</code> has to be quoted, as in <code>calc 6 '*' 1.5</code>, or the shell would replace it with filenames.) The numbers are decimal values and are read with <code>std::stod</code>.</p>
+<p>Check the arguments in this order, and stop at the first problem:</p>
+<ol>
+<li>If there are not exactly three arguments, or the middle argument is not one of the four operators, print <code>usage: calc NUMBER OP NUMBER</code>.</li>
+<li>If either number cannot be converted by <code>std::stod</code> (it throws), print <code>error: bad number</code>.</li>
+<li>If <code>OP</code> is <code>/</code> and the right number is 0, print <code>error: division by zero</code>.</li>
+<li>Otherwise print the result of the operation, using the default formatting of <code>std::cout</code> for a <code>double</code>.</li>
+</ol>
+<p>Print exactly one line, and exit with status 0 in every case. (The messages go to standard output only so that the examples can capture them.)</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>The command-line arguments. The program reads nothing from standard input.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>One line: the result of the calculation, or one of the three messages above.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Arguments</div><pre>6 &#x27;*&#x27; 1.5</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>9</pre></div></div></div><div class="why"><p>There are three arguments (<code>6</code>, <code>*</code>, <code>1.5</code>), the operator is valid, and both numbers convert. 6 * 1.5 is 9, which <code>std::cout</code> prints as <code>9</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Arguments</div><pre>7 / 0</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>error: division by zero</pre></div></div></div><div class="why"><p>The arguments are well formed, but dividing by zero has no answer, so the program reports the error instead of printing <code>inf</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>A number argument is either a valid decimal such as <code>4</code>, <code>-2.5</code>, or <code>0.125</code>, or text that <code>std::stod</code> rejects outright, such as <code>abc</code>. Text with a valid number followed by junk (for example <code>1.5abc</code>) will not be used.</li>
+<li>The numbers' magnitudes are between 0 and 1,000,000 (no overflow).</li>
+<li>The operators <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code> are compared as text; any other text (for example <code>x</code> or <code>%</code>) is a usage error.</li>
+<li>Exactly one line is printed.</li>
+</ul></div>
+  <div class="vs" data-vs="16-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Convert the arguments to <code>std::string</code> first, so you can compare the operator with <code>==</code>. Put the two <code>std::stod</code> calls inside one <code>try</code> block with a <code>catch (const std::exception&amp;)</code>. Splitting the work into small functions (one that checks the operator, one that applies it) keeps <code>main</code> short.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">IsOperator</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">text</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"+"</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">text</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"-"</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">text</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"*"</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">text</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"/"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">double</span><span class="w"> </span><span class="nf">Apply</span><span class="p">(</span><span class="kt">double</span><span class="w"> </span><span class="n">left</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">op</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">right</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">op</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"+"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">right</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">op</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"-"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">right</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">op</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"*"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">right</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">argc</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="n">argv</span><span class="p">[])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">args</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">argc</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">args</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">argv</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">args</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">3</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="o">!</span><span class="n">IsOperator</span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="mi">1</span><span class="p">]))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"usage: calc NUMBER OP NUMBER</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stod</span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="mi">0</span><span class="p">]);</span>
+<span class="w">    </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stod</span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="mi">2</span><span class="p">]);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">exception</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"error: bad number</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"/"</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mf">0.0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"error: division by zero</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Apply</span><span class="p">(</span><span class="n">left</span><span class="p">,</span><span class="w"> </span><span class="n">args</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span><span class="w"> </span><span class="n">right</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The checks run in the order the problem states: shape first (count and operator), then the types of the numbers, then the division rule. The shell removes the quotes around <code>'*'</code>, so the program receives just <code>*</code>, which is why the operator can be compared with <code>==</code> after it has been stored in a <code>std::string</code>. The final <code>return left / right;</code> in <code>Apply</code> is reached only for <code>/</code>, because <code>IsOperator</code> has already rejected every other operator.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="16-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Say It With Options</h3>
+    <label class="solved"><input type="checkbox" data-solved="16-4"><span>Solved</span></label></header>
+  <div class="prose"><p>Write a command-line program named <code>say</code> that prints its words on one line, with two optional settings:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>say [-r] [-n COUNT] WORD...</code></pre></div>
+<p>Process the arguments from left to right. Settings and words may be mixed in any order.</p>
+<ul>
+<li><code>-r</code> turns on <strong>reverse mode</strong>: the words are printed in the opposite order.</li>
+<li><code>-n</code> must be followed by a <code>COUNT</code>, which is the <strong>next</strong> argument. It sets how many times the line is printed (the default is 1). If <code>-n</code> appears more than once, the last one wins. The <code>COUNT</code> argument is not a word.</li>
+<li>Every other argument is a <strong>word</strong>, including one that starts with a dash such as <code>-x</code>.</li>
+</ul>
+<p>The output is the line of words joined by single spaces (in reverse order if <code>-r</code> was given), printed <code>COUNT</code> times, one copy per line.</p>
+<p>A <code>COUNT</code> is valid only if it is written with digits alone, is 1 to 3 characters long, and has a value from 1 to 100. So <code>7</code> and <code>100</code> are valid, and <code>0</code>, <code>101</code>, <code>-3</code>, <code>2x</code>, <code>1.5</code>, and the empty string are not.</p>
+<p>Print the single line <code>usage: say [-r] [-n COUNT] WORD...</code> and nothing else if any of these is true:</p>
+<ul>
+<li><code>-n</code> is the last argument (it has no <code>COUNT</code>),</li>
+<li>the argument after <code>-n</code> is not a valid <code>COUNT</code>, or</li>
+<li>there are no words.</li>
+</ul>
+<p>The program always exits with status 0. (The usage line goes to standard output only so that the examples can capture it.)</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>The command-line arguments. The program reads nothing from standard input.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The line of words printed <code>COUNT</code> times, or the single usage line.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Arguments</div><pre>-n 2 -r one &quot;two three&quot; four</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>four two three one
+four two three one</pre></div></div></div><div class="why"><p>The words, in order, are <code>one</code>, <code>two three</code> (one quoted argument), and <code>four</code>. The <code>2</code> after <code>-n</code> is the count and is not a word. Reverse mode flips the order to <code>four</code>, <code>two three</code>, <code>one</code>, and the line is printed twice.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Arguments</div><pre>-n 0 hello</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>usage: say [-r] [-n COUNT] WORD...</pre></div></div></div><div class="why"><p>The argument after <code>-n</code> is <code>0</code>. A count must be at least 1, so it is invalid and the program prints the usage line instead of any words.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>At most 20 arguments, each at most 40 characters long.</li>
+<li>Options (<code>-r</code>, <code>-n</code>) are matched exactly as written.</li>
+<li>The argument after <code>-n</code> is always consumed as its count, even when it is invalid (and then the program prints the usage line).</li>
+<li>The text of a word is printed unchanged, and its spaces are preserved.</li>
+<li>The program prints either the usage line once or the words line exactly <code>COUNT</code> times, and nothing else.</li>
+</ul></div>
+  <div class="vs" data-vs="16-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Keep three pieces of state: a <code>bool</code> for reverse mode, an <code>int</code> count that starts at 1, and a <code>std::vector&lt;std::string&gt;</code> of words. Loop over the arguments with an index so that when you see <code>-n</code> you can look at <code>args[i + 1]</code> and then skip it by advancing <code>i</code> an extra step. Validate the count by characters before calling <code>std::stoi</code>, so <code>2x</code> and <code>1.5</code> are rejected. Write one helper that checks a count and another that builds the output line.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kMaxCount</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">100</span><span class="p">;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">PrintUsage</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"usage: say [-r] [-n COUNT] WORD...</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">IsValidCount</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">text</span><span class="p">.</span><span class="n">empty</span><span class="p">()</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">text</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">char</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="sc">'0'</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="sc">'9'</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">text</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="n">kMaxCount</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">JoinWords</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">words</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">reversed</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">line</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">words</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">i</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">line</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="s">" "</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">reversed</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">line</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">words</span><span class="p">[</span><span class="n">words</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">line</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">words</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">line</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">argc</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="n">argv</span><span class="p">[])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">args</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">argc</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">args</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">argv</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">reversed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">words</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">args</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"-r"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">reversed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"-n"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">args</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="o">!</span><span class="n">IsValidCount</span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">]))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">PrintUsage</span><span class="p">();</span>
+<span class="w">        </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">]);</span>
+<span class="w">      </span><span class="o">++</span><span class="n">i</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">words</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">words</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">PrintUsage</span><span class="p">();</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">line</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">JoinWords</span><span class="p">(</span><span class="n">words</span><span class="p">,</span><span class="w"> </span><span class="n">reversed</span><span class="p">);</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">copy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">copy</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">copy</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">line</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The main loop looks at one argument at a time. <code>-r</code> flips a flag, <code>-n</code> reads and validates the argument after it and then does <code>++i</code> so that the count is not also treated as a word, and anything else is added to <code>words</code>. Because <code>-n</code> is checked against <code>i + 1 &gt;= args.size()</code> before <code>args[i + 1]</code> is touched, a trailing <code>-n</code> cannot read past the end of the vector. <code>IsValidCount</code> checks the characters and the length before <code>std::stoi</code> is called, which both rejects <code>2x</code> and <code>1.5</code> and guarantees the conversion cannot throw. The reversal is done when the line is built, by reading <code>words</code> from the back, so the stored words are never modified.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="16-command-line-compilation-and-execution.html"><span>Previous</span><strong>Command-line compilation and execution</strong></a><a class="next" href="18-basic-input-output.html"><span>Next lesson</span><strong>Basic input/output</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/16.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

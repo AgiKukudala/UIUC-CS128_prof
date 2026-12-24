@@ -1,0 +1,422 @@
+[[mcq]]
+id = "who-survives"
+after = "Where objects live"
+ask = '''`F` has returned. Which of the three `int` objects it used still exist?'''
+code = '''
+void F() {
+  int local = 1;
+  static int saved = 2;
+  int* p = new int{3};
+}
+'''
+verify = "compiles"
+right = ['''`saved` and the `int` holding 3''', '''`saved` has static storage, so it lasts until the program ends. The `int` from `new` lasts until a `delete`, and there is none. Only `local` and the pointer `p` die with the frame.''']
+wrong = [
+  ['''Only the `int` holding 3''', '''This treats `saved` like a local. `static` gives it static storage: it is not in the stack frame, even though its name is only visible inside `F`.'''],
+  ['''Only the variable `saved`''', '''This assumes the `new`ed `int` dies with `p`. Destroying a pointer variable does nothing to the object it points to.'''],
+  ['''All of `local`, `saved` and the 3''', '''`local` is an ordinary local variable in the frame of `F`. Returning pops the frame and ends its lifetime.'''],
+]
+
+[[mcq]]
+id = "two-handles"
+after = "Creating one object with new"
+ask = '''What does this print?'''
+code = '''
+int* p = new int{4};
+int* q = p;
+*q = 9;
+std::cout << *p << " " << *q;
+delete p;
+'''
+verify = "output"
+right = ['''`9 9`''', '''`q = p` copies the address, not the `int`. There is one object on the free store with two pointers to it, so a write through either is seen through both.''']
+wrong = [
+  ['''`4 9`''', '''This assumes `q = p` made a second `int`. Only `new` creates one, and there is a single `new` here.'''],
+  ['''`4 4`''', '''This treats `*q = 9` as changing a private copy. `*q` names the very object that `*p` names.'''],
+  ['''`9 4`''', '''Both expressions reach the same object, so they cannot show two different values.'''],
+]
+
+[[mcq]]
+id = "arrow-and-copy"
+after = "Creating one object with new"
+ask = '''What does this print?'''
+code = '''
+struct Point {
+  int x;
+  int y;
+};
+
+int main() {
+  Point* p = new Point{1, 2};
+  Point copy = *p;
+  copy.x = 10;
+  p->y = 20;
+  std::cout << p->x << " " << copy.y;
+  delete p;
+}
+'''
+verify = "output"
+right = ['''`1 2`''', '''`Point copy = *p;` copies both members into a separate stack object. After that, changing `copy` leaves `*p` alone, and changing `*p` leaves `copy` alone.''']
+wrong = [
+  ['''`10 20`''', '''This treats `copy` as another name for `*p`. It would need to be a reference (`Point& copy`) for that.'''],
+  ['''`10 2`''', '''`copy.x = 10` writes only to the stack copy. `p->x` still reads the free-store object, which holds 1.'''],
+  ['''`1 20`''', '''`copy` was made before `p->y = 20` ran, so it holds the old `y`. A copy does not follow later changes.'''],
+]
+
+[[mcq]]
+id = "separate-objects"
+after = "Objects that outlive their function"
+ask = '''What does this print?'''
+code = '''
+int* MakeTen() {
+  int* result = new int{10};
+  return result;
+}
+
+int main() {
+  int* a = MakeTen();
+  int* b = MakeTen();
+  *a += 1;
+  std::cout << *a << " " << *b;
+  delete a;
+  delete b;
+}
+'''
+verify = "output"
+right = ['''`11 10`''', '''Every time `new` runs it creates another object. The two calls give two independent `int`s that both outlive the call that made them.''']
+wrong = [
+  ['''`11 11`''', '''This assumes both calls return the same object. That would be true of a `static` local, not of `new`.'''],
+  ['''`10 10`''', '''`*a += 1` changes the `int` that `a` points to, not a temporary copy of it.'''],
+  ['''`10 11`''', '''`*a` is the object that was incremented and it is printed first.'''],
+]
+
+[[mcq]]
+id = "reuse-after-delete"
+after = "Releasing with delete"
+ask = '''What is true of this code?'''
+code = '''
+int* p = new int{8};
+delete p;
+p = new int{3};
+std::cout << *p;
+delete p;
+'''
+verify = "output"
+prints = "3"
+right = ['''It is valid and prints `3`''', '''`delete` ended the first object, not the variable `p`. Once `p` holds the address of a new object it is safe to use again.''']
+wrong = [
+  ['''It is undefined: `p` was deleted''', '''You delete the object `p` points to, never `p` itself. `p` is dangling only until you give it a new address.'''],
+  ['''It deletes the same object twice''', '''The two `delete p;` lines see different addresses, one from each `new`, so each object is released once.'''],
+  ['''It is valid and prints `8`''', '''The assignment makes `p` point to the second object, which was initialized with 3.'''],
+]
+
+[[mcq]]
+id = "runtime-size"
+after = "Arrays on the free store"
+ask = '''`n` is only known while the program runs. Which line completes this so it prints `7`?'''
+code = '''
+int n = 0;
+std::cin >> n;
+____
+data[n - 1] = 7;
+std::cout << data[n - 1];
+delete[] data;
+'''
+stdin = "5"
+verify = "fill"
+prints = "7"
+right = ['''`int* data = new int[n];`''', '''Square brackets give an element count, which may be a run-time value. The result is a pointer to the first of `n` `int`s.''']
+wrong = [
+  ['''`int* data = new int{n};`''', '''Braces initialize one `int` with the value `n`. `data[n - 1]` then writes far past that single object.'''],
+  ['''`int data[] = new int[n];`''', '''`new[]` produces an `int*`, not an array, so it cannot initialize an array variable.'''],
+  ['''`int data = new int[n];`''', '''What comes back from `new[]` is an address. It must be stored in an `int*`, not an `int`.'''],
+]
+
+[[mcq]]
+id = "partial-new-array"
+after = "Arrays on the free store"
+ask = '''What does this print?'''
+code = '''
+int* a = new int[5]{6, 7};
+std::cout << a[1] << " " << a[4];
+delete[] a;
+'''
+verify = "output"
+right = ['''`7 0`''', '''The listed values fill indices 0 and 1. Because there is an initializer list, every element it does not cover becomes 0.''']
+wrong = [
+  ['''`6 0`''', '''This counts from 1. `a[1]` is the second element, which is 7.'''],
+  ['''`7 7`''', '''The last listed value is not repeated to the end. The uncovered elements are value-initialized to 0.'''],
+  ['''`7` then a garbage value''', '''Garbage is what `new int[5]` with no braces gives. Any braced list, even a short one, initializes all five.'''],
+]
+
+[[mcq]]
+id = "one-element-array"
+after = "Two flavors of delete"
+ask = '''This compiles. Which `delete` is wrong?'''
+code = '''
+int* a = new int{5};
+int* b = new int[5]{};
+int* c = new int[1]{};
+delete a;
+delete[] b;
+delete c;
+'''
+verify = "compiles"
+right = ['''`delete c;`''', '''`c` came from `new[]`, even though the array has only one element. The form of the `new` decides, so it needs `delete[] c;`.''']
+wrong = [
+  ['''`delete a;`''', '''`new int{5}` makes one object holding 5. The braces are not a length, so plain `delete` matches.'''],
+  ['''`delete[] b;`''', '''`b` came from `new int[5]`, so `delete[]` is the matching form.'''],
+  ['''None of the three''', '''The compiler accepts all three because every pointer is an `int*`. That does not make them all correct.'''],
+]
+
+[[mcq]]
+id = "where-is-what"
+after = "Stack or free store?"
+ask = '''Inside a function, where do `d` and the three `double`s live?'''
+code = '''
+double* d = new double[3]{};
+'''
+verify = "compiles"
+right = ['''`d` on the stack, elements on the free store''', '''`d` is a named local variable, so it is in the stack frame. The unnamed array that `new[]` created is on the free store.''']
+wrong = [
+  ['''`d` on the free store, elements on the stack''', '''This is reversed. Named locals are on the stack, and `new` creates on the free store.'''],
+  ['''`d` and the elements are both on the free store''', '''Being initialized by `new` does not move the pointer variable. It is an ordinary local that holds an address.'''],
+  ['''`d` and the elements are both on the stack''', '''This would be a local array, `double d[3]{};`. Here the elements were requested with `new`.'''],
+]
+
+[[mcq]]
+id = "nested-release"
+after = "Stack or free store?"
+ask = '''Which pair of statements releases everything, in a safe order?'''
+code = '''
+struct Bag {
+  int* items;
+  int size;
+};
+
+int main() {
+  Bag* bag = new Bag{new int[3]{}, 3};
+  // release here
+}
+'''
+verify = "compiles"
+right = ['''`delete[] bag->items; delete bag;`''', '''There were two `new`s, so there are two releases. The array must go first, while `bag` still exists to tell you where it is.''']
+wrong = [
+  ['''`delete bag; delete[] bag->items;`''', '''After `delete bag;` reading `bag->items` is a use of a dead object. Release the inner block first.'''],
+  ['''`delete[] bag; delete bag->items;`''', '''Both forms are swapped. `bag` is a single object and `items` is an array.'''],
+  ['''`bag->items = nullptr; delete bag;`''', '''Nulling a pointer releases nothing. It throws away the only address of the array, which can then never be deleted.'''],
+]
+
+[[type]]
+id = "free-array"
+after = "Two flavors of delete"
+ask = '''Complete the line that releases this array.'''
+code = '''
+int* seats = new int[40]{};
+____
+std::cout << "released";
+'''
+verify = "fill"
+prints = "released"
+answers = ["delete[] seats;", "delete [] seats;"]
+why = '''The block came from `new[]`, so it goes back with `delete[]`. The count is not written again: you give only the pointer.'''
+
+[[type]]
+id = "arrow-form"
+after = "Creating one object with new"
+ask = '''`p` points to a struct with an `int` member `age`. Rewrite `(*p).age` using the shorthand.'''
+code = '''
+struct Pet {
+  int age;
+};
+
+int main() {
+  Pet* p = new Pet{3};
+  std::cout << ____;
+  delete p;
+}
+'''
+verify = "fill"
+prints = "3"
+answers = ["p->age"]
+why = '''`p->age` follows the pointer and then picks the member. `p.age` does not compile, because `p` is a pointer and has no members.'''
+
+[[code]]
+id = "shifted-copy"
+after = "Objects that outlive their function"
+title = "Return a new, moved point"
+kind = "function"
+prompt = '''
+Write `MovedRight(p, dx)`. It returns a pointer to a **new** `Point` on the free store with the same `y` as `*p` and an `x` that is `dx` larger. The original point must not change.
+
+The caller deletes the result.
+'''
+given = '''
+struct Point {
+  int x;
+  int y;
+};
+'''
+starter = '''
+Point* MovedRight(const Point* p, int dx) {
+  // your code here
+  return nullptr;
+}
+'''
+solution = '''
+Point* MovedRight(const Point* p, int dx) {
+  return new Point{p->x + dx, p->y};
+}
+'''
+hint = '''`new Point{..., ...}` can be given the two member values directly. Read them from `*p` with `->`.'''
+takeaway = '''A function can hand back an object it made with `new`, and the caller then has the job of deleting it.'''
+leaks = true
+[[code.tests]]
+run = '''Point start{2, 5};
+Point* moved = MovedRight(&start, 3);
+std::cout << moved->x << " " << moved->y;
+delete moved;'''
+expect = "5 5"
+[[code.tests]]
+run = '''Point start{2, 5};
+Point* moved = MovedRight(&start, 3);
+std::cout << start.x << " " << (moved != &start);
+delete moved;'''
+expect = "2 1"
+[[code.tests]]
+run = '''Point start{0, -1};
+Point* moved = MovedRight(&start, -4);
+std::cout << moved->x << " " << moved->y;
+delete moved;'''
+expect = "-4 -1"
+
+[[code]]
+id = "tally-repeats"
+after = "Arrays on the free store"
+title = "Count repeated IDs"
+kind = "function"
+prompt = '''
+`ids` holds `n` numbers, each from 0 to `max_id`. Return how many **different** IDs appear more than once.
+
+Use a temporary tally array on the free store, with one slot per possible ID, and release it before you return.
+'''
+starter = '''
+int CountRepeats(const int* ids, int n, int max_id) {
+  // your code here
+  return 0;
+}
+'''
+solution = '''
+int CountRepeats(const int* ids, int n, int max_id) {
+  int* seen = new int[max_id + 1]{};
+  int repeats = 0;
+  for (int i = 0; i < n; ++i) {
+    seen[ids[i]]++;
+    if (seen[ids[i]] == 2) {
+      repeats++;
+    }
+  }
+  delete[] seen;
+  return repeats;
+}
+'''
+hint = '''IDs 0 through `max_id` need `max_id + 1` slots, all starting at 0. Count an ID at the moment its tally reaches 2.'''
+takeaway = '''Size a scratch array at run time with `new[]`, zero it with `{}`, and `delete[]` it before returning.'''
+leaks = true
+[[code.tests]]
+run = '''int ids[5] = {3, 1, 3, 0, 1};
+std::cout << CountRepeats(ids, 5, 3);'''
+expect = "2"
+[[code.tests]]
+run = '''int ids[4] = {7, 7, 7, 7};
+std::cout << CountRepeats(ids, 4, 7);'''
+expect = "1"
+[[code.tests]]
+run = '''int ids[3] = {0, 1, 2};
+std::cout << CountRepeats(ids, 3, 9);'''
+expect = "0"
+
+# ---- recall
+
+[[mcq]]
+id = "r-block-scope"
+recall = true
+ask = '''What does this print?'''
+code = '''
+int* keep = nullptr;
+{
+  int x = 5;
+  keep = new int{x + 1};
+  x = 50;
+}
+std::cout << *keep;
+delete keep;
+'''
+verify = "output"
+right = ['''`6`''', '''`new int{x + 1}` makes a separate `int` and gives it the value 6 at that moment. It has no tie to `x`, and the closing brace ends `x` but not the new object.''']
+wrong = [
+  ['''`51`''', '''The initializer is evaluated once, when `new` runs. It is not recalculated when `x` changes.'''],
+  ['''`50`''', '''This treats `keep` as pointing at `x`. It points at a new object on the free store.'''],
+  ['''Unpredictable, `x` is gone''', '''That would be so after `keep = &x;`. The object made by `new` outlives the block.'''],
+]
+
+[[mcq]]
+id = "r-brace-vs-bracket"
+recall = true
+ask = '''What does this print?'''
+code = '''
+int* a = new int{3};
+int* b = new int[3]{};
+std::cout << *a << " " << *b;
+delete a;
+delete[] b;
+'''
+verify = "output"
+right = ['''`3 0`''', '''`new int{3}` is one `int` with the value 3. `new int[3]{}` is three zeros, and `*b` is the first of them.''']
+wrong = [
+  ['''`0 3`''', '''The two forms are swapped here. Braces give a value and square brackets give a count.'''],
+  ['''`3 3`''', '''The 3 in `new int[3]` is how many elements there are, not what they hold.'''],
+  ['''`0 0`''', '''`{3}` initializes the single object with 3. Only empty braces would give 0.'''],
+]
+
+[[mcq]]
+id = "r-count-objects"
+recall = true
+ask = '''When the last line shown has run, how many separate objects has this code created on the free store?'''
+code = '''
+int* a = new int{1};
+int* b = a;
+int* c = new int[2]{};
+int d = *a + c[0];
+'''
+verify = "compiles"
+right = ['''Two: one `int` and one array''', '''Only `new` creates free-store objects, and there are two `new`s. `b` is a second pointer to the first, and `d` is a stack copy of a value.''']
+wrong = [
+  ['''Three: `a`, `b` and the array `c`''', '''This counts pointers. `b = a` copies an address and creates nothing on the free store.'''],
+  ['''Four: `a`, `b`, `c` and `d`''', '''All four names are local variables on the stack. The free-store objects are the unnamed ones.'''],
+  ['''One: only the array made by `c`''', '''`new int{1}` also puts an object on the free store. It does not need square brackets to do so.'''],
+]
+
+[[mcq]]
+id = "r-struct-array"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct Item {
+  int id;
+  int count;
+};
+
+int main() {
+  Item* items = new Item[2]{{1, 2}, {3, 4}};
+  std::cout << items->count + items[1].id;
+  delete[] items;
+}
+'''
+verify = "output"
+right = ['''`5`''', '''`items->count` is the `count` of the first element (2), and `items[1].id` is the `id` of the second (3).''']
+wrong = [
+  ['''`7`''', '''This reads `items->count` from the second element. The pointer itself is the address of element 0.'''],
+  ['''`3`''', '''This treats `items[1]` as the first element. Index 1 is the second one, whose `id` is 3, added to 2.'''],
+  ['''`6`''', '''This uses `count` for both terms. The second term asks for `id`.'''],
+]

@@ -1,0 +1,722 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Line-by-line debugging · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="18">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-use-a-debugger" data-marks=""><span>Why use a debugger</span></a></li><li><a href="#build-before-you-debug" data-marks="q:18.debug-flag"><span>Build before you debug</span></a></li><li><a href="#breakpoints-and-continue" data-marks="q:18.paused-line q:18.third-hit c:18.fix-loop"><span>Breakpoints and Continue</span></a></li><li><a href="#the-variables-panel" data-marks="q:18.watch-value q:18.junk-value"><span>The Variables panel</span></a></li><li><a href="#stepping-through-code" data-marks="q:18.over-vs-into q:18.step-out-state"><span>Stepping through code</span></a></li><li><a href="#the-call-stack" data-marks="q:18.stack-top q:18.bad-argument"><span>The call stack</span></a></li><li><a href="#a-debugging-routine" data-marks="q:18.narrow-down c:18.fix-max"><span>A debugging routine</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:18.r-never-hit q:18.r-recursion-frames q:18.r-huge-loop q:18.r-step-trace"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="18-1"><span>What the Panel Shows at Each Pause</span></a></li><li><a href="#problem-2" data-pmark="18-2"><span>Over, Into, and Out</span></a></li><li><a href="#problem-3" data-pmark="18-3"><span>Fix It From the Debugger Trace</span></a></li><li><a href="#problem-4" data-pmark="18-4"><span>Reading a Recursive Call Stack</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 4, lesson 19 of 76</p>
+      <h1>Line-by-line debugging</h1>
+      <p class="lede">A debugger pauses your running program at lines you choose, lets you step through it one line at a time, and shows the variables and function calls behind the current line.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-use-a-debugger">Why use a debugger</h2>
+<p>Your program prints 40 when it should print 80. The code looks right, so you start adding <code>std::cout</code> lines, rebuilding, and rerunning. That works, but every guess costs a rebuild, and you have to decide in advance which variables are worth printing.</p>
+<p>A <strong>debugger</strong> runs your program under its control instead. It can pause the program at a line you pick, show the current value of every variable, and let you move forward one line at a time. Rather than guessing what to print, you stop the program at the moment you care about and look at its real state.</p>
+<p>This lesson uses the Visual Studio Code debugger from the course environment. Other debuggers (gdb, lldb) call the buttons slightly different names, but the ideas are identical.</p>
+<h2 id="build-before-you-debug">Build before you debug</h2>
+<p>The debugger does not run your source code. It runs the <strong>executable</strong> you compiled, and it uses extra information stored inside that file to connect machine instructions back to lines of source. That has two consequences.</p>
+<p>First, the executable must contain that information, which means compiling with the <code>-g</code> flag:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-g<span class="w"> </span>main.cc<span class="w"> </span>-o<span class="w"> </span>main</code></pre></div>
+<p>Second, the executable must match your source. Save the file (VS Code shows a dot on the tab of an unsaved file), recompile, and only then start the debugger. If you edit the code and skip the rebuild, the debugger happily runs the old program.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: debugging a stale executable</p>
+<p>You fix a line, start the debugger, and the bug is still there. Or a breakpoint stops on a line that does not match what you see in the editor, or shows up grey and never triggers. All of these usually mean the executable is older than the source. Save, rebuild, and start again before you suspect anything else.</p>
+</div>
+<section class="deck" data-deck="18.debug-flag" aria-label="Check yourself"></section>
+<h2 id="breakpoints-and-continue">Breakpoints and Continue</h2>
+<p>A <strong>breakpoint</strong> is a marker on a line that tells the debugger to pause the program just before it runs that line. To add one, click in the margin to the left of the line number; a red dot appears. Click the dot again to remove it. (Pressing F9 with the cursor on a line toggles a breakpoint too.)</p>
+<p>Here is a program that adds up the digits of a number. Line numbers matter for the rest of this section, so the table below gives the ones we will use.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1234</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">digit</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">digit</span><span class="p">;</span>
+<span class="w">    </span><span class="n">n</span><span class="w"> </span><span class="o">/=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"digit sum = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>digit sum = 10</pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Line</th>
+<th>Code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>7</td>
+<td><code>int digit = n % 10;</code></td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>total += digit;</code></td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>n /= 10;</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Put a breakpoint on line 8 and start the debugger. The program runs at normal speed until it is about to execute line 8, then pauses and highlights that line. <strong>The highlighted line has not run yet.</strong> Everything you see reflects the program's state just before that line.</p>
+<p>The <strong>Continue</strong> button (F5) resumes the program at full speed. It runs until the next time a breakpoint is reached, or until the program ends. Because line 8 is inside a loop, you pause once per iteration:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Pause</th>
+<th><code>n</code></th>
+<th><code>digit</code></th>
+<th><code>total</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1st</td>
+<td>1234</td>
+<td>4</td>
+<td>0</td>
+</tr>
+<tr>
+<td>2nd</td>
+<td>123</td>
+<td>3</td>
+<td>4</td>
+</tr>
+<tr>
+<td>3rd</td>
+<td>12</td>
+<td>2</td>
+<td>7</td>
+</tr>
+<tr>
+<td>4th</td>
+<td>1</td>
+<td>1</td>
+<td>9</td>
+</tr>
+</tbody>
+</table></div>
+<p>On the first pause <code>digit</code> is already 4 but <code>total</code> is still 0, because <code>total += digit;</code> is the line you are paused on. After the fourth Continue there are no more breakpoint hits, so the program finishes and prints <code>digit sum = 10</code>.</p>
+<p>A breakpoint on a line that never executes never pauses. That is useful information in itself: if you expected a branch to run and the debugger sails past, the branch is not being taken. If you click on a blank line or a comment, the debugger usually moves the breakpoint to the next line that has code, or draws it grey to show it could not be placed.</p>
+<section class="deck" data-deck="18.paused-line 18.third-hit" aria-label="Check yourself"></section><section class="exercise" id="ex-fix-loop" data-exercise="18.fix-loop" aria-label="Exercise"></section>
+<h2 id="the-variables-panel">The Variables panel</h2>
+<p>While the program is paused, the <strong>Variables</strong> panel in the Run and Debug sidebar lists the local variables and parameters of the function you are paused in. Each entry shows the current value. A <code>std::vector</code> or <code>std::string</code> has an arrow you can expand to see its elements. Hovering over a variable in the editor shows the same value, and values that changed since the previous pause are normally highlighted so they stand out.</p>
+<p>Two details trip people up.</p>
+<p>The panel shows state <strong>before</strong> the highlighted line runs, as the table above demonstrated. When you want to know what a line did, step past it and look again.</p>
+<p>The panel also lists variables whose declarations have not run yet. They exist in the function's scope, but nothing has been stored in them, so they show leftover bits from earlier use of that memory: a number like -317895392 that changes from run to run. Do not read meaning into it.</p>
+<p>The <strong>Watch</strong> panel lets you type your own expressions, such as <code>total / 2</code> or <code>n % 10</code>, and recomputes them at every pause. Use it for a value that is not a plain variable. Stick to simple arithmetic on variables; expressions that call functions can fail or change your program's state.</p>
+<section class="deck" data-deck="18.watch-value 18.junk-value" aria-label="Check yourself"></section>
+<h2 id="stepping-through-code">Stepping through code</h2>
+<p>Continue skips ahead to the next breakpoint. To move a line at a time, use the three stepping commands. Each runs a little of your program and then pauses again.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Shortcut</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Step Over</strong></td>
+<td>F10</td>
+<td>Runs the current line completely. If the line calls a function, the whole call runs without pausing inside it. Pauses on the next line of the current function.</td>
+</tr>
+<tr>
+<td><strong>Step Into</strong></td>
+<td>F11</td>
+<td>If the current line calls one of your functions, pauses on that function's first line. If there is no call, it behaves like Step Over.</td>
+</tr>
+<tr>
+<td><strong>Step Out</strong></td>
+<td>Shift+F11</td>
+<td>Runs until the current function returns, then pauses back in the caller.</td>
+</tr>
+</tbody>
+</table></div>
+<p>On a laptop keyboard you may need to hold the Fn key for the F-keys; the buttons on the debug toolbar do the same thing.</p>
+<p>Here is a program with three functions. Its lines are numbered from the <code>#include</code>, which is line 1.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Halve</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">half</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">half</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Describe</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">smaller</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Halve</span><span class="p">(</span><span class="n">value</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">gap</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">smaller</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">gap</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">start</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">9</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Describe</span><span class="p">(</span><span class="n">start</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"result = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>result = 5</pre></div>
+<p>Set a breakpoint on line 16, <code>int result = Describe(start);</code>, and start the debugger. This table shows each command and where the debugger pauses afterwards:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Paused at</th>
+<th>In function</th>
+<th>Variables panel</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>(reach breakpoint)</td>
+<td>line 16</td>
+<td><code>main</code></td>
+<td><code>start</code> = 9, <code>result</code> = junk</td>
+</tr>
+<tr>
+<td>Step Into</td>
+<td>line 9</td>
+<td><code>Describe</code></td>
+<td><code>value</code> = 9, <code>smaller</code> = junk, <code>gap</code> = junk</td>
+</tr>
+<tr>
+<td>Step Into</td>
+<td>line 4</td>
+<td><code>Halve</code></td>
+<td><code>n</code> = 9, <code>half</code> = junk</td>
+</tr>
+<tr>
+<td>Step Over</td>
+<td>line 5</td>
+<td><code>Halve</code></td>
+<td><code>n</code> = 9, <code>half</code> = 4</td>
+</tr>
+<tr>
+<td>Step Out</td>
+<td>line 9</td>
+<td><code>Describe</code></td>
+<td><code>value</code> = 9, <code>smaller</code> = junk, <code>gap</code> = junk</td>
+</tr>
+<tr>
+<td>Step Over</td>
+<td>line 10</td>
+<td><code>Describe</code></td>
+<td><code>value</code> = 9, <code>smaller</code> = 4, <code>gap</code> = junk</td>
+</tr>
+<tr>
+<td>Step Over</td>
+<td>line 11</td>
+<td><code>Describe</code></td>
+<td><code>value</code> = 9, <code>smaller</code> = 4, <code>gap</code> = 5</td>
+</tr>
+<tr>
+<td>Step Out</td>
+<td>line 16</td>
+<td><code>main</code></td>
+<td><code>start</code> = 9, <code>result</code> = junk</td>
+</tr>
+<tr>
+<td>Step Over</td>
+<td>line 17</td>
+<td><code>main</code></td>
+<td><code>start</code> = 9, <code>result</code> = 5</td>
+</tr>
+</tbody>
+</table></div>
+<p>The Step Out rows are the surprising ones. After Halve finishes, the debugger pauses on line 9 again, and <code>smaller</code> still holds junk. The call has returned, but storing its result into <code>smaller</code> is the rest of line 9, and that remainder has not run. One more Step Over finishes the line. The same thing happens when <code>Describe</code> returns to line 16.</p>
+<p>In practice: use Step Over by default, Step Into when you suspect the function being called, and Step Out when you realize the bug is not in the function you are in.</p>
+<div class="admonition tip">
+<p class="admonition-title">Stepping into code that is not yours</p>
+<p>On a line that calls a library function, such as <code>std::cout &lt;&lt;</code> or <code>std::vector::at</code>, Step Into either skips the call or opens the library's source file, depending on your setup. If you land somewhere that is not your code, press Step Out.</p>
+</div>
+<p>Stepping through a loop revisits the <code>for</code> or <code>while</code> header on each pass. Some debuggers also pause on the closing brace of the loop body. Both are normal.</p>
+<section class="deck" data-deck="18.over-vs-into 18.step-out-state" aria-label="Check yourself"></section>
+<h2 id="the-call-stack">The call stack</h2>
+<p>When <code>main</code> calls <code>Describe</code> and <code>Describe</code> calls <code>Halve</code>, all three calls are active at once. Each active call has its own <strong>frame</strong>: its own copy of the parameters and local variables. The <strong>call stack</strong> is the list of active frames, with the running function on top and <code>main</code> at the bottom.</p>
+<p>The <strong>Call Stack</strong> panel shows that list. At line 4 of the session above it looks like this:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>Halve(n=9)          line 4    &lt;- running now (top of the stack)
+Describe(value=9)   line 9    &lt;- waiting for Halve to return
+main                line 16   &lt;- waiting for Describe to return</code></pre></div>
+<p>Every frame except the top one shows the line of the call it is waiting on. Click a frame and the editor jumps to that line while the Variables panel switches to that frame's variables. This matters when the same function appears more than once. A recursive function has one frame per active call, each with its own <code>n</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Factorial</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">Factorial</span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Factorial</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>6</pre></div>
+<p>With a breakpoint on the <code>return 1;</code> line, the program pauses with this stack:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>Factorial(n=1)
+Factorial(n=2)
+Factorial(n=3)
+main</code></pre></div>
+<p>Three separate <code>n</code> variables exist right now, and clicking each frame shows its own. Below <code>main</code> you may see a few extra frames from the system that starts your program. Ignore them.</p>
+<p>The call stack answers "how did we get here?" If a function runs with a bad argument, the frame just below it is the caller that passed it.</p>
+<section class="deck" data-deck="18.stack-top 18.bad-argument" aria-label="Check yourself"></section>
+<h2 id="a-debugging-routine">A debugging routine</h2>
+<p>Stepping through every line of a program is slow. A reliable routine is faster:</p>
+<ol>
+<li>Run the program on a small input where you know the right answer.</li>
+<li>Pick a line and decide what a variable should hold when execution reaches it.</li>
+<li>Put a breakpoint on that line, start the debugger, and compare the Variables panel with your expectation.</li>
+<li>If it matches, the bug is later: Continue to a later breakpoint, or step forward. If it does not match, the bug is earlier: move your breakpoint up.</li>
+<li>When you find the first line whose result is wrong, fix it, save, rebuild, and rerun the same input.</li>
+</ol>
+<p>As an example, suppose the digit-sum program is changed to <code>while (n &gt; 10)</code> and prints <code>digit sum = 9</code> for 1234 instead of 10. Expectation: the loop should run four times. A breakpoint on line 8 pauses only three times. After the third pause the program finishes with <code>n</code> equal to 1, so the loop condition rejected <code>n = 1</code>. The condition should be <code>n &gt; 0</code>.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: stepping through a huge loop line by line</p>
+<p>A loop that runs 1,000 times does not need 1,000 presses of Step Over. Put a breakpoint after the loop and Continue, or right-click the breakpoint to make it conditional (for example, pause only when <code>n == 12</code>).</p>
+</div>
+<p>Other habits worth building: remember the breakpoint pauses before the line, compare against the value you expect rather than the value you suspect the code produces, and remove breakpoints once the bug is fixed so the next run does not stop unexpectedly.</p>
+<section class="deck" data-deck="18.narrow-down" aria-label="Check yourself"></section><section class="exercise" id="ex-fix-max" data-exercise="18.fix-max" aria-label="Exercise"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>A debugger runs your compiled executable and can pause it. Compile with <code>-g</code>, save your files, and rebuild before you debug, or you will debug an old program.</li>
+<li>A <strong>breakpoint</strong> pauses the program just before its line runs. The highlighted line has not executed yet.</li>
+<li><strong>Continue</strong> runs until the next breakpoint hit or the end of the program. A breakpoint inside a loop pauses on every pass.</li>
+<li>The <strong>Variables</strong> panel shows the locals and parameters of the current frame, as they are before the highlighted line runs. Variables not yet initialized show junk. <strong>Watch</strong> evaluates expressions you type.</li>
+<li><strong>Step Over</strong> runs one line without entering calls. <strong>Step Into</strong> enters a call on the current line. <strong>Step Out</strong> finishes the current function and returns to its caller, usually landing on the call line before it finishes.</li>
+<li>The <strong>call stack</strong> lists the active function calls, top frame first and <code>main</code> last. Clicking a frame shows that frame's variables.</li>
+<li>Debug by comparing what you expect at a line with what the panel shows, and look for the first line where they disagree.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="18.r-never-hit 18.r-recursion-frames 18.r-huge-loop 18.r-step-trace"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="18-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>What the Panel Shows at Each Pause</h3>
+    <label class="solved"><input type="checkbox" data-solved="18-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A shopping program adds up a list of prices. You put a breakpoint on the line marked <code>&lt;-- breakpoint</code>, start the debugger, and press <strong>Continue</strong> every time the program pauses, until the program ends.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">prices</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">PRICES</span><span class="p">;</span><span class="w">  </span><span class="c1">// PRICES is replaced by each example's list</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">prices</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">price</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">prices</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">);</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">price</span><span class="p">;</span><span class="w">  </span><span class="c1">// &lt;-- breakpoint</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"total = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Write down what the Variables panel shows each time the debugger pauses, and what the program itself prints.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>PRICES</code>: the initializer for the <code>prices</code> vector, written as C++ code.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>One line per pause, in order, in the form <code>paused: i=&lt;i&gt; price=&lt;price&gt; total=&lt;total&gt;</code>, using the values the panel shows at that pause. The program's own output (<code>total = ...</code>) appears on its own line at the moment the program prints it. If the breakpoint is never reached, there are no <code>paused:</code> lines.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;int&gt; prices = {4, 7, 3};</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>paused: i=0 price=4 total=0
+paused: i=1 price=7 total=4
+paused: i=2 price=3 total=11
+total = 14</pre></div></div></div><div class="why"><p>The debugger pauses before <code>total = total + price;</code> runs, so each pause shows the total from before that line adds the current price. After the third Continue the loop is over and the program prints its result.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;int&gt; prices = {};</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>total = 0</pre></div></div></div><div class="why"><p>The loop body never runs for an empty vector, so the breakpoint line is never reached. The debugger never pauses and the program simply runs to the end.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Report values as they are before the marked line runs, not after.</li>
+<li>Each pause corresponds to one pass through the loop body; there is exactly one breakpoint.</li>
+<li>Only <code>i</code>, <code>price</code>, and <code>total</code> are reported. Every value is an exact integer, never junk.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Do not look at the answer the line is about to produce. Trace the loop by hand: for each pass, write down <code>i</code>, <code>price</code>, and the value <code>total</code> has at the moment just before <code>total = total + price;</code> executes.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>On each pass of the loop, <code>i</code> is the index, <code>price</code> is <code>prices.at(i)</code>, and <code>total</code> is the sum of all prices from earlier passes, because the marked line has not yet added the current price.</p>
+<p>For <code>{4, 7, 3}</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Pause</th>
+<th><code>i</code></th>
+<th><code>price</code></th>
+<th><code>total</code> before the line runs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1st</td>
+<td>0</td>
+<td>4</td>
+<td>0</td>
+</tr>
+<tr>
+<td>2nd</td>
+<td>1</td>
+<td>7</td>
+<td>4</td>
+</tr>
+<tr>
+<td>3rd</td>
+<td>2</td>
+<td>3</td>
+<td>11</td>
+</tr>
+</tbody>
+</table></div>
+<p>After the third Continue the loop ends and the program prints <code>total = 14</code>.</p>
+<p>For <code>{}</code>, the loop condition <code>0 &lt; 0</code> is false on the first check, so the body and the breakpoint never run. There are no pauses, only the program's output <code>total = 0</code>.</p>
+<p>The mistake to avoid is reading the pause as "after the line ran". If you did, the first pause would show <code>total=4</code> instead of <code>total=0</code>.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="18-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Over, Into, and Out</h3>
+    <label class="solved"><input type="checkbox" data-solved="18-2"><span>Solved</span></label></header>
+  <div class="prose"><p>You are debugging this program in the debugger. Line numbers are shown on the left; they are not part of the code.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> 1  #include &lt;iostream&gt;
+ 2
+ 3  int Triple(int x) {
+ 4    int result = x * 3;
+ 5    return result;
+ 6  }
+ 7
+ 8  int Bonus(int base) {
+ 9    int extra = Triple(base);
+10    int capped = extra;
+11    if (capped &gt; 20) {
+12      capped = 20;
+13    }
+14    return capped;
+15  }
+16
+17  int main() {
+18    int points = 5;
+19    int prize = Bonus(points);
+20    points = points + prize;
+21    std::cout &lt;&lt; points &lt;&lt; "\n";
+22    return 0;
+23  }</code></pre></div>
+<p>Each example gives a breakpoint line and a sequence of stepping commands. Start the debugger, let it pause at the breakpoint, then apply the commands one at a time. Report the line the debugger is paused on after the <strong>last</strong> command, and the values of the variables of that function that already hold a value.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>A breakpoint line number. Start the debugger and let it pause there for the first time.</li>
+<li>A list of stepping commands (<code>Step Over</code>, <code>Step Into</code>, <code>Step Out</code>), applied in order.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Two lines. The first is <code>line &lt;N&gt;</code>, the line the debugger is paused on after the last command. The second lists the variables of the function you are paused in, in declaration order (parameters first), as <code>name=value</code> separated by single spaces. Include only variables whose declaration has already run, so every value is meaningful. Do not include variables that would show junk.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Breakpoint on line 19.
+Commands: Step Into, Step Over, Step Over</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>line 11
+base=5 extra=15 capped=15</pre></div></div></div><div class="why"><p>The breakpoint pauses in <code>main</code> at line 19. Step Into enters <code>Bonus</code> and pauses on line 9. Step Over runs line 9 completely, including the call to <code>Triple</code>, and pauses on line 10. A second Step Over runs line 10 and pauses on line 11. At that point <code>base</code> is 5, <code>extra</code> is 15, and <code>capped</code> has just been set to 15.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Breakpoint on line 4.
+Commands: Step Over, Step Out, Step Over</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>line 10
+base=5 extra=15</pre></div></div></div><div class="why"><p>The breakpoint is inside <code>Triple</code>, so the first pause is on line 4. Step Over runs it and pauses on line 5. Step Out finishes <code>Triple</code> and pauses back in <code>Bonus</code> on line 9, because storing the returned value into <code>extra</code> is the rest of that line. The last Step Over completes line 9 and pauses on line 10. <code>capped</code> is declared on line 10, which has not run yet, so it is left out of the output.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The program is exactly the one above, and every example starts a fresh debugging session.</li>
+<li>No example uses Continue after the first pause.</li>
+<li>The final pause is always on a line that has not started running, so the reported variables are well defined.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Write the pause line after every command, not just the last one. Step Into and Step Over only differ when the current line calls a function. Remember that Step Out stops in the caller on the same line as the call, before the rest of that line has finished.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Example 1 follows from the three rules: Step Into on a line that calls your own function (<code>Bonus(points)</code>) pauses on that function's first line, and Step Over on a line that calls a function (<code>Triple(base)</code>) runs the whole call and pauses on the next line.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Paused at</th>
+<th>Function</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>(breakpoint)</td>
+<td>line 19</td>
+<td><code>main</code></td>
+</tr>
+<tr>
+<td>Step Into</td>
+<td>line 9</td>
+<td><code>Bonus</code></td>
+</tr>
+<tr>
+<td>Step Over</td>
+<td>line 10</td>
+<td><code>Bonus</code></td>
+</tr>
+<tr>
+<td>Step Over</td>
+<td>line 11</td>
+<td><code>Bonus</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Example 2 hinges on Step Out.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Paused at</th>
+<th>Function</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>(breakpoint)</td>
+<td>line 4</td>
+<td><code>Triple</code></td>
+</tr>
+<tr>
+<td>Step Over</td>
+<td>line 5</td>
+<td><code>Triple</code></td>
+</tr>
+<tr>
+<td>Step Out</td>
+<td>line 9</td>
+<td><code>Bonus</code></td>
+</tr>
+<tr>
+<td>Step Over</td>
+<td>line 10</td>
+<td><code>Bonus</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Step Out does not move to line 10. It returns into the middle of line 9, and one more step is needed to finish storing the result into <code>extra</code>. By line 10 <code>extra</code> holds 15 and <code>base</code> is still 5.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="18-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Fix It From the Debugger Trace</h3>
+    <label class="solved"><input type="checkbox" data-solved="18-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A function is supposed to average only the scores that reach a pass mark, rounding down. For <code>{70, 40, 90, 55}</code> with a pass mark of 60, the passing scores are 70 and 90, so the answer should be 80. The function returns 40.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">AveragePassing</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">scores</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">pass_mark</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">scores</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">pass_mark</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">count</span><span class="o">++</span><span class="p">;</span><span class="w">                   </span><span class="c1">// breakpoint here</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>You put a breakpoint on the <code>count++;</code> line and pressed Continue until the loop finished. This is what the Variables panel showed at each pause, for <code>{70, 40, 90, 55}</code> and a pass mark of 60:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Pause</th>
+<th><code>i</code></th>
+<th><code>scores[i]</code></th>
+<th><code>total</code></th>
+<th><code>count</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1st</td>
+<td>0</td>
+<td>70</td>
+<td>70</td>
+<td>0</td>
+</tr>
+<tr>
+<td>2nd</td>
+<td>1</td>
+<td>40</td>
+<td>70</td>
+<td>1</td>
+</tr>
+<tr>
+<td>3rd</td>
+<td>2</td>
+<td>90</td>
+<td>160</td>
+<td>2</td>
+</tr>
+<tr>
+<td>4th</td>
+<td>3</td>
+<td>55</td>
+<td>160</td>
+<td>3</td>
+</tr>
+</tbody>
+</table></div>
+<p>At the <code>return</code> line, <code>total</code> is 160 and <code>count</code> is 4.</p>
+<p>Write the corrected function. It must return the average, rounded down (integer division), of the scores that are at least <code>pass_mark</code>. If no score passes, including when <code>scores</code> is empty, it must return 0.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">AveragePassing</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">scores</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">pass_mark</span><span class="p">);</span></code></pre></div></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>scores</code>: the scores, in any order.</li>
+<li><code>pass_mark</code>: a score passes when it is greater than or equal to this value.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns the rounded-down average of the passing scores, or 0 when none pass. The examples print the returned value.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;int&gt; scores = {70, 40, 90, 55};
+std::cout &lt;&lt; AveragePassing(scores, 60) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>80</pre></div></div></div><div class="why"><p>Only 70 and 90 pass. Their sum is 160 and there are 2 of them, so the average is 80.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;int&gt; scores = {30, 45};
+std::cout &lt;&lt; AveragePassing(scores, 60) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0</pre></div></div></div><div class="why"><p>Nobody passes, so there is nothing to average and the function returns 0. This is the case that crashes with a division by zero once the counting bug is fixed, unless you handle it.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= scores.size() &lt;= 10,000</code></li>
+<li><code>0 &lt;= scores[i] &lt;= 1,000</code> and <code>0 &lt;= pass_mark &lt;= 1,000</code></li>
+<li>Do not change the function signature.</li>
+<li>The function must never divide by zero.</li>
+</ul></div>
+  <div class="vs" data-vs="18-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Compare the trace with the values you expect. After the 2nd pause <code>count</code> is 1, but only one score has passed so far. Ask which statement runs for every score when it should run only for passing scores. Then think about what <code>count</code> is when nobody passes.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">AveragePassing</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">scores</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">pass_mark</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">scores</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">pass_mark</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">      </span><span class="n">count</span><span class="o">++</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">count</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The trace shows the first defect. <code>total</code> grows only for passing scores (70, then 90), but <code>count</code> grows on every pass: it is 1 after the failing 40 and 3 after the failing 55. The <code>count++;</code> line sits outside the <code>if</code>, so it counts every score. Moving it inside the <code>if</code> makes <code>count</code> match the number of scores that were added to <code>total</code>.</p>
+<p>Fixing that exposes a second defect. When nobody passes, <code>count</code> stays 0 and <code>total / count</code> divides by zero. The old function hid this because it counted every score, so <code>count</code> was never 0 unless the vector was empty. The guard <code>if (count == 0)</code> returns 0 before the division.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="18-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Reading a Recursive Call Stack</h3>
+    <label class="solved"><input type="checkbox" data-solved="18-4"><span>Solved</span></label></header>
+  <div class="prose"><p>You are debugging a recursive function. Line numbers are shown on the left; they are not part of the code.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> 1  #include &lt;iostream&gt;
+ 2
+ 3  int Fib(int n) {
+ 4    if (n &lt; 2) {
+ 5      return n;
+ 6    }
+ 7    int left = Fib(n - 1);
+ 8    int right = Fib(n - 2);
+ 9    return left + right;
+10  }
+11
+12  int main() {
+13    std::cout &lt;&lt; Fib(4) &lt;&lt; "\n";
+14    return 0;
+15  }</code></pre></div>
+<p>You set one breakpoint, on line 4, and start the debugger. The first time the program pauses is <strong>pause 1</strong>. Every press of Continue runs until line 4 is reached again, which gives pause 2, pause 3, and so on.</p>
+<p>For a given pause number, write the contents of the Call Stack panel at that moment.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>A pause number <code>k</code>. Pause <code>k</code> happens after <code>k - 1</code> presses of Continue.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>One line per frame, from the top of the stack (the function that is paused) down to <code>main</code>. A <code>Fib</code> frame is written <code>Fib(n=&lt;n&gt;)</code>, using that frame's own value of <code>n</code>. The last line is <code>main</code>. Frames from the system code below <code>main</code> are not included.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Pause 5</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Fib(n=0)
+Fib(n=2)
+Fib(n=3)
+Fib(n=4)
+main</pre></div></div></div><div class="why"><p>Pause 5 is the fifth call to <code>Fib</code>. The calls so far have gone <code>Fib(4)</code>, <code>Fib(3)</code>, <code>Fib(2)</code>, <code>Fib(1)</code>, and the call <code>Fib(1)</code> has already returned. The fifth call is <code>Fib(0)</code>, made by <code>Fib(2)</code>. <code>Fib(2)</code> is still active, and so are <code>Fib(3)</code> and <code>Fib(4)</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Pause 8</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Fib(n=1)
+Fib(n=2)
+Fib(n=4)
+main</pre></div></div></div><div class="why"><p>By pause 8, the whole <code>Fib(3)</code> call has finished and returned to <code>Fib(4)</code>. <code>Fib(4)</code> then made its second recursive call, <code>Fib(2)</code> (pause 7), and that call has just made its first recursive call, <code>Fib(1)</code>, which is pause 8. Only frames that are still waiting appear on the stack, so <code>Fib(3)</code> and everything beneath it are gone.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= k &lt;= 9</code>, because <code>Fib(4)</code> makes exactly nine calls in total.</li>
+<li>Each call to <code>Fib</code> pauses once, at line 4, before it decides whether to recurse.</li>
+<li>A frame appears on the stack only while its call has not yet returned.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Number the calls in the order they are made: <code>Fib(4)</code> is call 1, its first recursive call <code>Fib(3)</code> is call 2, and so on, always finishing the left-hand call (<code>Fib(n - 1)</code> on line 7) completely before starting the right-hand one (line 8). Pause <code>k</code> is call <code>k</code>. The stack at that moment is call <code>k</code> plus every call that is waiting on a chain of returns beneath it.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>List the calls in order. The "Made by" column is the frame directly below it on the stack.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Pause</th>
+<th>Call</th>
+<th>Made by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>Fib(4)</code></td>
+<td><code>main</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>Fib(3)</code></td>
+<td><code>Fib(4)</code> (line 7)</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>Fib(2)</code></td>
+<td><code>Fib(3)</code> (line 7)</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>Fib(1)</code></td>
+<td><code>Fib(2)</code> (line 7)</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>Fib(0)</code></td>
+<td><code>Fib(2)</code> (line 8)</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>Fib(1)</code></td>
+<td><code>Fib(3)</code> (line 8)</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>Fib(2)</code></td>
+<td><code>Fib(4)</code> (line 8)</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>Fib(1)</code></td>
+<td><code>Fib(2)</code> (line 7)</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>Fib(0)</code></td>
+<td><code>Fib(2)</code> (line 8)</td>
+</tr>
+</tbody>
+</table></div>
+<p>To get the stack for a pause, start at that call and follow "Made by" downward until you reach <code>main</code>. For pause 5 that gives <code>Fib(0)</code>, then <code>Fib(2)</code>, then <code>Fib(3)</code>, then <code>Fib(4)</code>, then <code>main</code>. Notice that <code>Fib(1)</code> from pause 4 is not on the stack: it returned a value to <code>Fib(2)</code> before pause 5. For pause 8 the chain is <code>Fib(1)</code>, then the second <code>Fib(2)</code> (call 7), then <code>Fib(4)</code>, then <code>main</code>. The first <code>Fib(3)</code> is not on the stack because it has already returned.</p>
+<p>The shape to remember: a call stack is a path from the current call back to <code>main</code>, not a record of every call made so far.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="18-basic-input-output.html"><span>Previous</span><strong>Basic input/output</strong></a><a class="next" href="20-introduction-to-design-patterns.html"><span>Next lesson</span><strong>Introduction to design patterns</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/18.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

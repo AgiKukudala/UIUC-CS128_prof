@@ -1,0 +1,525 @@
+[[mcq]]
+id = "slice-value-param"
+after = "Slicing"
+ask = '''What does this print?'''
+code = '''
+struct Item {
+  int price = 1;
+};
+struct Sale : public Item {
+  int discount = 5;
+};
+
+void Raise(Item item) { item.price += 10; }
+
+int main() {
+  Sale s;
+  Raise(s);
+  std::cout << s.price << " " << s.discount;
+}
+'''
+verify = "output"
+right = ['''`1 5`''', '''The parameter is a new `Item` copied from the `Item` part of `s`. Raising its price changes that copy, which dies when `Raise` returns.''']
+wrong = [
+  ['''`11 5`''', '''This assumes `item` refers to `s`. A parameter declared as `Item` is a copy; `Item&` would refer to the original.'''],
+  ['''`11 0`''', '''Slicing never damages the source object. `s` keeps its `discount`.'''],
+  ['''`1 0`''', '''The derived data is left out of the copy, not removed from the original.'''],
+]
+
+[[mcq]]
+id = "slice-which-line"
+after = "Slicing"
+ask = '''`d` is a derived object of type `Derived`, publicly derived from `Base`. Which statement does **not** slice it?'''
+right = ['''`const Base& b = d;`''', '''A reference is another name for the existing object. Nothing is copied, so the derived part is still there.''']
+wrong = [
+  ['''`Base b = d;`''', '''This builds a new `Base` from the base part of `d`. There is no room in `b` for derived members.'''],
+  ['''`std::vector<Base>{d};`''', '''A vector of `Base` holds `Base` objects, so putting `d` in copies only its base part.'''],
+  ['''`Base b; b = d;`''', '''Assignment calls the `Base` assignment operator, which assigns only the members `Base` declares.'''],
+]
+
+[[mcq]]
+id = "generated-delegate"
+after = "What the compiler generates"
+ask = '''`Kid` declares no copy functions. What does this print?'''
+code = '''
+struct Mom {
+  Mom() = default;
+  Mom(const Mom&) { std::cout << "copy "; }
+};
+
+struct Kid : public Mom {
+  int n = 3;
+};
+
+int main() {
+  Kid a;
+  Kid b = a;
+  std::cout << b.n;
+}
+'''
+verify = "output"
+right = ['''`copy 3`''', '''The generated `Kid` copy constructor calls the `Mom` copy constructor for the base part and then copies `n`.''']
+wrong = [
+  ['''`3`''', '''The generated copy constructor does not bypass yours in the base. It calls `Mom(const Mom&)`, which prints.'''],
+  ['''`copy 0`''', '''The generated function copies every derived member too, not only the base part.'''],
+  ['''`copy copy 3`''', '''Only one new object is made, so the base copy constructor runs once.'''],
+]
+
+[[mcq]]
+id = "when-write-none"
+after = "What the compiler generates"
+ask = '''A base class owns a free-store array and has a correct destructor, copy constructor and copy assignment. A derived class adds only a `std::string` and an `int`. What should the derived class write?'''
+right = ['''None of the three copy-control functions''', '''The generated versions call the base functions, and `std::string` and `int` copy correctly on their own.''']
+wrong = [
+  ['''All three, since the base class wrote all three''', '''The rule follows ownership. This class owns nothing new, and writing your own copies would mean delegating by hand.'''],
+  ['''A destructor that deletes the array in the base''', '''The base destructor runs automatically and deletes its array. Deleting it here too would be a double free.'''],
+  ['''A copy constructor to call the one in the base''', '''The generated one already calls it. A hand-written version adds a chance to forget `Base(rhs)`.'''],
+]
+
+[[mcq]]
+id = "shallow-result"
+after = "When the defaults are wrong"
+ask = '''What goes wrong when this runs?'''
+code = '''
+struct Base {};
+
+class Log : public Base {
+ public:
+  Log() : data_(new int[4]()) {}
+  ~Log() { delete[] data_; }
+
+ private:
+  int* data_;
+};
+
+int main() {
+  Log a;
+  Log b = a;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "double-free"
+right = ['''The same array is deleted twice''', '''The generated copy constructor copies the pointer, so `a` and `b` share one array and each destructor deletes it.''']
+wrong = [
+  ['''The array of `b` is never deleted''', '''`b` has no array of its own to leak. Its pointer holds the same address as `a`'s.'''],
+  ['''The program does not compile''', '''The compiler is happy to generate a copy constructor that copies a raw pointer. The failure is at run time.'''],
+  ['''Nothing, since the arrays are copied''', '''A generated copy never follows a pointer. Copying the elements needs a copy constructor that allocates.'''],
+]
+
+[[mcq]]
+id = "dtor-delegation"
+after = "Destructor"
+ask = '''`Derived` adds its own owned array `extra_`. What should its destructor body do about the memory of `Base`?'''
+right = ['''Nothing, `~Base` runs after the body''', '''The compiler calls the base destructor automatically once the derived body ends. The derived destructor deletes only `extra_`.''']
+wrong = [
+  ['''Call `Base::~Base()` as its first line''', '''The compiler still calls `~Base` afterwards, so the base resources would be released twice.'''],
+  ['''Call `Base::~Base()` as its last line''', '''Position does not help. The automatic call would still happen, giving a second destruction.'''],
+  ['''Delete the base pointers before `extra_`''', '''Those members belong to `Base`, which releases them itself. Deleting them here is a double free.'''],
+]
+
+[[mcq]]
+id = "copy-ctor-blank"
+after = "Copy constructor"
+ask = '''Which initializer makes the program print `7 2`?'''
+code = '''
+class Base {
+ public:
+  Base() : id(0) {}
+  explicit Base(int i) : id(i) {}
+  int id;
+};
+
+class Derived : public Base {
+ public:
+  Derived(int i, int n) : Base(i), n_(n) {}
+  Derived(const Derived& rhs) : ____, n_(rhs.n_) {}
+  int n_;
+};
+
+int main() {
+  Derived a(7, 2);
+  Derived b = a;
+  std::cout << b.id << " " << b.n_;
+}
+'''
+verify = "fill"
+prints = "7 2"
+right = ['''`Base(rhs)`''', '''`rhs` upcasts to `const Base&`, so the base copy constructor copies the base part.''']
+wrong = [
+  ['''`Base()`''', '''This default-constructs the base part, so `id` is `0` in the copy.'''],
+  ['''`id(rhs.id)`''', '''An initializer list may name only the direct base and the class's own members, not members inherited from the base.'''],
+  ['''`Base(*this)`''', '''This copies from the object being built, whose base part has no value yet, instead of from `rhs`.'''],
+]
+
+[[mcq]]
+id = "assign-prefix"
+after = "Copy assignment"
+ask = '''Inside `Derived::operator=`, someone writes `operator=(rhs);` to assign the base part. What happens?'''
+code = '''
+struct Base {};
+struct Derived : public Base {
+  int n_ = 0;
+  Derived& operator=(const Derived& rhs) {
+    if (this != &rhs) {
+      operator=(rhs);
+      n_ = rhs.n_;
+    }
+    return *this;
+  }
+};
+
+int main() {
+  Derived a, b;
+  b = a;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "stack-overflow"
+right = ['''It calls itself until the stack overflows''', '''Unqualified, the name finds `Derived::operator=`, which hides the base one. It needs `Base::operator=(rhs);`.''']
+wrong = [
+  ['''It calls the base version, as `rhs` is upcast''', '''Lookup finds the name in `Derived` first and stops. An exact match for `const Derived&` needs no upcast.'''],
+  ['''It fails to compile, since the name is unclear''', '''There is nothing ambiguous: `Derived::operator=` hides every base version of the name.'''],
+  ['''It does nothing, as the guard blocks a second call''', '''The inner call receives the same `rhs`, a different object from `*this`, so the guard passes every time.'''],
+]
+
+[[type]]
+id = "base-assign"
+after = "Copy assignment"
+ask = '''Inside `ImagePost::operator=(const ImagePost& rhs)`, type the statement that assigns the base portion. The base class is `Post`.'''
+answers = ["Post::operator=(rhs);", "Post::operator=(rhs)", "this->Post::operator=(rhs);", "this->Post::operator=(rhs)"]
+why = '''`Post::operator=(rhs);` calls the base operator on this same object. Without the `Post::` prefix the function would call itself.'''
+
+[[mcq]]
+id = "call-order-assign"
+after = "All three together"
+ask = '''What does `b = a;` print?'''
+code = '''
+struct Base {
+  Base& operator=(const Base&) {
+    std::cout << "B";
+    return *this;
+  }
+};
+
+struct Derived : public Base {
+  Derived& operator=(const Derived& rhs) {
+    std::cout << "[";
+    Base::operator=(rhs);
+    std::cout << "]";
+    return *this;
+  }
+};
+
+int main() {
+  Derived a, b;
+  b = a;
+}
+'''
+verify = "output"
+right = ['''`[B]`''', '''Assignment is an ordinary function: the derived one is entered first, and the base one runs at the point where you call it.''']
+wrong = [
+  ['''`B[]`''', '''Base-first is how constructors behave. In an assignment operator the base version runs only where the call is written.'''],
+  ['''`[]B`''', '''Running the base part afterwards on its own is how destructors behave, not assignment.'''],
+  ['''`[]`''', '''The qualified call is there, so the base operator does run.'''],
+]
+
+[[mcq]]
+id = "forgot-base-copy"
+after = "Skipping the delegation"
+ask = '''What does this print?'''
+code = '''
+class Base {
+ public:
+  Base() : v(1) {}
+  int v;
+};
+
+class Derived : public Base {
+ public:
+  Derived() : w(2) {}
+  Derived(const Derived& rhs) : w(rhs.w) {}
+  int w;
+};
+
+int main() {
+  Derived a;
+  a.v = 8;
+  a.w = 9;
+  Derived b = a;
+  std::cout << b.v << " " << b.w;
+}
+'''
+verify = "output"
+right = ['''`1 9`''', '''The list does not name `Base`, so the base part is default-constructed. Only `w` is copied.''']
+wrong = [
+  ['''`8 9`''', '''That needs `Base(rhs)` in the list. Once you write the copy constructor, nothing delegates for you.'''],
+  ['''`0 9`''', '''The base part is not left empty or zeroed. `Base()` runs and sets `v` to `1`.'''],
+  ['''`1 2`''', '''`w(rhs.w)` is in the initializer list, so the derived member is copied.'''],
+]
+
+[[code]]
+id = "fix-delegation"
+after = "Skipping the delegation"
+title = "Copy the base part too"
+kind = "function"
+prompt = '''
+`Player` has a hand-written copy constructor and copy assignment, but copies lose the name. Fix both so that the whole object is copied. Assigning an object to itself must stay harmless.
+'''
+given = '''
+class Named {
+ public:
+  Named() : name_("nobody") {}
+  explicit Named(const std::string& name) : name_(name) {}
+  const std::string& GetName() const { return name_; }
+
+ private:
+  std::string name_;
+};
+'''
+starter = '''
+class Player : public Named {
+ public:
+  Player(const std::string& name, int score) : Named(name), score_(score) {}
+  Player(const Player& rhs) : score_(rhs.score_) {}
+  Player& operator=(const Player& rhs) {
+    if (this != &rhs) {
+      score_ = rhs.score_;
+    }
+    return *this;
+  }
+  int GetScore() const { return score_; }
+
+ private:
+  int score_;
+};
+'''
+solution = '''
+class Player : public Named {
+ public:
+  Player(const std::string& name, int score) : Named(name), score_(score) {}
+  Player(const Player& rhs) : Named(rhs), score_(rhs.score_) {}
+  Player& operator=(const Player& rhs) {
+    if (this != &rhs) {
+      Named::operator=(rhs);
+      score_ = rhs.score_;
+    }
+    return *this;
+  }
+  int GetScore() const { return score_; }
+
+ private:
+  int score_;
+};
+'''
+hint = '''One fix goes in the initializer list and the other in the body of the assignment.'''
+takeaway = '''Once you write a derived copy function, you must call the base's version yourself.'''
+[[code.tests]]
+run = '''Player a("Ada", 5);
+Player b = a;
+std::cout << b.GetName() << " " << b.GetScore();'''
+expect = "Ada 5"
+[[code.tests]]
+run = '''Player a("Ada", 5), b("Bo", 1);
+b = a;
+std::cout << b.GetName() << " " << b.GetScore();'''
+expect = "Ada 5"
+[[code.tests]]
+run = '''Player a("Cy", 3);
+Player& same = a;
+a = same;
+std::cout << a.GetName() << " " << a.GetScore();'''
+expect = "Cy 3"
+
+[[mcq]]
+id = "keep-whole"
+after = "Putting it together"
+ask = '''Assignment through a base reference: what does this print?'''
+code = '''
+struct Base {
+  int a = 0;
+};
+struct Derived : public Base {
+  int b = 0;
+};
+
+int main() {
+  Derived x, y;
+  y.a = 3;
+  y.b = 4;
+  Base& r = x;
+  r = y;
+  std::cout << x.a << " " << x.b;
+}
+'''
+verify = "output"
+right = ['''`3 0`''', '''The assignment operator is chosen by the reference's type, so only the base portion of `x` is assigned. `x` is left half updated.''']
+wrong = [
+  ['''`3 4`''', '''`r` refers to a `Derived`, but `r = y` calls the `Base` assignment operator, which knows nothing about `b`.'''],
+  ['''`0 0`''', '''`r` is not a copy of `x`. Assigning through it changes the base part of `x` itself.'''],
+  ['''`0 4`''', '''This is backwards: the base member is the one that the base operator does assign.'''],
+]
+
+[[code]]
+id = "no-slice-collect"
+after = "Putting it together"
+title = "Find the longest clip"
+kind = "function"
+prompt = '''
+Write `const Clip* Longest(const std::vector<const Clip*>& clips)`. Return the pointer to the clip with the greatest `seconds`, the first one if there is a tie, and `nullptr` for an empty list. Do not copy any `Clip`.
+'''
+given = '''
+struct Clip {
+  int seconds;
+};
+'''
+starter = '''
+const Clip* Longest(const std::vector<const Clip*>& clips) {
+  return nullptr;
+}
+'''
+solution = '''
+const Clip* Longest(const std::vector<const Clip*>& clips) {
+  const Clip* best = nullptr;
+  for (const Clip* c : clips) {
+    if (best == nullptr || c->seconds > best->seconds) {
+      best = c;
+    }
+  }
+  return best;
+}
+'''
+hint = '''Keep a `const Clip*` for the best so far, starting at `nullptr`.'''
+takeaway = '''A vector of pointers refers to whole objects, whatever their derived type, without copying or slicing.'''
+[[code.tests]]
+run = '''struct Song : public Clip { std::string name; };
+Clip a{10};
+Song s;
+s.seconds = 30;
+std::cout << std::boolalpha << (Longest({&a, &s}) == &s);'''
+expect = "true"
+[[code.tests]]
+run = '''Clip a{5}, b{5};
+std::cout << std::boolalpha << (Longest({&a, &b}) == &a);'''
+expect = "true"
+[[code.tests]]
+run = '''std::cout << std::boolalpha << (Longest({}) == nullptr);'''
+expect = "true"
+
+[[mcq]]
+id = "r-vector-slice"
+recall = true
+ask = '''What does this print?'''
+code = '''
+class Base {
+ public:
+  Base() = default;
+  Base(const Base&) { std::cout << "B"; }
+};
+class Derived : public Base {
+ public:
+  Derived() = default;
+  Derived(const Derived& r) : Base(r) { std::cout << "D"; }
+};
+
+void ByValue(Base) {}
+void ByRef(const Base&) {}
+
+int main() {
+  Derived d;
+  ByRef(d);
+  ByValue(d);
+}
+'''
+verify = "output"
+right = ['''`B`''', '''`ByRef` copies nothing. `ByValue` builds a `Base`, so only the `Base` copy constructor runs.''']
+wrong = [
+  ['''`BD`''', '''The object being built in `ByValue` is a `Base`, not a `Derived`, so `Derived`'s constructor is not involved.'''],
+  ['''`BB`''', '''A reference parameter binds to the existing object. Only the by-value call copies.'''],
+  ['''`BDBD`''', '''This treats both calls as full `Derived` copies. One copies nothing and the other slices.'''],
+]
+
+[[mcq]]
+id = "r-full-copy-order"
+recall = true
+ask = '''What does this print?'''
+code = '''
+class Base {
+ public:
+  Base() { std::cout << "1"; }
+  Base(const Base&) { std::cout << "2"; }
+};
+class Derived : public Base {
+ public:
+  Derived() { std::cout << "3"; }
+  Derived(const Derived&) { std::cout << "4"; }
+};
+
+int main() {
+  Derived x;
+  Derived y = x;
+}
+'''
+verify = "output"
+right = ['''`1314`''', '''The written copy constructor names no base, so the base part of `y` is built with `Base()`, printing `1`, and then the body prints `4`.''']
+wrong = [
+  ['''`1324`''', '''Printing `2` needs `: Base(rhs)` in the initializer list. Without it, the base copy constructor is never called.'''],
+  ['''`134`''', '''Every `Derived` object needs its base part built, so some `Base` constructor must run for `y`.'''],
+  ['''`132`''', '''This is backwards: the derived body you wrote runs, and the base copy constructor is the one that does not.'''],
+]
+
+[[mcq]]
+id = "r-self-assign"
+recall = true
+ask = '''This operator has no self-assignment check. What happens at `self = x;`, where `self` refers to `x`?'''
+code = '''
+struct Base {};
+struct Buf : public Base {
+  int* p = new int(5);
+  Buf& operator=(const Buf& rhs) {
+    Base::operator=(rhs);
+    delete p;
+    p = new int(*rhs.p);
+    return *this;
+  }
+  ~Buf() { delete p; }
+};
+
+int main() {
+  Buf x;
+  Buf& self = x;
+  self = x;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "use-after-free"
+right = ['''It reads memory it has just freed''', '''`rhs` and `*this` are one object, so `delete p` also frees `rhs.p`, and `*rhs.p` then reads freed memory.''']
+wrong = [
+  ['''It works, since the value stays 5''', '''The value is read after it was deleted. It might happen to look right, but nothing guarantees it.'''],
+  ['''It calls itself until the stack fills''', '''The base call is qualified with `Base::`, so there is no recursion.'''],
+  ['''It leaks the old `int` on the heap''', '''The old `int` is deleted. The problem is that it is deleted before being read.'''],
+]
+
+[[mcq]]
+id = "r-no-default-base"
+recall = true
+ask = '''`Base` has only the constructor `explicit Base(int)` plus its generated copy constructor. What happens here?'''
+code = '''
+class Base {
+ public:
+  explicit Base(int) {}
+};
+
+class Derived : public Base {
+ public:
+  Derived() : Base(1) {}
+  Derived(const Derived& rhs) {}
+};
+'''
+verify = "error"
+error_line = 9
+right = ['''The copy constructor does not compile''', '''It names no base, so the compiler tries `Base()`, which does not exist. This is better than a silently wrong copy.''']
+wrong = [
+  ['''It compiles, and the base part is copied''', '''A hand-written copy constructor never calls the base copy constructor on its own.'''],
+  ['''It compiles, and the base part stays unset''', '''A base subobject is always constructed by some constructor. With none usable, the code is rejected.'''],
+  ['''It compiles, using `Base(1)` from above''', '''Each constructor has its own initializer list. Nothing carries over from another one.'''],
+]

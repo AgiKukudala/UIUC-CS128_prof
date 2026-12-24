@@ -1,0 +1,906 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Inheritance · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="62">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-inheritance-matters" data-marks=""><span>Why inheritance matters</span></a></li><li><a href="#the-is-a-relationship" data-marks="q:62.is-a-choice"><span>The is-a relationship</span></a></li><li><a href="#writing-a-derived-class" data-marks="q:62.what-object-holds q:62.forgot-public"><span>Writing a derived class</span></a></li><li><a href="#access-public-protected-private" data-marks="q:62.protected-who q:62.why-private-data"><span>Access: public, protected, private</span></a></li><li><a href="#adding-and-redefining-functions" data-marks="q:62.self-recursion q:62.name-hiding c:62.keep-overload"><span>Adding and redefining functions</span></a></li><li><a href="#construction-and-destruction" data-marks="q:62.build-order q:62.destroy-order q:62.missing-base-init c:62.forward-up"><span>Construction and destruction</span></a></li><li><a href="#upcasting-and-the-base-interface" data-marks="q:62.ref-picks-version q:62.class-head"><span>Upcasting and the base interface</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:62.r-no-downcast q:62.r-chain-order q:62.r-not-inherited q:62.r-upcast-same-object"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="62-1"><span>A Toaster Is an Appliance</span></a></li><li><a href="#problem-2" data-pmark="62-2"><span>Phones Announce Themselves</span></a></li><li><a href="#problem-3" data-pmark="62-3"><span>Counter That Wraps Around</span></a></li><li><a href="#problem-4" data-pmark="62-4"><span>Pay Levels in a Hierarchy</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 14, lesson 68 of 76</p>
+      <h1>Inheritance</h1>
+      <p class="lede">Inheritance lets a derived class reuse and extend a base class. You will write one, control access to inherited members, forward constructor arguments, and use a derived object through its base.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-inheritance-matters">Why inheritance matters</h2>
+<p>Picture a social platform with text posts and image posts. Every post has an author, a timestamp, and a like count. A text post adds a body. An image post adds an image URL. If you write each as a standalone class, the shared parts get written twice:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>TextPost                    ImagePost
+--------                    ---------
+author_                     author_
+timestamp_                  timestamp_
+likes_                      likes_
+GetAuthor()                 GetAuthor()
+GetTimestamp()              GetTimestamp()
+Like()                      Like()
+body_                       image_url_
+GetBody()                   GetImageUrl()</code></pre></div>
+<p>Everything above <code>body_</code> and <code>image_url_</code> is identical. When the platform adds a share count, you edit every class. When you fix a bug in <code>Like()</code>, you fix it in every class, and if you miss one, two kinds of post behave differently for no reason. Each new kind of post, such as a video or a poll, adds another copy.</p>
+<p>You could avoid the copies with one giant <code>Post</code> class that holds every field (<code>body_</code>, <code>image_url_</code>, <code>video_url_</code>, ...). That trades duplication for nonsense: a text post carries an empty URL, and <code>text_post.GetImageUrl()</code> compiles and returns an empty string even though a text post has no image.</p>
+<p><strong>Inheritance</strong> is the third option. You write the shared members once in a general class and let specialized classes build on it, adding only what is different about them.</p>
+<h2 id="the-is-a-relationship">The is-a relationship</h2>
+<p>The class that holds the shared members is the <strong>base class</strong>. A class that builds on it is a <strong>derived class</strong>. Here <code>Post</code> is the base, and <code>TextPost</code> and <code>ImagePost</code> are derived:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>          Post
+   (author, timestamp, likes)
+        /            \
+   TextPost        ImagePost
+    (body)        (image URL)</code></pre></div>
+<p>Other languages say parent and child, or superclass and subclass. This course says base and derived, and so does C++.</p>
+<p>Inheritance models an <strong>is-a relationship</strong>: a <code>TextPost</code> <em>is a</em> <code>Post</code>. Anything true of every post is true of a text post, and the text post then adds its own details. Use this sentence as a test. "A <code>TextPost</code> is a <code>Post</code>" is sensible, so inheritance fits. "A <code>Post</code> is an author" is not sensible. A post <em>has an</em> author, and that relationship, called <strong>composition</strong>, is expressed by storing the author as a data member. A <code>Car</code> has an <code>Engine</code>; it is not an engine.</p>
+<section class="deck" data-deck="62.is-a-choice" aria-label="Check yourself"></section>
+<h2 id="writing-a-derived-class">Writing a derived class</h2>
+<p>A derived class names its base after a colon:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Post</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">timestamp</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">author_</span><span class="p">(</span><span class="n">author</span><span class="p">),</span><span class="w"> </span><span class="n">timestamp_</span><span class="p">(</span><span class="n">timestamp</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetTimestamp</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">timestamp_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetLikes</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">likes_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Like</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">likes_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">timestamp_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">likes_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">TextPost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">timestamp</span><span class="p">,</span>
+<span class="w">           </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">body</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="n">timestamp</span><span class="p">),</span><span class="w"> </span><span class="n">body_</span><span class="p">(</span><span class="n">body</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetBody</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">body_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">body_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="w"> </span><span class="k">post</span><span class="p">(</span><span class="s">"alice"</span><span class="p">,</span><span class="w"> </span><span class="s">"09:00"</span><span class="p">,</span><span class="w"> </span><span class="s">"Hello, world!"</span><span class="p">);</span>
+<span class="w">  </span><span class="k">post</span><span class="p">.</span><span class="n">Like</span><span class="p">();</span>
+<span class="w">  </span><span class="k">post</span><span class="p">.</span><span class="n">Like</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">post</span><span class="p">.</span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" ("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">post</span><span class="p">.</span><span class="n">GetLikes</span><span class="p">()</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" likes): "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">post</span><span class="p">.</span><span class="n">GetBody</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>alice (2 likes): Hello, world!</pre></div>
+<p><code>class TextPost : public Post</code> declares that <code>TextPost</code> inherits publicly from <code>Post</code>. <code>TextPost</code> never declares <code>GetAuthor</code> or <code>Like</code>, yet <code>post.GetAuthor()</code> and <code>post.Like()</code> work, because every public member of <code>Post</code> is part of <code>TextPost</code>'s interface. Calling an inherited function looks exactly like calling one the class declared itself.</p>
+<p>A <code>TextPost</code> object contains a complete <code>Post</code> inside it, called the <strong>base subobject</strong>, with the derived members laid out after it:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>TextPost object
++--------------------------------+
+|  Post subobject                |
+|    author_      "alice"        |
+|    timestamp_   "09:00"        |
+|    likes_       2              |
++--------------------------------+
+|  body_          "Hello, world!"|
++--------------------------------+</code></pre></div>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: leaving out <code>public</code></p>
+<p>For a <code>class</code>, inheritance is <strong>private</strong> unless you say otherwise, so <code>class TextPost : Post</code> compiles but hides everything <code>Post</code> offers from outside code:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">TextPost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span><span class="w">   </span><span class="c1">// missing "public"</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="s">"alice"</span><span class="p">,</span><span class="w"> </span><span class="s">"09:00"</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="w"> </span><span class="k">post</span><span class="p">;</span>
+<span class="w">  </span><span class="k">post</span><span class="p">.</span><span class="n">Like</span><span class="p">();</span><span class="w">                 </span><span class="c1">// error: 'Like' is a private member</span>
+<span class="w">  </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="n">base_view</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">post</span><span class="p">;</span><span class="w">      </span><span class="c1">// error: cannot cast to its private base class</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Public inheritance is the only kind this course uses. Always write <code>: public Base</code>.</p>
+</div>
+<section class="deck" data-deck="62.what-object-holds 62.forgot-public" aria-label="Check yourself"></section>
+<h3 id="what-a-derived-class-does-not-get">What a derived class does not get</h3>
+<p>Constructors, the destructor, and assignment operators are not inherited. Each class has its own, because only that class knows what its own members need. <code>TextPost</code> cannot be built from just an author and a timestamp, because that would leave <code>body_</code> unset. This is why <code>TextPost</code> defines a constructor of its own, and the section on construction below shows how it passes work down to <code>Post</code>.</p>
+<p>Private data members are inherited in the sense that they exist inside the object, but the derived class cannot name them:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Shouty</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Shouty</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="s">"alice"</span><span class="p">,</span><span class="w"> </span><span class="s">"09:00"</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">GoViral</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">likes_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1000</span><span class="p">;</span><span class="w"> </span><span class="p">}</span><span class="w">   </span><span class="c1">// error: 'likes_' is a private member of 'Post'</span>
+<span class="p">};</span></code></pre></div>
+<p>That is deliberate. <code>Post</code> keeps its own data consistent through its own interface, and a derived class is a client of that interface like any other. If <code>Post</code> later changes how it stores likes, <code>TextPost</code> does not break.</p>
+<h2 id="access-public-protected-private">Access: public, protected, private</h2>
+<p>There is a third access level between public and private. A <strong>protected</strong> member is accessible inside the class itself and inside any class derived from it, but not to outside code.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Declared as</th>
+<th>The class itself</th>
+<th>A derived class</th>
+<th>Outside code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>public</code></td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>protected</code></td>
+<td>yes</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>private</code></td>
+<td>yes</td>
+<td>no</td>
+<td>no</td>
+</tr>
+</tbody>
+</table></div>
+<p>Suppose a promoted post starts with a boost of likes. <code>Post</code> can offer a protected function that derived classes may call but the rest of the program may not:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">author_</span><span class="p">(</span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetLikes</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">likes_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">protected</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">SetLikes</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">likes</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">likes_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">likes</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">likes</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">likes_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">PromotedPost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">PromotedPost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">boost</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">SetLikes</span><span class="p">(</span><span class="n">boost</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">PromotedPost</span><span class="w"> </span><span class="n">promo</span><span class="p">(</span><span class="s">"alice"</span><span class="p">,</span><span class="w"> </span><span class="mi">50</span><span class="p">);</span>
+<span class="w">  </span><span class="n">PromotedPost</span><span class="w"> </span><span class="n">broken</span><span class="p">(</span><span class="s">"bob"</span><span class="p">,</span><span class="w"> </span><span class="mi">-3</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">promo</span><span class="p">.</span><span class="n">GetLikes</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">broken</span><span class="p">.</span><span class="n">GetLikes</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>50 0</pre></div>
+<p><code>PromotedPost</code> calls <code>SetLikes</code> as if it were its own, and <code>Post</code> still enforces that likes never go negative. Code in <code>main</code> cannot call <code>promo.SetLikes(5)</code>; the compiler rejects it.</p>
+<div class="admonition tip">
+<p class="admonition-title">Keep data private, share through protected functions</p>
+<p>Making a <em>data member</em> protected is tempting and usually a mistake. Every derived class can then read and write it directly, so a change to how <code>Post</code> stores likes breaks every derived class, and any of them can violate <code>Post</code>'s rules (for example, by writing <code>likes_ = -5</code>). A protected function, like <code>SetLikes</code> above, gives derived classes the access they need while <code>Post</code> stays in charge of its own data. Use protected sparingly.</p>
+</div>
+<section class="deck" data-deck="62.protected-who 62.why-private-data" aria-label="Check yourself"></section>
+<h2 id="adding-and-redefining-functions">Adding and redefining functions</h2>
+<p>A derived class can add functions that use what it inherited, through the base's public (or protected) interface. It can also <strong>redefine</strong> an inherited function by declaring one with the same name. When you call that name on a derived object, the derived version is found first. The base version is still reachable by writing the base's name and <code>::</code> in front:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">author_</span><span class="p">(</span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Like</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">likes_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">Summary</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">author_</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" ("</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">likes_</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" likes)"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">likes_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">TextPost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">body</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">author</span><span class="p">),</span><span class="w"> </span><span class="n">body_</span><span class="p">(</span><span class="n">body</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">Summary</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">Post</span><span class="o">::</span><span class="n">Summary</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">": "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">body_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">body_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="w"> </span><span class="k">post</span><span class="p">(</span><span class="s">"alice"</span><span class="p">,</span><span class="w"> </span><span class="s">"Hello, world!"</span><span class="p">);</span>
+<span class="w">  </span><span class="k">post</span><span class="p">.</span><span class="n">Like</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">post</span><span class="p">.</span><span class="n">Summary</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">post</span><span class="p">.</span><span class="n">Post</span><span class="o">::</span><span class="n">Summary</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>alice (1 likes): Hello, world!
+alice (1 likes)</pre></div>
+<p><code>TextPost::Summary</code> builds on the base version instead of copying its logic: it calls <code>Post::Summary()</code> and appends the body. Without the <code>Post::</code> prefix, the call would be to <code>TextPost::Summary</code> itself, which would recurse forever. From outside, <code>post.Post::Summary()</code> reaches the hidden base version directly.</p>
+<p>A redefined name <strong>hides</strong> every base function with that name, including overloads with different parameters. If <code>TextPost</code> declared <code>Summary(int max_length)</code>, then <code>post.Summary()</code> would no longer compile unless you also redeclared the no-argument version. A function called through a base reference or pointer is chosen by the reference's type, not the object's real type, so <code>Post&amp; ref = post; ref.Summary()</code> would run <code>Post</code>'s version. Changing that is the subject of the next two lessons.</p>
+<section class="deck" data-deck="62.self-recursion 62.name-hiding" aria-label="Check yourself"></section><section class="exercise" id="ex-keep-overload" data-exercise="62.keep-overload" aria-label="Exercise"></section>
+<h2 id="construction-and-destruction">Construction and destruction</h2>
+<p>A <code>TextPost</code> contains a <code>Post</code>, so the <code>Post</code> portion must exist before <code>TextPost</code> can build anything on it. Construction therefore runs <strong>base first, then derived</strong>. Destruction mirrors it exactly: <strong>derived first, then base</strong>.</p>
+<p>You choose how the base portion is built by naming the base in the <strong>member initializer list</strong>, the same place you initialize data members. In the first program, <code>Post(author, timestamp)</code> in <code>TextPost</code>'s initializer list passes arguments up to <code>Post</code>'s constructor. If you leave the base out of the list, the compiler runs the base's default constructor.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: a base with no default constructor</p>
+<p>If every <code>Post</code> constructor requires arguments, a derived constructor that does not forward them cannot compile, because the compiler has no way to build the <code>Post</code> subobject:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">TextPost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">body</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">body_</span><span class="p">(</span><span class="n">body</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="c1">// error: constructor for 'TextPost' must explicitly initialize the</span>
+<span class="w">  </span><span class="c1">// base class 'Post' which does not have a default constructor</span>
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">body_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+</div>
+<p>To see the full order, give each class a constructor and destructor that print, and add a data member that announces itself too:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Stamp</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Stamp</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Stamp()</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Stamp</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"~Stamp()</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Post</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Post()</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Post</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"~Post()</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">TextPost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"TextPost()</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">TextPost</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"~TextPost()</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Stamp</span><span class="w"> </span><span class="n">stamp_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"enter scope</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">{</span>
+<span class="w">    </span><span class="n">TextPost</span><span class="w"> </span><span class="k">post</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"in scope</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"left scope</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>enter scope
+Post()
+Stamp()
+TextPost()
+in scope
+~TextPost()
+~Stamp()
+~Post()
+left scope</pre></div>
+<p>Construction runs the base constructor, then constructs the derived class's data members in the order they are declared, then runs the derived constructor's body. Destruction runs the same steps in reverse: the derived destructor's body, then the data members, then the base destructor. You never call the base destructor yourself; the compiler adds that call after your destructor body.</p>
+<p>Base-first matters because the derived constructor body may call inherited functions, such as <code>Like()</code>, and those must find an initialized <code>likes_</code>.</p>
+<p>The rule holds at any depth, and each constructor names only its <strong>direct</strong> base:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Post("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">author</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">ImagePost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">url</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"ImagePost("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">url</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">BannerPost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">ImagePost</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">BannerPost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">url</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">width</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">ImagePost</span><span class="p">(</span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="n">url</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"BannerPost("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">width</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">BannerPost</span><span class="w"> </span><span class="n">banner</span><span class="p">(</span><span class="s">"alice"</span><span class="p">,</span><span class="w"> </span><span class="s">"sunset.jpg"</span><span class="p">,</span><span class="w"> </span><span class="mi">800</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Post(alice)
+ImagePost(sunset.jpg)
+BannerPost(800)</pre></div>
+<p><code>BannerPost</code> passes its arguments to <code>ImagePost</code>, which passes the author on to <code>Post</code>. <code>BannerPost</code> cannot skip a level and name <code>Post</code> directly. Destruction would print the three names in the opposite order.</p>
+<p>Data members of the derived class are initialized in the order they are <em>declared</em>, not the order you list them in the initializer list, and always after the base subobject is complete.</p>
+<section class="deck" data-deck="62.build-order 62.destroy-order 62.missing-base-init" aria-label="Check yourself"></section><section class="exercise" id="ex-forward-up" data-exercise="62.forward-up" aria-label="Exercise"></section>
+<h2 id="upcasting-and-the-base-interface">Upcasting and the base interface</h2>
+<p>Because a <code>TextPost</code> is a <code>Post</code>, you can use it wherever a <code>Post</code> is expected. Binding a base reference or pointer to a derived object is called <strong>upcasting</strong>, and it needs no special syntax:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">author_</span><span class="p">(</span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetLikes</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">likes_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Like</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">likes_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">likes_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">TextPost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">body</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">author</span><span class="p">),</span><span class="w"> </span><span class="n">body_</span><span class="p">(</span><span class="n">body</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetBody</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">body_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">body_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">ImagePost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">url</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">author</span><span class="p">),</span><span class="w"> </span><span class="n">url_</span><span class="p">(</span><span class="n">url</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetUrl</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">url_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">url_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">PrintLikes</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="k">post</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">post</span><span class="p">.</span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">post</span><span class="p">.</span><span class="n">GetLikes</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" likes</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="w"> </span><span class="n">text</span><span class="p">(</span><span class="s">"alice"</span><span class="p">,</span><span class="w"> </span><span class="s">"Hello"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="w"> </span><span class="n">image</span><span class="p">(</span><span class="s">"bob"</span><span class="p">,</span><span class="w"> </span><span class="s">"sunset.jpg"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">text</span><span class="p">.</span><span class="n">Like</span><span class="p">();</span>
+<span class="w">  </span><span class="n">image</span><span class="p">.</span><span class="n">Like</span><span class="p">();</span>
+<span class="w">  </span><span class="n">image</span><span class="p">.</span><span class="n">Like</span><span class="p">();</span>
+
+<span class="w">  </span><span class="n">PrintLikes</span><span class="p">(</span><span class="n">text</span><span class="p">);</span>
+<span class="w">  </span><span class="n">PrintLikes</span><span class="p">(</span><span class="n">image</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="n">view</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">image</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Post</span><span class="o">*</span><span class="w"> </span><span class="n">ptr</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">text</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">view</span><span class="p">.</span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">ptr</span><span class="o">-&gt;</span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>alice: 1 likes
+bob: 2 likes
+bob alice</pre></div>
+<p><code>PrintLikes</code> takes a <code>const Post&amp;</code>, so it accepts a <code>TextPost</code>, an <code>ImagePost</code>, and any post type you add later, without change. Through the reference it sees only what <code>Post</code> declares: the compiler decides which members you may use from the type of the reference. The object itself is untouched. An upcast narrows the <em>view</em>, not the object:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>ImagePost object                    Post&amp; view = image;
++----------------------+
+| Post subobject       |  &lt;------   view sees only this part
+|   author_, likes_    |
++----------------------+
+| url_                 |            still there, not reachable through view
++----------------------+</code></pre></div>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="n">view</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">image</span><span class="p">;</span>
+<span class="n">view</span><span class="p">.</span><span class="n">GetUrl</span><span class="p">();</span><span class="w">                    </span><span class="c1">// error: no member named 'GetUrl' in 'Post'</span>
+
+<span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="n">base_ref</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">text</span><span class="p">;</span>
+<span class="n">TextPost</span><span class="o">&amp;</span><span class="w"> </span><span class="n">again</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">base_ref</span><span class="p">;</span><span class="w">       </span><span class="c1">// error: a Post is not necessarily a TextPost</span></code></pre></div>
+<p>The conversion only goes up. Every <code>TextPost</code> is a <code>Post</code>, but a <code>Post&amp;</code> might refer to an <code>ImagePost</code>, so the compiler refuses to go back down on its own.</p>
+<div class="admonition danger">
+<p class="admonition-title">Do not delete a derived object through a base pointer</p>
+<p>Keep base pointers and references as views of objects that live elsewhere, such as local variables, as in the program above. Calling <code>delete</code> on a derived object through a <code>Post*</code> is undefined behavior with the classes in this lesson, because the base pointer does not know the object's real type. The next lessons explain why and how to make it safe.</p>
+</div>
+<section class="deck" data-deck="62.ref-picks-version 62.class-head" aria-label="Check yourself"></section>
+<h3 id="two-benefits-one-mechanism">Two benefits, one mechanism</h3>
+<p>Public inheritance gives you two separate things. <strong>Implementation inheritance</strong> means the derived class reuses the base's code: <code>TextPost</code> got <code>Like()</code> without writing it, and a fix to <code>Like()</code> reaches every derived class. <strong>Interface inheritance</strong> means code written against the base works with every derived class: <code>PrintLikes</code> knows only about <code>Post</code>. The first saves you from duplicating code, and the second lets other code ignore which kind of post it was handed.</p>
+<h2 id="recap">Recap</h2>
+<ul>
+<li><strong>Inheritance</strong> puts shared members in a <strong>base class</strong> and lets <strong>derived classes</strong> add to them, so shared code is written once.</li>
+<li>Use inheritance for an <strong>is-a</strong> relationship (<code>TextPost</code> is a <code>Post</code>). Use a data member for <strong>has-a</strong>.</li>
+<li>Write <code>class Derived : public Base</code>. Without <code>public</code>, a <code>class</code> inherits privately and breaks the is-a relationship.</li>
+<li>A derived object contains a complete <strong>base subobject</strong> plus the derived members.</li>
+<li>Constructors, destructors, and assignment operators are not inherited. Private base members exist in the object but are not accessible to derived code.</li>
+<li><code>public</code> is open to everyone, <code>protected</code> to the class and its derived classes, <code>private</code> to the class alone. Prefer private data with protected functions over protected data.</li>
+<li>A derived class can add functions and redefine inherited ones. <code>Base::Function()</code> calls the base version.</li>
+<li>Construction runs base, then derived data members in declaration order, then the derived body. Destruction runs in exactly the reverse order.</li>
+<li>Forward arguments to the base in the initializer list. If the base is omitted, its default constructor runs. A constructor names only its direct base.</li>
+<li>A derived object converts implicitly to a base reference or pointer (<strong>upcasting</strong>). Through it you see only the base's members, and nothing about the object changes.</li>
+<li>Do not <code>delete</code> a derived object through a base pointer yet.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="62.r-no-downcast 62.r-chain-order 62.r-not-inherited 62.r-upcast-same-object"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="62-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>A Toaster Is an Appliance</h3>
+    <label class="solved"><input type="checkbox" data-solved="62-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A catalog program stores every household appliance with a brand and a power rating. Toasters need one more detail, the number of slots. Instead of copying the brand and power code into a new class, make <code>Toaster</code> a derived class of the provided <code>Appliance</code>.</p>
+<p>Here is the base class. You do not write it, and you must not change it.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Appliance</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Appliance</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">brand</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">watts</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">brand_</span><span class="p">(</span><span class="n">brand</span><span class="p">),</span><span class="w"> </span><span class="n">watts_</span><span class="p">(</span><span class="n">watts</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetBrand</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">brand_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetWatts</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">watts_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">brand_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">watts_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write <code>Toaster</code> so that it inherits publicly from <code>Appliance</code> and has this interface:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Toaster</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Appliance</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Toaster</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">brand</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">watts</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slots</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">GetSlots</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Label</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">slots_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<ul>
+<li>The constructor passes <code>brand</code> and <code>watts</code> up to <code>Appliance</code> and stores <code>slots</code> itself.</li>
+<li><code>GetSlots</code> returns the number of slots.</li>
+<li><code>Label</code> returns the brand, a space, the slot count, and the text <code>-slot</code>, for example <code>Acme 2-slot</code>. Get the brand through the inherited accessor.</li>
+</ul>
+<p><code>Toaster</code> must not declare any brand or watts members of its own.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>brand</code>: the manufacturer name.</li>
+<li><code>watts</code>: the power rating.</li>
+<li><code>slots</code>: how many slices the toaster holds.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The class prints nothing. The examples print values obtained from a <code>Toaster</code>, as shown in their input blocks.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Toaster toaster(&quot;Acme&quot;, 900, 2);
+std::cout &lt;&lt; toaster.Label() &lt;&lt; &quot;, &quot; &lt;&lt; toaster.GetWatts() &lt;&lt; &quot; W\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Acme 2-slot, 900 W</pre></div></div></div><div class="why"><p><code>GetWatts</code> is inherited from <code>Appliance</code>, so it works on a <code>Toaster</code> without being declared again. <code>Label</code> combines the inherited brand with the toaster's own slot count.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Toaster toaster(&quot;Zed&quot;, 1500, 4);
+const Appliance&amp; view = toaster;
+std::cout &lt;&lt; view.GetBrand() &lt;&lt; &quot; &quot; &lt;&lt; view.GetWatts() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Zed 1500</pre></div></div></div><div class="why"><p>Every <code>Toaster</code> is an <code>Appliance</code>, so it binds to a <code>const Appliance&amp;</code>. Through that reference only the base interface is visible, which is all this code uses.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>Toaster</code> uses public inheritance: <code>class Toaster : public Appliance</code>.</li>
+<li><code>1 &lt;= slots &lt;= 8</code>, <code>1 &lt;= watts &lt;= 5000</code>, and <code>brand</code> is not empty.</li>
+<li><code>Toaster</code> has exactly one data member, <code>slots_</code>. It must not copy the brand or watts into new members.</li>
+</ul></div>
+  <div class="vs" data-vs="62-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The base class has no default constructor, so the derived constructor's initializer list has to call <code>Appliance(brand, watts)</code>. Inside <code>Label</code>, <code>GetBrand()</code> already works on the current object; <code>brand_</code> is private to <code>Appliance</code> and cannot be named in <code>Toaster</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Appliance</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Appliance</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">brand</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">watts</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">brand_</span><span class="p">(</span><span class="n">brand</span><span class="p">),</span><span class="w"> </span><span class="n">watts_</span><span class="p">(</span><span class="n">watts</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetBrand</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">brand_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetWatts</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">watts_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">brand_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">watts_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Toaster</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Appliance</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Toaster</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">brand</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">watts</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slots</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Appliance</span><span class="p">(</span><span class="n">brand</span><span class="p">,</span><span class="w"> </span><span class="n">watts</span><span class="p">),</span><span class="w"> </span><span class="n">slots_</span><span class="p">(</span><span class="n">slots</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetSlots</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">slots_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">Label</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">GetBrand</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">slots_</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">"-slot"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">slots_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>The initializer list builds the <code>Appliance</code> subobject first, using the brand and watts, and then initializes the toaster's own <code>slots_</code>. <code>Label</code> reads the brand through <code>GetBrand()</code>, the same public function any outside code would use, because the private <code>brand_</code> is not accessible from the derived class.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="62-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Phones Announce Themselves</h3>
+    <label class="solved"><input type="checkbox" data-solved="62-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A device-tracking tool logs when hardware objects are built and removed. Two classes are provided: <code>Device</code>, which announces itself in its constructor and destructor, and <code>Battery</code>, which does the same. You write the layers on top, and your constructors and destructors must announce themselves too, so the log shows the real order in which C++ builds and removes the pieces of a derived object.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Device</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Device</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">name_</span><span class="p">(</span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Device "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">name_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" built</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Device</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Device "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">name_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" removed</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetName</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">name_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Battery</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Battery</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">mah</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">mah_</span><span class="p">(</span><span class="n">mah</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Battery "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">mah_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" built</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Battery</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Battery "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">mah_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" removed</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetMah</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">mah_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">mah_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write two classes with this interface:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Phone</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Device</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Phone</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">mah</span><span class="p">);</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Phone</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">GetBatteryMah</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Battery</span><span class="w"> </span><span class="n">battery_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">SmartPhone</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Phone</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">SmartPhone</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">mah</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">apps</span><span class="p">);</span>
+<span class="w">  </span><span class="o">~</span><span class="n">SmartPhone</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">GetApps</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">apps_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<ul>
+<li>The <code>Phone</code> constructor passes <code>name</code> to <code>Device</code>, builds <code>battery_</code> from <code>mah</code>, and then, in its body, prints <code>Phone &lt;name&gt; ready</code>. Its destructor prints <code>Phone &lt;name&gt; powered down</code>.</li>
+<li>The <code>SmartPhone</code> constructor passes <code>name</code> and <code>mah</code> to <code>Phone</code> and stores <code>apps</code>. In its body it prints <code>SmartPhone &lt;name&gt; ready (&lt;apps&gt; apps)</code>. Its destructor prints <code>SmartPhone &lt;name&gt; powered down</code>.</li>
+<li><code>GetBatteryMah</code> returns the battery's capacity, and <code>GetApps</code> returns the app count.</li>
+</ul>
+<p>Do not print anything for <code>Device</code> or <code>Battery</code>; they already do. Do not call any destructor yourself.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>name</code>: the device name.</li>
+<li><code>mah</code>: the battery capacity in milliamp-hours.</li>
+<li><code>apps</code>: the number of installed apps.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Each line printed while an object is built, used, or removed, in the order C++ runs the constructors and destructors.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>{
+  Phone phone(&quot;P1&quot;, 3000);
+  std::cout &lt;&lt; phone.GetBatteryMah() &lt;&lt; &quot; mAh\n&quot;;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Device P1 built
+Battery 3000 built
+Phone P1 ready
+3000 mAh
+Phone P1 powered down
+Battery 3000 removed
+Device P1 removed</pre></div></div></div><div class="why"><p>The base <code>Device</code> is built first. The data member <code>battery_</code> is built next, and the <code>Phone</code> constructor body runs last. At the closing brace, everything is undone in the reverse order: the <code>Phone</code> destructor body, then the member, then the base.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>{
+  SmartPhone phone(&quot;S2&quot;, 4500, 12);
+  std::cout &lt;&lt; phone.GetApps() &lt;&lt; &quot; apps\n&quot;;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Device S2 built
+Battery 4500 built
+Phone S2 ready
+SmartPhone S2 ready (12 apps)
+12 apps
+SmartPhone S2 powered down
+Phone S2 powered down
+Battery 4500 removed
+Device S2 removed</pre></div></div></div><div class="why"><p>With three levels, construction runs from the most general class down to the most derived one, and destruction runs back up in the opposite order. <code>SmartPhone</code>'s own member is just an <code>int</code>, so it adds no lines.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>Phone</code> inherits publicly from <code>Device</code>, and <code>SmartPhone</code> inherits publicly from <code>Phone</code>.</li>
+<li><code>SmartPhone</code>'s constructor may name only its direct base, <code>Phone</code>, in its initializer list.</li>
+<li><code>1 &lt;= mah &lt;= 20000</code>, <code>0 &lt;= apps &lt;= 500</code>, and <code>name</code> is not empty.</li>
+<li>Print with <code>std::cout</code>, and end each line with <code>"\n"</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="62-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>You never control the order of the base and member constructors: the compiler runs them before your constructor body. Your job is to forward the right arguments in the initializer list and to print from the bodies. Write the destructors as ordinary bodies that print one line; the compiler chains the rest.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Device</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Device</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">name_</span><span class="p">(</span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Device "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">name_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" built</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Device</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Device "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">name_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" removed</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetName</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">name_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Battery</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Battery</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">mah</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">mah_</span><span class="p">(</span><span class="n">mah</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Battery "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">mah_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" built</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Battery</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Battery "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">mah_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" removed</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetMah</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">mah_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">mah_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Phone</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Device</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Phone</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">mah</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Device</span><span class="p">(</span><span class="n">name</span><span class="p">),</span><span class="w"> </span><span class="n">battery_</span><span class="p">(</span><span class="n">mah</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Phone "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">GetName</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" ready</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Phone</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Phone "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">GetName</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" powered down</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetBatteryMah</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">battery_</span><span class="p">.</span><span class="n">GetMah</span><span class="p">();</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Battery</span><span class="w"> </span><span class="n">battery_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">SmartPhone</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Phone</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">SmartPhone</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">mah</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">apps</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Phone</span><span class="p">(</span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="n">mah</span><span class="p">),</span><span class="w"> </span><span class="n">apps_</span><span class="p">(</span><span class="n">apps</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"SmartPhone "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">GetName</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" ready ("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">apps_</span>
+<span class="w">              </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" apps)</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">SmartPhone</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"SmartPhone "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">GetName</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" powered down</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetApps</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">apps_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">apps_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>The initializer list of <code>Phone</code> names its base <code>Device(name)</code> and its member <code>battery_(mah)</code>. The compiler runs them in a fixed order (base, then members) before the body prints. <code>SmartPhone</code> names only <code>Phone</code>; it cannot reach <code>Device</code> directly, and it does not need to, because <code>Phone</code> forwards the name. The destructor bodies contain only their own line. The compiler then destroys members and bases in reverse, and <code>GetName()</code> is still valid inside each destructor body because the base subobject is destroyed after the derived body finishes.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="62-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Counter That Wraps Around</h3>
+    <label class="solved"><input type="checkbox" data-solved="62-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A turnstile display shows a number that counts up and then wraps back to zero. A basic <code>Counter</code> class is provided. It counts without bound, so you will build a derived class that redefines <code>Increment</code> to wrap at a limit, reusing the base class's own <code>Increment</code> instead of repeating its logic.</p>
+<p>Here is the base class. You do not write it, and you must not change it. Note that its data member is private, but it offers a protected function that derived classes can use to replace the count.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Counter</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Counter</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">start</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">count_</span><span class="p">(</span><span class="n">start</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetCount</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Increment</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">protected</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">SetCount</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write <code>WrappingCounter</code>, which inherits publicly from <code>Counter</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">WrappingCounter</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Counter</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">WrappingCounter</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">start</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">limit</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">GetLimit</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Increment</span><span class="p">();</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">limit_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<ul>
+<li>The constructor passes <code>start</code> up to <code>Counter</code> and stores <code>limit</code>.</li>
+<li><code>GetLimit</code> returns the limit.</li>
+<li><code>Increment</code> redefines the inherited function. It must first call the base class's <code>Increment</code>. Then, if the count has reached the limit or gone past it, it sets the count back to 0. So the count always stays in the range <code>0</code> to <code>limit - 1</code>.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>start</code>: the starting count.</li>
+<li><code>limit</code>: the number at which the count wraps back to 0.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The class prints nothing. The examples print counts obtained through <code>GetCount</code> and <code>GetLimit</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>WrappingCounter counter(1, 3);
+for (int i = 0; i &lt; 4; ++i) {
+  counter.Increment();
+  std::cout &lt;&lt; &quot;count = &quot; &lt;&lt; counter.GetCount() &lt;&lt; &quot;\n&quot;;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>count = 2
+count = 0
+count = 1
+count = 2</pre></div></div></div><div class="why"><p>The count starts at 1. The first increment makes it 2, which is below the limit. The second makes it 3, which reaches the limit, so it is reset to 0. The next two increments give 1 and 2.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>WrappingCounter counter(0, 1);
+counter.Increment();
+counter.Increment();
+std::cout &lt;&lt; counter.GetCount() &lt;&lt; &quot; of &quot; &lt;&lt; counter.GetLimit() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0 of 1</pre></div></div></div><div class="why"><p>With a limit of 1 the only valid count is 0. Each increment makes the count 1, which equals the limit, so it wraps straight back to 0.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>WrappingCounter</code> inherits publicly from <code>Counter</code>.</li>
+<li><code>1 &lt;= limit &lt;= 1000</code> and <code>0 &lt;= start &lt; limit</code>.</li>
+<li>Do not change <code>Counter</code>. Use <code>Counter::Increment()</code> and <code>SetCount</code>; the base's <code>count_</code> is private and cannot be named in the derived class.</li>
+<li>Call <code>Increment</code> on <code>WrappingCounter</code> objects directly; do not rely on base references.</li>
+</ul></div>
+  <div class="vs" data-vs="62-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Inside <code>WrappingCounter::Increment</code>, the name <code>Increment</code> means the derived function itself, so calling <code>Increment()</code> would recurse forever. Write <code>Counter::Increment()</code> to call the base version. Read the new count back with <code>GetCount()</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Counter</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Counter</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">start</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">count_</span><span class="p">(</span><span class="n">start</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetCount</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Increment</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">protected</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">SetCount</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">WrappingCounter</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Counter</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">WrappingCounter</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">start</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">limit</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Counter</span><span class="p">(</span><span class="n">start</span><span class="p">),</span><span class="w"> </span><span class="n">limit_</span><span class="p">(</span><span class="n">limit</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetLimit</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">limit_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Increment</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Counter</span><span class="o">::</span><span class="n">Increment</span><span class="p">();</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">GetCount</span><span class="p">()</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">limit_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">SetCount</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">limit_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>The derived <code>Increment</code> reuses the base's work with <code>Counter::Increment()</code> and then applies the one thing that is new, the wrap. The reset uses the protected <code>SetCount</code>, because <code>count_</code> itself is private to <code>Counter</code>. Comparing with <code>&gt;=</code> rather than <code>==</code> is a little safer than needed here, since the constraints keep the count below the limit, but it keeps the count in range even if a caller starts at an invalid value.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="62-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Pay Levels in a Hierarchy</h3>
+    <label class="solved"><input type="checkbox" data-solved="62-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A payroll tool models three kinds of staff. An <code>Employee</code> is provided. A <code>Manager</code> is an employee who also earns a bonus, and a <code>Director</code> is a manager who also earns a stipend. Each level adds to the monthly pay of the level below it, and each one should reuse the level below instead of repeating its arithmetic.</p>
+<p>Here is the base class. You do not write it, and you must not change it.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Employee</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Employee</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">base_pay</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">name_</span><span class="p">(</span><span class="n">name</span><span class="p">),</span><span class="w"> </span><span class="n">base_pay_</span><span class="p">(</span><span class="n">base_pay</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetName</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">name_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetBasePay</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">base_pay_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">MonthlyPay</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">base_pay_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">protected</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">SetBasePay</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">pay</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">base_pay_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">pay</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">base_pay_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write these two classes and one free function:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Manager</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Employee</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Manager</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">base_pay</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">bonus</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">GetBonus</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">MonthlyPay</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Raise</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">amount</span><span class="p">);</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">bonus_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Director</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Manager</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Director</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">base_pay</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">bonus</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">stipend</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">GetStipend</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">MonthlyPay</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">stipend_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Badge</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Employee</span><span class="o">&amp;</span><span class="w"> </span><span class="n">employee</span><span class="p">);</span></code></pre></div>
+<ul>
+<li><code>Manager</code>'s constructor passes <code>name</code> and <code>base_pay</code> to <code>Employee</code> and stores <code>bonus</code>. If <code>bonus</code> is negative, it throws <code>std::invalid_argument</code> with the message <code>"negative bonus"</code>.</li>
+<li><code>Manager::MonthlyPay</code> returns the <code>Employee</code> monthly pay plus the bonus. Call the base version; do not recompute it.</li>
+<li><code>Manager::Raise(amount)</code> adds <code>amount</code> to the base pay, using the protected <code>SetBasePay</code>.</li>
+<li><code>Director</code>'s constructor forwards its first three arguments to <code>Manager</code> and stores <code>stipend</code>. A negative bonus therefore throws from inside <code>Manager</code>'s constructor.</li>
+<li><code>Director::MonthlyPay</code> returns <code>Manager</code>'s monthly pay plus the stipend. Call <code>Manager</code>'s version.</li>
+<li><code>Badge</code> returns the employee's name, then <code>(base</code>, the base pay, and <code>)</code>. For example, <code>Maya (base 4250)</code>. It accepts any kind of employee.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>name</code>: the person's name.</li>
+<li><code>base_pay</code>: base monthly pay.</li>
+<li><code>bonus</code>: the manager bonus (negative values are rejected).</li>
+<li><code>stipend</code>: the director stipend.</li>
+<li><code>amount</code>: the size of a raise.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The classes print nothing, except that an invalid bonus throws. The examples print values obtained through the accessors, <code>MonthlyPay</code>, and <code>Badge</code>, as shown in their input blocks.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Manager manager(&quot;Maya&quot;, 4000, 500);
+manager.Raise(250);
+std::cout &lt;&lt; manager.GetName() &lt;&lt; &quot;: base &quot; &lt;&lt; manager.GetBasePay()
+          &lt;&lt; &quot;, monthly &quot; &lt;&lt; manager.MonthlyPay() &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;Badge: &quot; &lt;&lt; Badge(manager) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Maya: base 4250, monthly 4750
+Badge: Maya (base 4250)</pre></div></div></div><div class="why"><p>The raise lifts the base pay from 4000 to 4250. Monthly pay is the base pay plus the 500 bonus, which is 4750. <code>Badge</code> receives the <code>Manager</code> as a <code>const Employee&amp;</code> and reads only the base interface.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Director director(&quot;Dev&quot;, 6000, 800, 300);
+director.Raise(100);
+std::cout &lt;&lt; director.GetName() &lt;&lt; &quot;: base &quot; &lt;&lt; director.GetBasePay()
+          &lt;&lt; &quot;, monthly &quot; &lt;&lt; director.MonthlyPay() &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;Badge: &quot; &lt;&lt; Badge(director) &lt;&lt; &quot;\n&quot;;
+try {
+  Director bad(&quot;Eli&quot;, 3000, -1, 0);
+} catch (const std::invalid_argument&amp; e) {
+  std::cout &lt;&lt; &quot;std::invalid_argument: &quot; &lt;&lt; e.what() &lt;&lt; &quot;\n&quot;;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Dev: base 6100, monthly 7200
+Badge: Dev (base 6100)
+std::invalid_argument: negative bonus</pre></div></div></div><div class="why"><p><code>Raise</code> is inherited by <code>Director</code>. Monthly pay chains through three levels: 6100 base, plus an 800 bonus from <code>Manager</code>, plus a 300 stipend from <code>Director</code>, gives 7200. The <code>Director</code> with a bonus of -1 is rejected by the <code>Manager</code> portion of its construction, and the exception leaves the constructor.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>Manager</code> inherits publicly from <code>Employee</code>, and <code>Director</code> inherits publicly from <code>Manager</code>.</li>
+<li><code>Director</code>'s initializer list may name only its direct base, <code>Manager</code>, not <code>Employee</code>.</li>
+<li><code>0 &lt;= base_pay &lt;= 1,000,000</code>, <code>0 &lt;= stipend &lt;= 100,000</code>, and <code>0 &lt;= amount &lt;= 100,000</code>. Only <code>bonus</code> can be invalid, and it is in <code>[-1,000, 100,000]</code>.</li>
+<li>Do not change <code>Employee</code>, and do not add members to it. Use its public and protected interface only.</li>
+<li><code>Manager::MonthlyPay</code> and <code>Director::MonthlyPay</code> are called on <code>Manager</code> and <code>Director</code> objects directly in the tests.</li>
+</ul></div>
+  <div class="vs" data-vs="62-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Each class's <code>MonthlyPay</code> should be one line that calls the next level up with its scope prefix (<code>Employee::</code> or <code>Manager::</code>) and adds the new part. For the constructors, remember that <code>Director</code> cannot skip over <code>Manager</code>. Throw the exception from the body of <code>Manager</code>'s constructor; by then the <code>Employee</code> portion is already built, and the compiler cleans it up for you.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Employee</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Employee</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">base_pay</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">name_</span><span class="p">(</span><span class="n">name</span><span class="p">),</span><span class="w"> </span><span class="n">base_pay_</span><span class="p">(</span><span class="n">base_pay</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetName</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">name_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetBasePay</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">base_pay_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">MonthlyPay</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">base_pay_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">protected</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">SetBasePay</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">pay</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">base_pay_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">pay</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">base_pay_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Manager</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Employee</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Manager</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">base_pay</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">bonus</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Employee</span><span class="p">(</span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="n">base_pay</span><span class="p">),</span><span class="w"> </span><span class="n">bonus_</span><span class="p">(</span><span class="n">bonus</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">bonus</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"negative bonus"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetBonus</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">bonus_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">MonthlyPay</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">Employee</span><span class="o">::</span><span class="n">MonthlyPay</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">bonus_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Raise</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">amount</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">SetBasePay</span><span class="p">(</span><span class="n">GetBasePay</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">amount</span><span class="p">);</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">bonus_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Director</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Manager</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Director</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">base_pay</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">bonus</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">stipend</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Manager</span><span class="p">(</span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="n">base_pay</span><span class="p">,</span><span class="w"> </span><span class="n">bonus</span><span class="p">),</span><span class="w"> </span><span class="n">stipend_</span><span class="p">(</span><span class="n">stipend</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetStipend</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">stipend_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">MonthlyPay</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">Manager</span><span class="o">::</span><span class="n">MonthlyPay</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">stipend_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">stipend_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Badge</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Employee</span><span class="o">&amp;</span><span class="w"> </span><span class="n">employee</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">employee</span><span class="p">.</span><span class="n">GetName</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" (base "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">employee</span><span class="p">.</span><span class="n">GetBasePay</span><span class="p">())</span><span class="w"> </span><span class="o">+</span>
+<span class="w">         </span><span class="s">")"</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Each <code>MonthlyPay</code> adds only what is new at its level and delegates the rest with an explicit scope prefix, so <code>Director::MonthlyPay</code> calls <code>Manager::MonthlyPay</code>, which calls <code>Employee::MonthlyPay</code>. <code>Raise</code> reads the base pay through the public getter and writes it through the protected setter, since <code>base_pay_</code> is private to <code>Employee</code>. <code>Director</code> names only <code>Manager</code> in its initializer list; <code>Manager</code> then passes the first two arguments on. <code>Badge</code> takes a <code>const Employee&amp;</code>, so a <code>Manager</code> or <code>Director</code> binds to it through an upcast, and the function uses only members that <code>Employee</code> declares.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="67-more-advanced-graph-algorithms.html"><span>Previous</span><strong>More advanced graph algorithms</strong></a><a class="next" href="69-the-derived-object.html"><span>Next lesson</span><strong>The derived object</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/62.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Compilation and execution in detail · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="20">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-the-stages-matter" data-marks=""><span>Why the stages matter</span></a></li><li><a href="#compiled-interpreted-and-hybrid-languages" data-marks="q:20.last-line-error"><span>Compiled, interpreted, and hybrid languages</span></a></li><li><a href="#three-levels-of-code" data-marks="q:20.why-rebuild"><span>Three levels of code</span></a></li><li><a href="#the-compilation-pipeline" data-marks="q:20.what-pasted q:20.header-twice c:20.add-guard q:20.mangling q:20.object-holes q:20.which-flag"><span>The compilation pipeline</span></a></li><li><a href="#errors-from-the-compiler" data-marks="q:20.which-stage"><span>Errors from the compiler</span></a></li><li><a href="#errors-from-the-linker" data-marks="q:20.duplicate-def"><span>Errors from the linker</span></a></li><li><a href="#separate-compilation" data-marks="q:20.edit-header q:20.stop-at-object c:20.build-separately"><span>Separate compilation</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:20.r-missing-source q:20.r-declared-unused q:20.r-stage-order q:20.r-reuse-object"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="20-1"><span>Edit, Then Run</span></a></li><li><a href="#problem-2" data-pmark="20-2"><span>Where Does the Build Stop?</span></a></li><li><a href="#problem-3" data-pmark="20-3"><span>Flags and Leftover Files</span></a></li><li><a href="#problem-4" data-pmark="20-4"><span>Stale Object Files</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 4, lesson 21 of 76</p>
+      <h1>Compilation and execution in detail</h1>
+      <p class="lede">A build is a pipeline of preprocessing, compiling, assembling, and linking; knowing what each stage does tells you where an error comes from and how to compile files separately.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-the-stages-matter">Why the stages matter</h2>
+<p>Consider two failed builds. In the first, the compiler prints <code>error: expected ';' at end of declaration</code> and points at line 6 of <code>driver.cc</code>. In the second, it prints <code>undefined reference to 'Add(int, int)'</code> and points at no line at all. Typing the same fix for both, "look near the top of the file", will not work: the first is a mistake in one file's text, and the second is a mistake in which files you handed to the compiler.</p>
+<p>Those two messages come from different <strong>stages</strong> of the build. Once you know the stages and what each one is responsible for, an error message tells you where to look before you read a word of it. The stages also explain a useful trick: you can compile files one at a time and rebuild only the ones you changed.</p>
+<h2 id="compiled-interpreted-and-hybrid-languages">Compiled, interpreted, and hybrid languages</h2>
+<p>Languages differ in when and how your source text becomes something the processor can run.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>How it runs</th>
+<th>Examples</th>
+<th>Trade-off</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Compiled</strong></td>
+<td>A compiler translates all of the source into machine code ahead of time; the processor runs that code directly.</td>
+<td>C++, Rust</td>
+<td>Fast programs, but each kind of processor needs its own build, and you recompile after every change.</td>
+</tr>
+<tr>
+<td><strong>Interpreted</strong></td>
+<td>An <strong>interpreter</strong> program reads the source and carries it out while the program runs. There is no separate compile step to run.</td>
+<td>Python, shell scripts</td>
+<td>Easy to change and run on any machine with the interpreter, but slower, since translation happens during execution.</td>
+</tr>
+<tr>
+<td><strong>Hybrid</strong></td>
+<td>Source is compiled to <strong>bytecode</strong>, a portable intermediate form, and a virtual machine then interprets that bytecode on each machine.</td>
+<td>Java</td>
+<td>Portable like interpreted code, faster than reading raw source.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The lines blur in practice, because many interpreters compile pieces on the fly, but the contrast is real in daily use. With C++ you build first, and the build rejects the whole program if any part is invalid, so a mistake on the last line stops it before the first line ever runs. With an interpreted language, many mistakes, such as a misspelled variable name, only surface when the interpreter reaches that line, so everything before it has already happened.</p>
+<section class="deck" data-deck="20.last-line-error" aria-label="Check yourself"></section>
+<h2 id="three-levels-of-code">Three levels of code</h2>
+<p>Source code passes through representations that get closer to the hardware.</p>
+<p><strong>Machine code</strong> is what the processor executes: numbers that encode instructions such as "add these two registers". A <strong>register</strong> is a tiny storage cell inside the processor. Machine code is different for each processor family, which is why a compiled program is not portable between, say, an ARM laptop and an x86 server.</p>
+<p><strong>Assembly language</strong> is machine code written with readable names instead of numbers. One assembly instruction corresponds to one machine instruction, and a program called an <strong>assembler</strong> converts between them. The C++ statement <code>wage = rate * hours;</code> needs several instructions. This sketch is illustrative, not a real instruction set:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>load   r1, rate        ; copy rate from memory into register r1
+load   r2, hours       ; copy hours into register r2
+mul    r3, r1, r2      ; r3 = r1 * r2
+store  r3, wage        ; copy r3 back to memory</code></pre></div>
+<p><strong>High-level languages</strong> like C++ let you write that statement in one line and leave the translation to the compiler. You never need to write or read assembly in this course. You only need to know that it exists as a stage.</p>
+<section class="deck" data-deck="20.why-rebuild" aria-label="Check yourself"></section>
+<h2 id="the-compilation-pipeline">The compilation pipeline</h2>
+<p>When you run <code>clang++</code>, each source file travels through four stages on its own, and only the last stage looks at more than one file:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>driver.cc ─► preprocess ─► compile ─► assemble ─► driver.o ─┐
+              (-E)          (-S)       (-c)                  ├─► link ─► executable
+calc.cc   ─► preprocess ─► compile ─► assemble ─► calc.o   ─┘</code></pre></div>
+<p>We will follow a small project through them:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// includes/calc.hpp</span>
+<span class="cp">#ifndef CALC_HPP</span>
+<span class="cp">#define CALC_HPP</span>
+
+<span class="c1">// Returns the sum of x and y.</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">Add</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">y</span><span class="p">);</span>
+
+<span class="cp">#endif</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// src/calc.cc</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"calc.hpp"</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Add</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">y</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">y</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// src/driver.cc</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"calc.hpp"</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Add</span><span class="p">(</span><span class="mi">11</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<h3 id="stage-1-preprocessing">Stage 1: preprocessing</h3>
+<p>The <strong>preprocessor</strong> handles every line that begins with <code>#</code>. For <code>#include</code>, it replaces the line with the full contents of the named file. It also removes comments and evaluates header guards (<code>#ifndef</code>/<code>#define</code>/<code>#endif</code>). The result is a single, larger text file called a <strong>translation unit</strong>: one source file with all of its headers pasted in.</p>
+<p>The <code>-E</code> option stops after this stage and prints the translation unit to the terminal. The extra <code>-P</code> option leaves out bookkeeping lines that start with <code>#</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>./includes<span class="w"> </span>-E<span class="w"> </span>-P<span class="w"> </span>./src/calc.cc
+<span class="go">int Add(int x, int y);</span>
+
+<span class="go">int Add(int x, int y) {</span>
+<span class="go">  return x + y;</span>
+<span class="go">}</span></code></pre></div>
+<p>The declaration from <code>calc.hpp</code> now sits above the definition; the comment and the guard lines are gone. Pasting the header is what gives the compiler its knowledge of <code>Add</code>: for <code>driver.cc</code>, the pasted declaration is the only way the compiler learns that <code>Add</code> takes two <code>int</code>s and returns an <code>int</code>. (Run the same command on <code>driver.cc</code> and you will see many thousands of lines, because <code>&lt;iostream&gt;</code> is a header too.)</p>
+<p>The header guard exists because a header can arrive twice in one translation unit through different includes. The first copy defines <code>CALC_HPP</code>, so the second copy is skipped.</p>
+<section class="deck" data-deck="20.what-pasted 20.header-twice" aria-label="Check yourself"></section><section class="exercise" id="ex-add-guard" data-exercise="20.add-guard" aria-label="Exercise"></section>
+<h3 id="stage-2-compilation">Stage 2: compilation</h3>
+<p>The <strong>compiler</strong> proper reads the translation unit and checks it against the rules of C++. It looks for syntax errors and type errors (more below), applies optimizations, and writes <strong>assembly code</strong> for your processor. <code>-S</code> stops here and writes <code>calc.s</code>. The assembly for <code>Add</code> is machine-specific; on one ARM machine, the body looks like this (yours will differ):</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>_Z3Addii:
+        sub     sp, sp, #16
+        str     w0, [sp, #12]
+        str     w1, [sp, #8]
+        ldr     w8, [sp, #12]
+        ldr     w9, [sp, #8]
+        add     w0, w8, w9
+        add     sp, sp, #16
+        ret</code></pre></div>
+<p>The name <code>_Z3Addii</code> is a <strong>mangled</strong> name: it encodes the function name and its parameter types, which is how two overloads of <code>Add</code> get two different names. When a linker error mentions <code>Add(int, int)</code>, it has translated that name back for you.</p>
+<section class="deck" data-deck="20.mangling" aria-label="Check yourself"></section>
+<h3 id="stage-3-assembly">Stage 3: assembly</h3>
+<p>The <strong>assembler</strong> converts the assembly into real machine code and writes an <strong>object file</strong> (<code>.o</code>). This is unrelated to objects in the object-oriented sense: it is one translation unit's worth of machine code. <code>-c</code> stops here, writing <code>calc.o</code> next to where you ran the command (or wherever <code>-o</code> says).</p>
+<p>An object file is not runnable. Two things are in it: the functions it <strong>defines</strong>, and the functions it <strong>uses but does not define</strong>. <code>driver.o</code> defines <code>main</code> and uses <code>Add</code>. <code>calc.o</code> defines <code>Add</code>. Each object file has a hole where <code>driver.o</code> calls <code>Add</code>.</p>
+<section class="deck" data-deck="20.object-holes" aria-label="Check yourself"></section>
+<h3 id="stage-4-linking">Stage 4: linking</h3>
+<p>The <strong>linker</strong> takes all the object files, plus the pieces of the standard library they use, and joins them into one executable. For every "uses" it finds the matching "defines" and fills in the hole. This is the only stage that sees more than one file. The stage flags are summarized here:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Stops after</th>
+<th>You get</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-E</code></td>
+<td>preprocessing</td>
+<td>the translation unit, printed to the terminal</td>
+</tr>
+<tr>
+<td><code>-S</code></td>
+<td>compilation</td>
+<td>an assembly file, <code>name.s</code></td>
+</tr>
+<tr>
+<td><code>-c</code></td>
+<td>assembly</td>
+<td>an object file, <code>name.o</code></td>
+</tr>
+<tr>
+<td>none</td>
+<td>linking</td>
+<td>the executable (<code>a.out</code>, or whatever <code>-o</code> names)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Running without any of them performs all four stages and keeps only the executable; the intermediate files are temporary.</p>
+<section class="deck" data-deck="20.which-flag" aria-label="Check yourself"></section>
+<h2 id="errors-from-the-compiler">Errors from the compiler</h2>
+<p>The compiler stage rejects code, and then the build stops. The message begins with <code>file:line:column</code>, so you know where to look.</p>
+<p>A <strong>syntax error</strong> breaks the grammar of the language: a missing semicolon, an unmatched brace or parenthesis, a misspelled keyword.</p>
+<p>Suppose line 4 of a <code>driver.cc</code> read <code>const int sum = Add(11, 7)</code> with no semicolon:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>./includes<span class="w"> </span>-c<span class="w"> </span>./src/driver.cc
+<span class="go">./src/driver.cc:4:29: error: expected ';' at end of declaration</span>
+<span class="go">    4 |   const int sum = Add(11, 7)</span>
+<span class="go">      |                             ^</span>
+<span class="go">      |                             ;</span></code></pre></div>
+<p>The compiler usually reports the spot where it noticed the problem, which can be the end of the previous line. A <strong>type error</strong> is grammatically fine but combines things that do not fit: an argument of the wrong type, a method that does not exist on that type, or a name the compiler was never told about.</p>
+<p>If instead line 4 read <code>const int sum = Add(11, "seven");</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="go">./src/driver.cc:4:19: error: no matching function for call to 'Add'</span>
+<span class="go">    4 |   const int sum = Add(11, "seven");</span>
+<span class="go">      |                   ^~~</span>
+<span class="go">./includes/calc.hpp:5:5: note: candidate function not viable: no known conversion from 'const char[6]' to 'int' for 2nd argument</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="go">./src/other.cc:5:9: error: no member named 'PushBack' in 'std::string'</span>
+<span class="go">    5 |   howdy.PushBack('!');</span>
+<span class="go">      |   ~~~~~ ^</span></code></pre></div>
+<p>The first error is a call that matches no declaration of <code>Add</code>; the second is a typo (<code>push_back</code> is the real name). If you use a function without including the header that declares it, you get <code>use of undeclared identifier</code>, because the preprocessor never pasted the declaration in. The exact wording varies between compiler versions, but each message names the file, the line, and what the compiler expected.</p>
+<p>When several errors appear, fix the first and recompile. Later messages are often fallout from the first.</p>
+<section class="deck" data-deck="20.which-stage" aria-label="Check yourself"></section>
+<h2 id="errors-from-the-linker">Errors from the linker</h2>
+<p>If every file compiles, the linker runs, and its errors look different. They mention symbols and object files, not source lines, because by now the compiler's view of the source is gone. A link error leaves you with no executable.</p>
+<p>An <strong>undefined reference</strong> means something is used but nowhere defined. The usual cause is forgetting to pass a source file that holds the definition:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>./includes<span class="w"> </span>./src/driver.cc<span class="w"> </span>-o<span class="w"> </span>./bin/exec
+<span class="go">/usr/bin/ld: /tmp/driver-313dbb.o: in function `main':</span>
+<span class="go">driver.cc:(.text+0x1c): undefined reference to `Add(int, int)'</span>
+<span class="go">clang: error: linker command failed with exit code 1 (use -v to see invocation)</span></code></pre></div>
+<p><code>driver.cc</code> compiled, because the declaration in <code>calc.hpp</code> was enough. The linker then looked for a definition of <code>Add</code> and found none. The fix is to also pass <code>./src/calc.cc</code>. On macOS the same problem reads <code>Undefined symbols for architecture arm64</code>. Note that a function that is declared but never called does not cause this error; only a use that needs the definition does.</p>
+<p>A <strong>multiple definition</strong> error means the same thing is defined more than once. The One Definition Rule (<strong>ODR</strong>) of C++ says each function must be defined exactly once in the whole program, though it can be declared as many times as you like. The classic way to break it is to <code>#include</code> a source file:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">"calc.cc"</span><span class="w">   </span><span class="c1">// do not do this!</span></code></pre></div>
+<p>Now the definition of <code>Add</code> is pasted into <code>driver.cc</code>'s translation unit, and <code>calc.cc</code> is compiled as well, so both <code>driver.o</code> and <code>calc.o</code> define <code>Add</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="go">/usr/bin/ld: calc.o: in function `Add(int, int)':   (output abridged)</span>
+<span class="go">calc.cc:(.text+0x0): multiple definition of `Add(int, int)'; driver.o:driver.cc:(.text+0x0): first defined here</span>
+<span class="go">clang: error: linker command failed with exit code 1 (use -v to see invocation)</span></code></pre></div>
+<p>On macOS this reads <code>duplicate symbol 'Add(int, int)'</code>. The same error appears if you write a normal function definition in a header: every source file that includes the header gets its own copy. Headers hold declarations; sources hold definitions. Always <code>#include</code> headers, never <code>.cc</code> files.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Error</th>
+<th>Typical message</th>
+<th>Typical cause</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Compile</td>
+<td>Syntax</td>
+<td><code>expected ';'</code></td>
+<td>Mistyped text in one file</td>
+</tr>
+<tr>
+<td>Compile</td>
+<td>Type</td>
+<td><code>no matching function for call to 'Add'</code></td>
+<td>Wrong argument, missing member, missing header</td>
+</tr>
+<tr>
+<td>Link</td>
+<td>Undefined reference</td>
+<td><code>undefined reference to 'Add(int, int)'</code></td>
+<td>A source file was not passed to the compiler</td>
+</tr>
+<tr>
+<td>Link</td>
+<td>Multiple definition</td>
+<td><code>multiple definition of 'Add(int, int)'</code></td>
+<td>A definition appears in two places</td>
+</tr>
+</tbody>
+</table></div>
+<section class="deck" data-deck="20.duplicate-def" aria-label="Check yourself"></section>
+<h2 id="separate-compilation">Separate compilation</h2>
+<p>Because each source file goes through the first three stages independently, you can run those stages and the linker as separate commands. Compile each <code>.cc</code> to an object file with <code>-c</code>, then link the object files:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>./includes<span class="w"> </span>-c<span class="w"> </span>./src/calc.cc<span class="w"> </span>-o<span class="w"> </span>./obj/calc.o
+<span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>./includes<span class="w"> </span>-c<span class="w"> </span>./src/driver.cc<span class="w"> </span>-o<span class="w"> </span>./obj/driver.o
+<span class="gp">$ </span>clang++<span class="w"> </span>./obj/driver.o<span class="w"> </span>./obj/calc.o<span class="w"> </span>-o<span class="w"> </span>./bin/exec
+<span class="gp">$ </span>./bin/exec
+<span class="go">18</span></code></pre></div>
+<p>Two details: the <code>obj/</code> directory must already exist, because <code>-o</code> does not create directories, and the link command lists object files instead of sources, so it needs no <code>-I</code> and does no parsing.</p>
+<p>The payoff comes when you edit one file. Suppose you change only <code>driver.cc</code>. <code>calc.o</code> is still correct, so you recompile <code>driver.cc</code> and relink, reusing the old object file. The compile command accepts a mix of source files and object files, and it compiles only the sources:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>./includes<span class="w"> </span>./src/driver.cc<span class="w"> </span>./obj/calc.o<span class="w"> </span>-o<span class="w"> </span>./bin/exec</code></pre></div>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: a stale object file</p>
+<p>An object file is a snapshot of one source file and the headers it included at that moment. If you edit <code>calc.cc</code> but forget to recompile it, the build happily links the old <code>calc.o</code> and your change has no effect. If you edit a <strong>header</strong>, every source file that includes it has a stale object file, not just one. Whenever a header changes, recompile every source that includes it.</p>
+</div>
+<p>Keeping track of which objects are stale on a large project is tedious and error-prone, and automating it is exactly what build tools do. You will meet one, <code>make</code>, in an upcoming lesson. For now the habit to carry is: the stages are real, errors belong to a stage, and a build needs every source (or its fresh object file) exactly once.</p>
+<section class="deck" data-deck="20.edit-header 20.stop-at-object" aria-label="Check yourself"></section><section class="exercise" id="ex-build-separately" data-exercise="20.build-separately" aria-label="Exercise"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li><strong>Compiled</strong> languages like C++ are translated to machine code ahead of time; <strong>interpreted</strong> languages are executed by an interpreter at run time; <strong>hybrid</strong> languages compile to bytecode that a virtual machine interprets.</li>
+<li>A source file goes through <strong>preprocessing</strong> (<code>-E</code>), <strong>compilation</strong> to assembly (<code>-S</code>), and <strong>assembly</strong> to an object file (<code>-c</code>), each independently. <strong>Linking</strong> joins the object files and libraries into one executable.</li>
+<li>The preprocessor pastes <code>#include</code>d headers in, strips comments, and applies header guards, producing a <strong>translation unit</strong>.</li>
+<li>Compile-time errors stop the build before any object file exists: <strong>syntax errors</strong> (broken grammar) and <strong>type errors</strong> (mismatched or unknown types, members, names). They report <code>file:line:column</code>.</li>
+<li>Link-time errors need all the object files: <strong>undefined reference</strong> (a used function has no definition, usually a missing source file) and <strong>multiple definition</strong> (an ODR violation, such as <code>#include "calc.cc"</code>).</li>
+<li>Declarations can appear many times; a definition must appear once in the whole program. Include headers, never source files.</li>
+<li>Compile files separately with <code>-c ... -o obj/name.o</code>, then link with <code>clang++ obj/a.o obj/b.o -o bin/exec</code>. Pass <code>.cc</code> files to recompile them and <code>.o</code> files to reuse them.</li>
+<li>After editing a source file, recompile it; after editing a header, recompile every source that includes it.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="20.r-missing-source 20.r-declared-unused 20.r-stage-order 20.r-reuse-object"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>These four need no editor: work them out by hand or in a terminal.</p>
+      
+<article class="problem" id="problem-1" data-key="20-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Edit, Then Run</h3>
+    <label class="solved"><input type="checkbox" data-solved="20-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A compiled program and an interpreted script behave differently after you edit them. In each example you are given a C++ program and a shell script, which is interpreted: the shell reads and runs a script one command at a time, the way an interpreter runs source code.</p>
+<p>Run the commands in order and write everything they print to standard output. Error messages go to standard error and are not part of the expected output.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>The contents of the files involved.</li>
+<li>A list of commands, one per line, each starting with <code>$</code>. Edits to files are shown in square brackets at the point where they happen.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Everything the commands print to standard output, in order, one line per line printed.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>hello.cc prints the line:  version 1
+hello.sh contains:         echo &quot;version 1&quot;
+
+$ clang++ -std=c++20 -o hello hello.cc
+$ ./hello
+$ sh hello.sh
+
+[both files are edited so that they print &quot;version 2&quot;]
+
+$ ./hello
+$ sh hello.sh
+$ clang++ -std=c++20 -o hello hello.cc
+$ ./hello</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>version 1
+version 1
+version 1
+version 2
+version 2</pre></div></div></div><div class="why"><p>The first two commands run the original versions, so both print <code>version 1</code>. After the edit, <code>./hello</code> is still the executable built from the old source, so it prints <code>version 1</code> again. The script is read fresh on every run, so <code>sh hello.sh</code> prints <code>version 2</code>. Only after the executable is recompiled does <code>./hello</code> print <code>version 2</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>broken.cc:
+    #include &lt;iostream&gt;
+
+    int main() {
+      std::cout &lt;&lt; &quot;step 1\n&quot;;
+      std::cout &lt;&lt; &quot;step 2\n&quot;;
+      int n = &quot;three&quot;;
+      std::cout &lt;&lt; &quot;step 3\n&quot;;
+      return 0;
+    }
+
+broken.sh (line 3 is not valid shell syntax):
+    echo step 1
+    echo step 2
+    if then
+    echo step 3
+
+$ clang++ -std=c++20 -o broken broken.cc &amp;&amp; ./broken
+$ sh broken.sh</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>step 1
+step 2</pre></div></div></div><div class="why"><p>The compiler checks the whole C++ file before producing anything. The line <code>int n = "three";</code> is a type error, so the build fails, no executable is made, and <code>&amp;&amp;</code> skips <code>./broken</code>: none of the C++ output appears, even though the first two statements are fine. The shell runs the script command by command, so <code>step 1</code> and <code>step 2</code> are printed before it reaches the invalid line 3 and stops.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Both programs behave exactly as described; no other errors are involved.</li>
+<li>Only standard output counts. Compiler and shell error messages are discarded.</li>
+<li><code>./hello</code> and <code>./broken</code> run whatever executable currently exists with that name.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Keep track of two things separately: the current text of each source file, and what the executable was last built from. A compiled program uses the second; an interpreted script always uses the first.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Example 1 as a table:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What runs</th>
+<th>Prints</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>./hello</code></td>
+<td>executable built from version 1</td>
+<td><code>version 1</code></td>
+</tr>
+<tr>
+<td><code>sh hello.sh</code></td>
+<td>script, version 1</td>
+<td><code>version 1</code></td>
+</tr>
+<tr>
+<td>(edit both files)</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>./hello</code></td>
+<td>the same old executable</td>
+<td><code>version 1</code></td>
+</tr>
+<tr>
+<td><code>sh hello.sh</code></td>
+<td>script, now version 2</td>
+<td><code>version 2</code></td>
+</tr>
+<tr>
+<td>recompile, then <code>./hello</code></td>
+<td>executable built from version 2</td>
+<td><code>version 2</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Example 2: a compiled language rejects an invalid program before any of it runs, so the build fails and nothing is printed from <code>broken.cc</code>. An interpreter has no such up-front check: it executes each command as it reads it, so the output from before the error appears, and the error stops everything after it.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="20-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Where Does the Build Stop?</h3>
+    <label class="solved"><input type="checkbox" data-solved="20-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A build can fail at the compiler (a <strong>syntax error</strong> or a <strong>type error</strong>) or at the linker (an <strong>undefined reference</strong> or a <strong>multiple definition</strong>), or it can succeed. For each build attempt, name the outcome.</p>
+<p>All attempts use one project:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>calc
+├── includes
+│   └── calc.hpp
+├── src
+│   ├── calc.cc
+│   ├── main1.cc
+│   ├── main2.cc
+│   ├── main3.cc
+│   ├── main4.cc
+│   └── main5.cc
+└── bin</code></pre></div>
+<p><code>calc.hpp</code> declares two functions, <code>int Add(int x, int y);</code> and <code>int Subtract(int x, int y);</code>. <code>calc.cc</code> includes <code>calc.hpp</code> and defines only <code>Add</code>. Each <code>mainN.cc</code> has a <code>main()</code> that prints the value of one expression, and includes <code>&lt;iostream&gt;</code> and <code>calc.hpp</code> unless stated. They differ as follows:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>main1.cc</code></td>
+<td>prints <code>Add(2, 3)</code></td>
+</tr>
+<tr>
+<td><code>main2.cc</code></td>
+<td><code>const int sum = Add(2, 3)</code> with the semicolon missing, then prints <code>sum</code></td>
+</tr>
+<tr>
+<td><code>main3.cc</code></td>
+<td>prints <code>Add(2, "3")</code></td>
+</tr>
+<tr>
+<td><code>main4.cc</code></td>
+<td>includes <code>"calc.cc"</code> instead of <code>"calc.hpp"</code>, and prints <code>Add(2, 3)</code></td>
+</tr>
+<tr>
+<td><code>main5.cc</code></td>
+<td>prints <code>Subtract(5, 2)</code></td>
+</tr>
+</tbody>
+</table></div></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>A numbered list of build commands, each run from the project root <code>calc</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>One line per command: <code>N:</code> followed by exactly one of <code>ok</code>, <code>syntax error</code>, <code>type error</code>, <code>undefined reference</code>, or <code>multiple definition</code>, where <code>N</code> is the command's number.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>1. clang++ -std=c++20 -I includes src/main1.cc -o bin/exec
+2. clang++ -std=c++20 -I includes src/main2.cc src/calc.cc -o bin/exec
+3. clang++ -std=c++20 -I includes src/main3.cc src/calc.cc -o bin/exec</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>1: undefined reference
+2: syntax error
+3: type error</pre></div></div></div><div class="why"><p>Command 1 compiles <code>main1.cc</code> without trouble, since the declaration of <code>Add</code> is enough for the compiler, but <code>calc.cc</code> is not on the command line, so the linker finds no definition of <code>Add</code>. Command 2 has a missing semicolon, a grammar problem that the compiler reports. Command 3 passes a string where an <code>int</code> is expected, so no declaration of <code>Add</code> matches the call, which is a type error.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>1. clang++ -std=c++20 -I includes src/main1.cc src/calc.cc -o bin/exec
+2. clang++ -std=c++20 -I includes src/main4.cc src/calc.cc -o bin/exec
+3. clang++ -std=c++20 -I includes src/main5.cc src/calc.cc -o bin/exec</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>1: ok
+2: multiple definition
+3: undefined reference</pre></div></div></div><div class="why"><p>Command 1 builds even though <code>Subtract</code> is declared and never defined, because nothing calls it. In command 2, <code>main4.cc</code> pastes in the whole of <code>calc.cc</code> and <code>calc.cc</code> is also compiled, so both object files define <code>Add</code>. In command 3, <code>main5.cc</code> calls <code>Subtract</code>, which has a declaration but no definition anywhere, so the linker fails.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Every attempt ends in exactly one of the five outcomes.</li>
+<li>If the compiler rejects any file, the linker never runs.</li>
+<li>A declaration without a definition is only a problem if something calls the function.</li>
+<li>Only the lines described are wrong in each file.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Ask the questions in order. Is every file valid on its own, so the compiler stage passes? If so, does every function that is called have exactly one definition among the files on the command line? The first "no" tells you the stage.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Attempt</th>
+<th>Compiler stage</th>
+<th>Linker stage</th>
+<th>Outcome</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ex 1, 1: <code>main1.cc</code> alone</td>
+<td>passes</td>
+<td><code>Add</code> used, never defined</td>
+<td>undefined reference</td>
+</tr>
+<tr>
+<td>Ex 1, 2: <code>main2.cc calc.cc</code></td>
+<td>fails: expected <code>;</code></td>
+<td>not reached</td>
+<td>syntax error</td>
+</tr>
+<tr>
+<td>Ex 1, 3: <code>main3.cc calc.cc</code></td>
+<td>fails: no matching call</td>
+<td>not reached</td>
+<td>type error</td>
+</tr>
+<tr>
+<td>Ex 2, 1: <code>main1.cc calc.cc</code></td>
+<td>passes</td>
+<td><code>Add</code> defined once; <code>Subtract</code> never used</td>
+<td>ok</td>
+</tr>
+<tr>
+<td>Ex 2, 2: <code>main4.cc calc.cc</code></td>
+<td>passes</td>
+<td><code>Add</code> defined in two object files</td>
+<td>multiple definition</td>
+</tr>
+<tr>
+<td>Ex 2, 3: <code>main5.cc calc.cc</code></td>
+<td>passes</td>
+<td><code>Subtract</code> used, never defined</td>
+<td>undefined reference</td>
+</tr>
+</tbody>
+</table></div>
+<p>The two link errors are easy to confuse. "Undefined" means zero definitions of something that is used; "multiple" means more than one. Compile errors (syntax and type) are about one file's text, and you will see a file and line number.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="20-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Flags and Leftover Files</h3>
+    <label class="solved"><input type="checkbox" data-solved="20-3"><span>Solved</span></label></header>
+  <div class="prose"><p>Each compiler option stops the pipeline at a different stage, and each stage leaves a different file behind. A directory called <code>work</code> contains exactly these three files, and it is the working directory for every command:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>work
+├── main.cc
+├── util.cc
+└── util.hpp</code></pre></div>
+<p><code>util.hpp</code> declares <code>int Triple(int n);</code>, <code>util.cc</code> includes <code>util.hpp</code> and defines <code>Triple</code>, and <code>main.cc</code> includes <code>&lt;iostream&gt;</code> and <code>util.hpp</code> and prints <code>Triple(4)</code>. Both source files compile without errors. Run the commands in order, and list the directory afterward.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>A list of commands, one per line, each starting with <code>$</code>. All run from <code>work</code>. A <code>&gt;</code> redirects what a command prints into a file with that name (creating it).</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>What the final <code>ls -1</code> prints: every file in <code>work</code>, one name per line, in ASCII order.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>$ clang++ -std=c++20 -S util.cc
+$ clang++ -std=c++20 -c main.cc util.cc
+$ ls -1</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>main.cc
+main.o
+util.cc
+util.hpp
+util.o
+util.s</pre></div></div></div><div class="why"><p><code>-S</code> stops after compilation and writes the assembly file <code>util.s</code>. <code>-c</code> stops before linking and writes one object file for each source on the command line, <code>main.o</code> and <code>util.o</code>. Nothing was linked, so there is no executable. The three original files are still there.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>$ clang++ -std=c++20 -E util.cc &gt; util.i
+$ clang++ -std=c++20 -c util.cc
+$ clang++ -std=c++20 -o app main.cc util.o
+$ ls -1</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>app
+main.cc
+util.cc
+util.hpp
+util.i
+util.o</pre></div></div></div><div class="why"><p><code>-E</code> prints the preprocessed text, and the <code>&gt;</code> saves it as <code>util.i</code>. The <code>-c</code> command writes <code>util.o</code>. The last command has no stage flag, so it runs the whole pipeline: it compiles <code>main.cc</code> and links the result with the existing <code>util.o</code> into <code>app</code>. The temporary object file for <code>main.cc</code> is deleted after linking, so there is no <code>main.o</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>A file is only left behind by a stage that was asked for, or by a full build (which leaves just the executable).</li>
+<li>When <code>-o</code> is not given, <code>-S</code> writes <code>name.s</code> and <code>-c</code> writes <code>name.o</code>, in the working directory.</li>
+<li>Names in the listing are lowercase, so ASCII order and alphabetical order agree for these names.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>For each command, identify which stage it stops at (<code>-E</code>, <code>-S</code>, <code>-c</code>, or none). Then decide what that stage produces, and whether it is kept on disk or only printed.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Start with <code>main.cc</code>, <code>util.cc</code>, <code>util.hpp</code>.</p>
+<p>Example 1:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Stops after</th>
+<th>Adds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-S util.cc</code></td>
+<td>compilation</td>
+<td><code>util.s</code></td>
+</tr>
+<tr>
+<td><code>-c main.cc util.cc</code></td>
+<td>assembly</td>
+<td><code>main.o</code>, <code>util.o</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Example 2:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Stops after</th>
+<th>Adds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-E util.cc &gt; util.i</code></td>
+<td>preprocessing</td>
+<td><code>util.i</code> (the shell creates it)</td>
+</tr>
+<tr>
+<td><code>-c util.cc</code></td>
+<td>assembly</td>
+<td><code>util.o</code></td>
+</tr>
+<tr>
+<td><code>-o app main.cc util.o</code></td>
+<td>linking</td>
+<td><code>app</code> only; <code>main.cc</code> is compiled to a temporary object that is discarded</td>
+</tr>
+</tbody>
+</table></div>
+<p>Sorting the final names in ASCII order gives the listings shown: <code>util.hpp</code> comes before <code>util.i</code> because <code>h</code> sorts before <code>i</code>.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="20-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Stale Object Files</h3>
+    <label class="solved"><input type="checkbox" data-solved="20-4"><span>Solved</span></label></header>
+  <div class="prose"><p>Separate compilation saves time, but it has a trap: an object file is a snapshot. It reflects the source and headers as they were when it was built, and it is not updated when they change.</p>
+<p>A project has this layout. <code>obj/</code> and <code>bin/</code> start empty.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>clampdemo
+├── includes
+│   └── limits.hpp
+├── src
+│   ├── clamp.cc
+│   └── main.cc
+├── obj
+└── bin</code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// includes/limits.hpp</span>
+<span class="cp">#ifndef LIMITS_HPP</span>
+<span class="cp">#define LIMITS_HPP</span>
+
+<span class="k">constexpr</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kLimit</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Clamp</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">);</span>
+
+<span class="cp">#endif</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// src/clamp.cc</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"limits.hpp"</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Clamp</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">kLimit</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">kLimit</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// src/main.cc</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"limits.hpp"</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"limit="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">kLimit</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" clamped="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Clamp</span><span class="p">(</span><span class="mi">25</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>You are given a sequence of build and run commands, with some files edited along the way. Predict every line the program prints. Remember what each argument to <code>clang++</code> means: a <code>.cc</code> argument is compiled again on that command, while a <code>.o</code> argument is used exactly as it is.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>A list of commands, one per line, each starting with <code>$</code>, run from <code>clampdemo</code>. Edits are shown in square brackets where they happen. All builds succeed.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The lines printed by each <code>./bin/exec</code>, in order.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>$ clang++ -std=c++20 -I includes -c src/clamp.cc -o obj/clamp.o
+$ clang++ -std=c++20 -I includes src/main.cc obj/clamp.o -o bin/exec
+$ ./bin/exec
+
+[src/clamp.cc is edited so that Clamp returns  n &gt; kLimit ? kLimit - 1 : n]
+
+$ clang++ -std=c++20 -I includes src/main.cc obj/clamp.o -o bin/exec
+$ ./bin/exec
+$ clang++ -std=c++20 -I includes -c src/clamp.cc -o obj/clamp.o
+$ clang++ -std=c++20 -I includes src/main.cc obj/clamp.o -o bin/exec
+$ ./bin/exec</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>limit=10 clamped=10
+limit=10 clamped=10
+limit=10 clamped=9</pre></div></div></div><div class="why"><p>The first run uses the original code, and <code>Clamp(25)</code> returns <code>kLimit</code>, which is 10. After the edit, the next build recompiles <code>main.cc</code> but reuses the old <code>obj/clamp.o</code>, which still holds the old <code>Clamp</code>, so the output is unchanged. Only after <code>clamp.cc</code> is compiled again does the new <code>Clamp</code> get linked in, and it returns <code>kLimit - 1</code>, which is 9.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>$ clang++ -std=c++20 -I includes -c src/clamp.cc -o obj/clamp.o
+$ clang++ -std=c++20 -I includes -c src/main.cc -o obj/main.o
+$ clang++ obj/main.o obj/clamp.o -o bin/exec
+$ ./bin/exec
+
+[includes/limits.hpp is edited so that kLimit is 5]
+
+$ clang++ -std=c++20 -I includes -c src/clamp.cc -o obj/clamp.o
+$ clang++ obj/main.o obj/clamp.o -o bin/exec
+$ ./bin/exec
+$ clang++ -std=c++20 -I includes -c src/main.cc -o obj/main.o
+$ clang++ obj/main.o obj/clamp.o -o bin/exec
+$ ./bin/exec</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>limit=10 clamped=10
+limit=10 clamped=5
+limit=5 clamped=5</pre></div></div></div><div class="why"><p>The header change affects both source files, but only <code>clamp.cc</code> is recompiled first. The new <code>clamp.o</code> uses <code>kLimit</code> = 5, but <code>main.o</code> was built from the old header, so it still prints <code>limit=10</code>. That mixed result, <code>limit=10 clamped=5</code>, comes from two objects that disagree. Recompiling <code>main.cc</code> as well brings them back into agreement.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>All the commands succeed; no command fails.</li>
+<li><code>kLimit</code> is a <code>constexpr</code> constant, so each object file contains the value from the header at the time it was compiled.</li>
+<li>Linking does not read source files or headers; it only combines the object files named.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>For each build line, write down which source files are compiled right then and which object files are reused. Then ask, for each piece of the program, which version of the source and headers it was built from.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Think of two columns: what each object file was built from, and what the last command produced.</p>
+<p>Example 1:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Step</th>
+<th><code>clamp.o</code> built from</th>
+<th><code>main</code> built from</th>
+<th>Output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>first build and run</td>
+<td>original <code>clamp.cc</code></td>
+<td>original (compiled in this command)</td>
+<td><code>limit=10 clamped=10</code></td>
+</tr>
+<tr>
+<td>edit <code>clamp.cc</code>, relink with <code>main.cc</code> and <code>clamp.o</code></td>
+<td>still original</td>
+<td>current <code>main.cc</code></td>
+<td><code>limit=10 clamped=10</code></td>
+</tr>
+<tr>
+<td>recompile <code>clamp.cc</code>, relink</td>
+<td>edited <code>clamp.cc</code></td>
+<td>current <code>main.cc</code></td>
+<td><code>limit=10 clamped=9</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Example 2:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Step</th>
+<th><code>clamp.o</code> header</th>
+<th><code>main.o</code> header</th>
+<th>Output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>first build</td>
+<td><code>kLimit = 10</code></td>
+<td><code>kLimit = 10</code></td>
+<td><code>limit=10 clamped=10</code></td>
+</tr>
+<tr>
+<td>header edited; rebuild <code>clamp.o</code> only</td>
+<td><code>kLimit = 5</code></td>
+<td><code>kLimit = 10</code> (stale)</td>
+<td><code>limit=10 clamped=5</code></td>
+</tr>
+<tr>
+<td>rebuild <code>main.o</code></td>
+<td><code>kLimit = 5</code></td>
+<td><code>kLimit = 5</code></td>
+<td><code>limit=5 clamped=5</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>The rule behind both: after you edit a <code>.cc</code> file, recompile that file. After you edit a header, recompile every source file that includes it.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="20-introduction-to-design-patterns.html"><span>Previous</span><strong>Introduction to design patterns</strong></a><a class="next" href="22-build-systems-make.html"><span>Next lesson</span><strong>Build systems: make</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/20.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

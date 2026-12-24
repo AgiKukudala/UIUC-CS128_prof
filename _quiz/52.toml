@@ -1,0 +1,406 @@
+[[mcq]]
+id = "count-allocations"
+after = "An array of row pointers"
+ask = '''A 5-row, 8-column grid is built as an array of row pointers. How many times does `new` run?'''
+right = ['''6''', '''One `new` for the array of 5 row pointers, then one for each of the 5 rows. The column count changes the size of each row block, not the number of blocks.''']
+wrong = [
+  ['''5''', '''This counts only the rows. The array that holds the 5 row pointers is its own allocation.'''],
+  ['''40''', '''One `new int[8]` makes all eight cells of a row at once. Cells are not allocated one by one.'''],
+  ['''1''', '''One `new` would be the single-block layout, `new int[5 * 8]`, which has no row pointers.'''],
+]
+
+[[mcq]]
+id = "swap-rows"
+after = "An array of row pointers"
+ask = '''What does this print?'''
+code = '''
+int** g = new int*[2];
+g[0] = new int[2]{1, 1};
+g[1] = new int[2]{2, 2};
+int* first = g[0];
+g[0] = g[1];
+g[1] = first;
+first[0] = 7;
+std::cout << g[0][0] << " " << g[1][0];
+delete[] g[0];
+delete[] g[1];
+delete[] g;
+'''
+verify = "output"
+right = ['''`2 7`''', '''Only the two pointers in the outer array trade places. `first` still names the block of 1s, which is now reached as `g[1]`.''']
+wrong = [
+  ['''`7 1`''', '''This treats `first` as meaning "row 0, whatever that is". It holds the address of one particular block.'''],
+  ['''`2 1`''', '''`first` is not a copy of the row's elements. Writing through it changes the block that `g[1]` points to.'''],
+  ['''`7 7`''', '''`g[0]` and `g[1]` hold different addresses after the swap, so one write cannot show up in both.'''],
+]
+
+[[mcq]]
+id = "outer-only-leak"
+after = "Freeing in reverse order"
+ask = '''How many blocks does this program leak?'''
+code = '''
+int main() {
+  int** grid = new int*[3];
+  for (int r = 0; r < 3; ++r) {
+    grid[r] = new int[4]{};
+  }
+  delete[] grid;
+}
+'''
+verify = "leak"
+right = ['''3''', '''`delete[] grid` returns only the array of pointers. The three row blocks stay allocated, and their addresses went with it.''']
+wrong = [
+  ['''0''', '''`delete[]` does not follow the pointers stored in the array it releases. Each row needs its own `delete[]`.'''],
+  ['''12''', '''Blocks are counted per `new`, not per `int`. Each row of four cells is one block.'''],
+  ['''4''', '''The outer array is returned by the `delete[]`. Only the rows are left.'''],
+]
+
+[[mcq]]
+id = "free-order"
+after = "Freeing in reverse order"
+ask = '''What is wrong with this cleanup of a two-row grid?'''
+code = '''
+int main() {
+  int** grid = new int*[2];
+  grid[0] = new int[3];
+  grid[1] = new int[3];
+  delete[] grid;
+  delete[] grid[0];
+  delete[] grid[1];
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''It reads row pointers from a freed array''', '''Evaluating `grid[0]` means reading from the outer array, which was just returned. Rows must be released first.''']
+wrong = [
+  ['''Each row is released a second time''', '''Releasing the outer array does not release any row, so each row is deleted only once here.'''],
+  ['''The rows need `delete` without brackets''', '''Each row came from `new int[3]`, so `delete[]` is the matching form.'''],
+  ['''Nothing: all three blocks are freed''', '''The right three blocks are named, but the order matters: two of the names live inside the first block freed.'''],
+]
+
+[[mcq]]
+id = "jagged-bounds"
+after = "Rows of different lengths"
+ask = '''`t` has 4 rows, and row `r` was allocated as `new int[r + 1]`. Which access is in bounds?'''
+right = ['''`t[3][3]`''', '''Row 3 is the last of four rows and holds 4 elements, so indices 0 to 3 are valid.''']
+wrong = [
+  ['''`t[1][2]`''', '''Row 1 holds 2 elements, indices 0 and 1. Rows do not all share the width of the longest one.'''],
+  ['''`t[4][0]`''', '''There are 4 row pointers, at indices 0 to 3. `t[4]` reads past the outer array.'''],
+  ['''`t[0][1]`''', '''Row 0 holds `0 + 1`, a single element, so only index 0 exists.'''],
+]
+
+[[mcq]]
+id = "flat-index"
+after = "One block and index arithmetic"
+ask = '''A grid with 3 rows and 5 columns is stored in one row-major block. Which index holds row 2, column 1?'''
+right = ['''11''', '''Skip 2 whole rows of 5 cells each, then move 1 more: `2 * 5 + 1`.''']
+wrong = [
+  ['''7''', '''This is `2 * 3 + 1`, using the number of rows. The multiplier is the width of a row, which is 5.'''],
+  ['''5''', '''This is `1 * 3 + 2`, with row and column exchanged and the wrong width.'''],
+  ['''6''', '''This counts from 1, as `(2 - 1) * 5 + 1`. Row 2 has two complete rows before it, rows 0 and 1.'''],
+]
+
+[[mcq]]
+id = "wrong-multiplier"
+after = "One block and index arithmetic"
+ask = '''The index formula uses `rows` by mistake. What does this print?'''
+code = '''
+int rows = 2;
+int cols = 3;
+int data[6] = {0, 1, 2, 3, 4, 5};
+int r = 1;
+int c = 0;
+std::cout << data[r * rows + c] << " " << data[r * cols + c];
+'''
+verify = "output"
+right = ['''`2 3`''', '''`1 * 2 + 0` is 2, which is still inside row 0. The correct formula skips the whole 3-wide first row and lands on index 3.''']
+wrong = [
+  ['''`3 3`''', '''The two formulas only agree when `rows` equals `cols`. Here they are 2 and 3.'''],
+  ['''`3 2`''', '''The outputs are swapped: the first expression is the faulty one with `rows`.'''],
+  ['''`1 3`''', '''`r * rows + c` is `1 * 2 + 0`, which is 2, not 1.'''],
+]
+
+[[mcq]]
+id = "stack-grid-param"
+after = "Passing grids to functions"
+ask = '''Which parameter list completes this so it compiles and prints `6`?'''
+code = '''
+int Last(____) {
+  return g[1][2];
+}
+
+int main() {
+  int fixed[2][3] = {{1, 2, 3}, {4, 5, 6}};
+  std::cout << Last(fixed);
+}
+'''
+verify = "fill"
+prints = "6"
+right = ['''`const int g[][3]`''', '''The parameter is really a pointer to rows of 3 `int`s. The width is part of the type so `g[1]` knows how far to jump.''']
+wrong = [
+  ['''`int** g`''', '''A stack grid holds no row pointers, so there is no `int**` to be had and no conversion to one.'''],
+  ['''`const int g[2][]`''', '''The dimension you may leave out is the first. The row width must always be written.'''],
+  ['''`const int* g`''', '''With a plain `int*`, `g[1]` is a single `int` and cannot be indexed again.'''],
+]
+
+[[mcq]]
+id = "replace-row"
+after = "Who owns the grid?"
+ask = '''What does this print?'''
+code = '''
+void Change(int** g, int* row) {
+  g[0] = row;
+  g = nullptr;
+}
+
+int main() {
+  int** grid = new int*[1];
+  int* old = new int[1]{4};
+  grid[0] = old;
+  int* spare = new int[1]{9};
+  Change(grid, spare);
+  std::cout << grid[0][0] << " " << (grid == nullptr);
+  delete[] old;
+  delete[] spare;
+  delete[] grid;
+}
+'''
+verify = "output"
+right = ['''`9 0`''', '''`g` is a copy of the outer array's address. Writing `g[0]` changes the shared array, but assigning to `g` changes only the copy.''']
+wrong = [
+  ['''`4 0`''', '''`g[0] = row;` writes into the very array the caller sees, so row 0 really is replaced.'''],
+  ['''`9 1`''', '''The caller's `grid` would become null only with an `int**&` parameter.'''],
+  ['''`4 1`''', '''This has it backwards: the elements of the outer array are shared, and the pointer variable is not.'''],
+]
+
+[[mcq]]
+id = "outer-wrong-size"
+after = "Mistakes to watch for"
+ask = '''What goes wrong here?'''
+code = '''
+int main() {
+  int rows = 3;
+  int cols = 2;
+  int** grid = new int*[cols];
+  for (int r = 0; r < rows; ++r) {
+    grid[r] = new int[cols]();
+  }
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-buffer-overflow"
+right = ['''The third row pointer has no slot''', '''The outer array must have `rows` entries. It was given 2, so `grid[2]` writes past its end.''']
+wrong = [
+  ['''Each row is one element too short''', '''A row needs `cols` elements, and that is what each one gets.'''],
+  ['''The loop should stop at `r < cols`''', '''That would avoid the crash by building only 2 rows of a 3-row grid. The outer size is the error.'''],
+  ['''`int*` cannot be allocated with `new`''', '''A pointer is an ordinary object type, and `new int*[n]` is how the outer array is made.'''],
+]
+
+[[type]]
+id = "outer-type"
+after = "An array of row pointers"
+ask = '''Fill in the type of `grid`.'''
+code = '''
+____ grid = new int*[3];
+std::cout << "ok";
+delete[] grid;
+'''
+verify = "fill"
+prints = "ok"
+answers = ["int**", "int **", "int* *", "int * *", "auto"]
+why = '''`new int*[3]` creates an array of `int*` and returns a pointer to its first element, which is a pointer to a pointer: `int**`.'''
+
+[[code]]
+id = "jagged-best-row"
+after = "Rows of different lengths"
+title = "Largest row total"
+kind = "function"
+prompt = '''
+`grid` has `rows` rows, and row `r` holds `lengths[r]` values. Return the largest row total. `rows` is at least 1, and a row of length 0 has total 0.
+'''
+starter = '''
+int BestRowTotal(int** grid, const int* lengths, int rows) {
+  // your code here
+  return 0;
+}
+'''
+solution = '''
+int BestRowTotal(int** grid, const int* lengths, int rows) {
+  int best = 0;
+  for (int r = 0; r < rows; ++r) {
+    int total = 0;
+    for (int c = 0; c < lengths[r]; ++c) {
+      total += grid[r][c];
+    }
+    if (r == 0 || total > best) {
+      best = total;
+    }
+  }
+  return best;
+}
+'''
+hint = '''The inner loop's limit changes from row to row. All totals may be negative, so let the first row's total become the first best instead of comparing against 0.'''
+takeaway = '''A jagged grid carries no lengths of its own, so they travel beside it and bound the inner loop.'''
+[[code.tests]]
+run = '''int a[2] = {1, 2};
+int b[3] = {4, 0, 5};
+int* g[2] = {a, b};
+int len[2] = {2, 3};
+std::cout << BestRowTotal(g, len, 2);'''
+expect = "9"
+[[code.tests]]
+run = '''int a[1] = {-7};
+int b[2] = {-1, -2};
+int* g[2] = {a, b};
+int len[2] = {1, 2};
+std::cout << BestRowTotal(g, len, 2);'''
+expect = "-3"
+[[code.tests]]
+run = '''int a[1] = {-7};
+int b[1] = {99};
+int* g[2] = {a, b};
+int len[2] = {1, 0};
+std::cout << BestRowTotal(g, len, 2);'''
+expect = "0"
+
+[[code]]
+id = "flat-column"
+after = "One block and index arithmetic"
+title = "Pull out one column"
+kind = "function"
+prompt = '''
+`data` is a `rows` by `cols` grid in one row-major block. Return a new array of `rows` values holding column `col`, from top to bottom.
+
+The caller releases it with `delete[]`.
+'''
+starter = '''
+int* Column(const int* data, int rows, int cols, int col) {
+  // your code here
+  return nullptr;
+}
+'''
+solution = '''
+int* Column(const int* data, int rows, int cols, int col) {
+  int* out = new int[rows];
+  for (int r = 0; r < rows; ++r) {
+    out[r] = data[r * cols + col];
+  }
+  return out;
+}
+'''
+hint = '''The column stays fixed while the row changes. Each step down moves ahead by one full row width.'''
+takeaway = '''In a row-major block, moving down one row means moving ahead `cols` elements.'''
+leaks = true
+[[code.tests]]
+run = '''int d[6] = {1, 2, 3, 4, 5, 6};
+int* c = Column(d, 2, 3, 1);
+std::cout << c[0] << " " << c[1];
+delete[] c;'''
+expect = "2 5"
+[[code.tests]]
+run = '''int d[6] = {1, 2, 3, 4, 5, 6};
+int* c = Column(d, 3, 2, 1);
+std::cout << c[0] << " " << c[1] << " " << c[2];
+delete[] c;'''
+expect = "2 4 6"
+[[code.tests]]
+run = '''int d[3] = {7, 8, 9};
+int* c = Column(d, 1, 3, 2);
+std::cout << c[0];
+delete[] c;'''
+expect = "9"
+
+# ---- recall
+
+[[mcq]]
+id = "r-half-freed"
+recall = true
+ask = '''This function frees what it built. What is still wrong?'''
+code = '''
+int main() {
+  int** board = new int*[2];
+  for (int r = 0; r < 2; ++r) {
+    board[r] = new int[2]();
+  }
+  for (int r = 0; r < 2; ++r) {
+    delete[] board[r];
+  }
+}
+'''
+verify = "leak"
+right = ['''The array of row pointers leaks''', '''Three blocks were borrowed and the loop returns two. `delete[] board;` is still needed after it.''']
+wrong = [
+  ['''The last row is never released''', '''The loop runs for `r` = 0 and 1, which covers both rows.'''],
+  ['''The rows are released too early''', '''Nothing uses them after the loop, and rows are meant to go before the outer array.'''],
+  ['''The loop should use plain `delete`''', '''Each row is an array from `new int[2]`, so `delete[]` is correct.'''],
+]
+
+[[mcq]]
+id = "r-two-hops"
+recall = true
+ask = '''`int** g` points to a row-pointer grid. Which expression means the same as `g[2][1]`?'''
+right = ['''`*(*(g + 2) + 1)`''', '''`*(g + 2)` reads the third row pointer. Adding 1 moves one `int` along that row, and the outer `*` reads it.''']
+wrong = [
+  ['''`*(*(g + 1) + 2)`''', '''This reads row 1, column 2: the two indices are swapped.'''],
+  ['''`*(*g + 2 + 1)`''', '''This stays in row 0 and moves 3 elements along it. Rows are separate blocks, so it does not reach row 2.'''],
+  ['''`*(g + 2) + 1`''', '''This stops after one dereference. It is the address of the cell, an `int*`, not the value.'''],
+]
+
+[[mcq]]
+id = "r-cell-from-index"
+recall = true
+ask = '''In a row-major block with 4 rows and 3 columns, which cell is at index 7?'''
+right = ['''Row 2, column 1''', '''Each row takes 3 slots, so 7 is past two full rows (6 slots) with 1 left over: `7 / 3` and `7 % 3`.''']
+wrong = [
+  ['''Row 1, column 3''', '''This divides by the number of rows, 4. The width of a row is the 3 columns, and there is no column 3.'''],
+  ['''Row 1, column 2''', '''Row and column are exchanged. That cell is at index `1 * 3 + 2`, which is 5.'''],
+  ['''Row 3, column 1''', '''This counts rows from 1. With counting from 0, the two full rows before it are rows 0 and 1.'''],
+]
+
+[[mcq]]
+id = "r-const-grid"
+recall = true
+ask = '''The parameter is `const int* const* g`. Which line in the function does the compiler reject?'''
+code = '''
+void Use(const int* const* g, int* out) {
+  int total = g[0][0];
+  const int* row = g[1];
+  g[0] = row;
+  *out = total + row[0];
+}
+'''
+verify = "error"
+error_line = 4
+right = ['''`g[0] = row;`''', '''The second `const` makes the row pointers themselves read-only through `g`, so no row can be replaced.''']
+wrong = [
+  ['''`const int* row = g[1];`''', '''This only reads a row pointer into a local variable of a matching type.'''],
+  ['''`int total = g[0][0];`''', '''Reading a cell is allowed. The value is copied into an ordinary `int`.'''],
+  ['''`*out = total + row[0];`''', '''`out` is a plain `int*`, and reading `row[0]` does not modify the grid.'''],
+]
+
+[[mcq]]
+id = "r-free-wrong-bound"
+recall = true
+ask = '''The grid has 2 rows and 3 columns. What goes wrong?'''
+code = '''
+void FreeGrid(int** g, int n) {
+  for (int r = 0; r < n; ++r) {
+    delete[] g[r];
+  }
+  delete[] g;
+}
+
+int main() {
+  int** g = new int*[2]{new int[3]{}, new int[3]{}};
+  FreeGrid(g, 3);
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-buffer-overflow"
+right = ['''It reads a third row pointer''', '''The free loop runs once per row, so it needs the row count, 2. Passing the column count makes it read `g[2]`, past the outer array.''']
+wrong = [
+  ['''It leaves one row unreleased''', '''Both rows are released in the first two passes. The problem is the extra pass.'''],
+  ['''It needs a loop over columns''', '''One `delete[]` releases a whole row, however many cells it has.'''],
+  ['''It frees rows in the wrong order''', '''Rows may be released in any order, as long as all of them go before the outer array.'''],
+]
+

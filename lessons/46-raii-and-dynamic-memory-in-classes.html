@@ -1,0 +1,902 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>RAII and dynamic memory in classes · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="55">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-this-matters" data-marks=""><span>Why this matters</span></a></li><li><a href="#destructors" data-marks="q:55.reverse-order"><span>Destructors</span></a></li><li><a href="#when-destructors-run" data-marks="q:55.pointer-scope q:55.member-order"><span>When destructors run</span></a></li><li><a href="#raii-acquire-then-release" data-marks="q:55.raii-shape"><span>RAII: acquire, then release</span></a></li><li><a href="#a-class-that-owns-an-array" data-marks="q:55.default-destructor q:55.destructor-name c:55.grid-owner"><span>A class that owns an array</span></a></li><li><a href="#early-returns-and-exceptions" data-marks="q:55.throw-unwind"><span>Early returns and exceptions</span></a></li><li><a href="#constructors-that-throw" data-marks="q:55.ctor-throws q:55.validate-first c:55.safe-ctor"><span>Constructors that throw</span></a></li><li><a href="#why-copying-is-dangerous" data-marks="q:55.shallow-double-free q:55.deleted-copy-use"><span>Why copying is dangerous</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:55.r-heap-object q:55.r-array-of-objects q:55.r-assign-shallow q:55.r-throw-between"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="55-1"><span>Weather Station Samples</span></a></li><li><a href="#problem-2" data-pmark="55-2"><span>Depth Guard</span></a></li><li><a href="#problem-3" data-pmark="55-3"><span>Who Gets Destroyed, and When</span></a></li><li><a href="#problem-4" data-pmark="55-4"><span>The Sign Board</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 9, lesson 46 of 76</p>
+      <h1>RAII and dynamic memory in classes</h1>
+      <p class="lede">A class that acquires memory in its constructor and releases it in its destructor cleans up after itself on every path out of a scope, including early returns and exceptions.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-this-matters">Why this matters</h2>
+<p>You already know the free store's rule: every <code>new</code> needs exactly one matching <code>delete</code>. Following that rule by hand is easy while the code between the two is simple. It breaks the moment something can leave the function early:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">double</span><span class="w"> </span><span class="nf">Average</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">double</span><span class="o">*</span><span class="w"> </span><span class="n">readings</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">double</span><span class="p">[</span><span class="n">n</span><span class="p">];</span>
+<span class="w">  </span><span class="n">ReadSensors</span><span class="p">(</span><span class="n">readings</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">);</span><span class="w">        </span><span class="c1">// might throw an exception</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span><span class="w">                    </span><span class="c1">// early return: the delete[] below is skipped</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">readings</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">readings</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>On the <code>n == 0</code> path the function returns without freeing the array, and if <code>ReadSensors</code> throws, the <code>delete[]</code> is skipped as well. Both leak. You could patch the early return by adding a second <code>delete[]</code>, but exceptions create exits that are not written anywhere on the page. Cleanup that depends on the programmer remembering every exit will eventually be forgotten.</p>
+<p>C++ offers a stronger guarantee: <strong>when an object's lifetime ends, its destructor runs</strong>, no matter how control left the scope. If the memory belongs to an object, then freeing it can be the destructor's job, and it can no longer be skipped. This design is called <strong>RAII</strong>, and it is why you have never had to call <code>delete</code> on a <code>std::vector</code> or a <code>std::string</code>. This lesson shows you how to build your own classes the same way.</p>
+<h2 id="destructors">Destructors</h2>
+<p>A <strong>destructor</strong> is a special member function that runs automatically when an object's lifetime ends. Its name is the class name with a <code>~</code> in front. It takes no parameters, returns nothing, and a class has only one.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Noisy</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Noisy</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">name_</span><span class="p">(</span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"construct "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">name_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Noisy</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"destroy "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">name_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Noisy</span><span class="w"> </span><span class="n">first</span><span class="p">(</span><span class="s">"first"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Noisy</span><span class="w"> </span><span class="n">inner</span><span class="p">(</span><span class="s">"inner"</span><span class="p">);</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"inside the block</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Noisy</span><span class="w"> </span><span class="n">second</span><span class="p">(</span><span class="s">"second"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"end of main</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>construct first
+construct inner
+inside the block
+destroy inner
+construct second
+end of main
+destroy second
+destroy first</pre></div>
+<p>You never call <code>~Noisy()</code> yourself. <code>inner</code> is destroyed at the closing brace of its block. <code>first</code> and <code>second</code> are destroyed when <code>main</code> ends, and they go in the <strong>reverse order of construction</strong>: the object built last is destroyed first. That mirrors how the stack works, and it matters when a later object depends on an earlier one.</p>
+<p>If you do not write a destructor, the compiler writes one for you. The generated destructor destroys each data member, but destroying a raw pointer member only discards the address. The array that pointer pointed to stays on the free store. So a class that allocates memory needs a destructor that you write.</p>
+<section class="deck" data-deck="55.reverse-order" aria-label="Check yourself"></section>
+<h2 id="when-destructors-run">When destructors run</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>The object is...</th>
+<th>Its destructor runs...</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A local variable</td>
+<td>At the closing brace of its scope, in reverse order of construction</td>
+</tr>
+<tr>
+<td>Created with <code>new</code></td>
+<td>When you <code>delete</code> the pointer (and never, if you forget)</td>
+</tr>
+<tr>
+<td>A data member of another object</td>
+<td>After the owner's destructor body finishes, in reverse order of declaration</td>
+</tr>
+<tr>
+<td>In a scope that an exception leaves</td>
+<td>During the exception's unwinding, just as if the scope ended normally</td>
+</tr>
+</tbody>
+</table></div>
+<p>The second row is the one that surprises people. A pointer going out of scope does not destroy the object it points to, because a pointer is only an address.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Noisy</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Noisy</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">name_</span><span class="p">(</span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"construct "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">name_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Noisy</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"destroy "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">name_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Pair</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Pair</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">left_</span><span class="p">(</span><span class="s">"left"</span><span class="p">),</span><span class="w"> </span><span class="n">right_</span><span class="p">(</span><span class="s">"right"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Pair ready</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Pair</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Pair closing</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Noisy</span><span class="w"> </span><span class="n">left_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Noisy</span><span class="w"> </span><span class="n">right_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Noisy</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Noisy</span><span class="p">(</span><span class="s">"a"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Noisy</span><span class="o">*</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Noisy</span><span class="p">(</span><span class="s">"b"</span><span class="p">);</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">Pair</span><span class="w"> </span><span class="n">pair</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>construct a
+construct b
+destroy b
+destroy a
+construct left
+construct right
+Pair ready
+Pair closing
+destroy right
+destroy left</pre></div>
+<p>For the objects created with <code>new</code>, you decide when each destructor runs by choosing the order of the <code>delete</code> calls. Delete neither one and no <code>destroy</code> line prints, because nothing ever ends their lifetimes.</p>
+<p>For <code>Pair</code>, the members are constructed before the constructor body runs, in the order they are declared in the class. The destructor body runs first, and then the members are destroyed in the opposite order. A class made of members that clean up after themselves (a <code>std::string</code>, a <code>std::vector</code>) needs no destructor work of its own. Only a raw owning pointer needs your help.</p>
+<section class="deck" data-deck="55.pointer-scope 55.member-order" aria-label="Check yourself"></section>
+<h2 id="raii-acquire-then-release">RAII: acquire, then release</h2>
+<p>A <strong>resource</strong> is anything your program must give back after it takes it: memory from the free store, an open file, a lock, a network connection. <strong>RAII</strong> stands for "Resource Acquisition Is Initialization", an awkward name for a simple rule:</p>
+<ul>
+<li><strong>Acquire</strong> the resource in the constructor.</li>
+<li><strong>Release</strong> it in the destructor.</li>
+</ul>
+<p>A class that follows the rule <strong>owns</strong> its resource. The resource lives exactly as long as the object does, so the cleanup happens whenever the object goes away, without anyone writing a <code>delete</code> at the call site. Code that uses the class never touches <code>new</code> or <code>delete</code>.</p>
+<section class="deck" data-deck="55.raii-shape" aria-label="Check yourself"></section>
+<h2 id="a-class-that-owns-an-array">A class that owns an array</h2>
+<p><code>VectorInt</code> is the start of a simplified <code>std::vector&lt;int&gt;</code>. It stores how many elements it holds and a pointer to an array on the free store. Its member functions are lowercase (<code>size</code>, not <code>Size</code>) because they imitate the interface of <code>std::vector</code>, which you already know.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">VectorInt</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">VectorInt</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">);</span>
+<span class="w">  </span><span class="o">~</span><span class="n">VectorInt</span><span class="p">();</span>
+
+<span class="w">  </span><span class="c1">// Copying is dangerous for this class; the next lessons explain why.</span>
+<span class="w">  </span><span class="n">VectorInt</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">VectorInt</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">VectorInt</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">VectorInt</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="nf">size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">array_</span><span class="p">[</span><span class="n">index</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">array_</span><span class="p">[</span><span class="n">index</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">array_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">VectorInt</span><span class="o">::</span><span class="n">VectorInt</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">array_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">size</span><span class="p">]();</span><span class="w">   </span><span class="c1">// the () sets every element to 0</span>
+<span class="w">  </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">size</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">VectorInt</span><span class="o">::~</span><span class="n">VectorInt</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">array_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">VectorInt</span><span class="w"> </span><span class="nf">scores</span><span class="p">(</span><span class="mi">4</span><span class="p">);</span>
+<span class="w">  </span><span class="n">scores</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">90</span><span class="p">;</span>
+<span class="w">  </span><span class="n">scores</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">85</span><span class="p">;</span>
+<span class="w">  </span><span class="n">scores</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">70</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">scores</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"size "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">scores</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", total "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>size 4, total 245</pre></div>
+<p>Here is where everything lives while <code>main</code> is running:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> stack                            free store
++----------------+
+| scores         |
+|   size_   4    |            +----+----+----+----+
+|   array_  ●────┼──────────► | 90 | 85 |  0 | 70 |
++----------------+            +----+----+----+----+</code></pre></div>
+<p>The <code>VectorInt</code> object is a small, fixed-size thing on the stack. The data it owns sits on the free store. When <code>scores</code> goes out of scope at the end of <code>main</code>, the compiler runs <code>~VectorInt()</code>, which executes <code>delete[] array_</code>. The block on the right is freed, and <code>main</code> contains no <code>delete</code> at all.</p>
+<p>Two details in the class are worth copying into your own work. The <code>new int[size]()</code> form with empty parentheses zero-fills the array; without them the elements hold garbage. And <code>array_</code> has a default member initializer of <code>nullptr</code>, so the pointer is never left uninitialized, and <code>delete[] nullptr</code> is defined to do nothing.</p>
+<p>The <code>operator[]</code> has two versions. The non-const one returns <code>int&amp;</code> so that <code>scores[0] = 90</code> can write into the array. The const one returns a value so that code holding a <code>const VectorInt&amp;</code> can still read.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: <code>delete</code> instead of <code>delete[]</code></p>
+<p>Memory from <code>new[]</code> must be released with <code>delete[]</code>, and memory from plain <code>new</code> with plain <code>delete</code>. Mixing them is undefined behavior, and AddressSanitizer reports it as an allocation/deallocation mismatch. Writing <code>delete array_;</code> in the destructor above would be a bug that might even appear to work.</p>
+</div>
+<section class="deck" data-deck="55.default-destructor 55.destructor-name" aria-label="Check yourself"></section><section class="exercise" id="ex-grid-owner" data-exercise="55.grid-owner" aria-label="Exercise"></section>
+<h2 id="early-returns-and-exceptions">Early returns and exceptions</h2>
+<p>Now the problem from the start of the lesson, solved. This <code>Buffer</code> class prints a line when it acquires and when it releases, so you can watch the destructor run on every path out of <code>Process</code>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Buffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Buffer</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">]())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"acquired "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" ints</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Buffer</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"released</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Buffer</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Buffer</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Buffer</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Buffer</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="p">[](</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">data_</span><span class="p">[</span><span class="n">index</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Process</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Buffer</span><span class="w"> </span><span class="n">scratch</span><span class="p">(</span><span class="n">count</span><span class="p">);</span>
+<span class="w">  </span><span class="n">scratch</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">42</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">count</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">5</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"too many"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">count</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">scratch</span><span class="p">[</span><span class="mi">0</span><span class="p">];</span><span class="w">       </span><span class="c1">// early return</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">scratch</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w">     </span><span class="c1">// normal return</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Process</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Process</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Process</span><span class="p">(</span><span class="mi">9</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"caught: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>acquired 1 ints
+released
+42
+acquired 3 ints
+released
+43
+acquired 9 ints
+released
+caught: too many</pre></div>
+<p><code>Process</code> has three ways out: an early return, a normal return, and a throw. Every one of them prints <code>released</code> before control reaches the caller. When the exception is thrown, C++ <strong>unwinds the stack</strong>: it leaves each scope between the <code>throw</code> and the matching <code>catch</code>, destroying the local objects in each one. That is why <code>released</code> appears before <code>caught: too many</code>. The function contains no cleanup code at all, so there is no exit path where it could be forgotten.</p>
+<section class="deck" data-deck="55.throw-unwind" aria-label="Check yourself"></section>
+<h2 id="constructors-that-throw">Constructors that throw</h2>
+<p>A constructor can fail, and what happens then follows from the rule above. If a constructor throws, the object was never fully constructed, so <strong>its destructor does not run</strong>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Probe</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Probe</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"constructor starts</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">count</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"negative count"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Probe</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"destructor runs</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Probe</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Probe</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Probe</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Probe</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Probe</span><span class="w"> </span><span class="n">bad</span><span class="p">(</span><span class="mi">-1</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"caught: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">good</span><span class="p">(</span><span class="mi">2</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>constructor starts
+caught: negative count
+constructor starts
+destructor runs</pre></div>
+<p>Only <code>good</code> prints <code>destructor runs</code>. This is safe here because the constructor checks its argument <strong>before</strong> it acquires anything, so there is nothing to give back when it throws. Follow the same habit in your own constructors: validate first, allocate last. If a constructor acquired a resource and then threw, nothing would ever release that resource.</p>
+<section class="deck" data-deck="55.ctor-throws 55.validate-first" aria-label="Check yourself"></section><section class="exercise" id="ex-safe-ctor" data-exercise="55.safe-ctor" aria-label="Exercise"></section>
+<h2 id="why-copying-is-dangerous">Why copying is dangerous</h2>
+<p>Every <code>VectorInt</code> and <code>Buffer</code> above declared its copy operations as <code>= delete</code>. That line tells the compiler to refuse any code that tries to copy the object. Here is what it prevents. Without it, the compiler would generate a copy that copies each member, and for a pointer member that means copying the address:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">VectorInt</span><span class="w"> </span><span class="nf">a</span><span class="p">(</span><span class="mi">3</span><span class="p">);</span>
+<span class="n">VectorInt</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span><span class="w">    </span><span class="c1">// would copy size_ and the pointer array_, not the array</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> a.array_  ●───┐
+               ├────►  [ 0 | 0 | 0 ]      one array, two owners
+ b.array_  ●───┘</code></pre></div>
+<p>Both objects now believe they own the same array. At the end of the scope, <code>b</code> is destroyed and frees it, and then <code>a</code> is destroyed and frees it again. That second <code>delete[]</code> is a double free, and it is undefined behavior. With the deletion in place, the compiler stops you instead:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">VectorInt</span><span class="w"> </span><span class="nf">a</span><span class="p">(</span><span class="mi">3</span><span class="p">);</span>
+<span class="n">VectorInt</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span><span class="w">    </span><span class="c1">// error: the copy constructor is deleted</span></code></pre></div>
+<p>Making copies of an owning class actually work takes extra code, and it is the subject of the next lessons. Until then, delete the copy constructor and the copy assignment operator in any class that owns memory, and pass such objects by reference when you need to give them to a function.</p>
+<section class="deck" data-deck="55.shallow-double-free 55.deleted-copy-use" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>A <strong>destructor</strong> <code>~ClassName()</code> runs automatically at the end of an object's lifetime. It has no parameters and no return value.</li>
+<li>Local objects are destroyed at the closing brace of their scope, in reverse order of construction. A member is destroyed after its owner's destructor body, in reverse order of declaration.</li>
+<li>An object made with <code>new</code> is destroyed only when you <code>delete</code> it. A pointer going out of scope destroys nothing.</li>
+<li>The compiler-generated destructor does not free memory that a raw pointer member points to. A class that allocates must define a destructor that frees.</li>
+<li><strong>RAII</strong>: acquire the resource in the constructor, release it in the destructor. The class owns the resource, and its lifetime matches the object's.</li>
+<li>Use <code>delete[]</code> for <code>new[]</code> and <code>delete</code> for <code>new</code>. <code>delete</code> on <code>nullptr</code> is harmless.</li>
+<li>Destructors run during stack unwinding, so RAII cleans up on early returns and on exceptions with no extra code.</li>
+<li>If a constructor throws, its own destructor does not run. Validate arguments before acquiring anything.</li>
+<li>Copying an owning object by default copies the pointer and leads to a double free. Declare the copy operations <code>= delete</code> until you learn to write them properly.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="55.r-heap-object 55.r-array-of-objects 55.r-assign-shallow 55.r-throw-between"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="55-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Weather Station Samples</h3>
+    <label class="solved"><input type="checkbox" data-solved="55-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A weather station records a fixed number of temperature readings per day. The number is only known when the program starts, so the readings live in an array on the free store. Write the class <code>Samples</code>, which owns that array.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Samples</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Samples</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">);</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Samples</span><span class="p">();</span>
+
+<span class="w">  </span><span class="c1">// You will learn why these are deleted in the next lessons.</span>
+<span class="w">  </span><span class="n">Samples</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Samples</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Samples</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Samples</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="nf">Count</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Set</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">value</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="nf">Get</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="nf">Average</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">double</span><span class="o">*</span><span class="w"> </span><span class="n">readings_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<ul>
+<li>The constructor throws <code>std::invalid_argument</code> with the message <code>"count must be positive"</code> if <code>count</code> is 0. Otherwise it allocates an array of <code>count</code> doubles on the free store, with every reading starting at <code>0.0</code>.</li>
+<li>The destructor frees the array.</li>
+<li><code>Count</code> returns the number of readings.</li>
+<li><code>Set</code> and <code>Get</code> write and read one reading. If <code>index</code> is not less than <code>count</code>, they throw <code>std::out_of_range</code> with the message <code>"bad index"</code>.</li>
+<li><code>Average</code> returns the mean of all <code>count</code> readings.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>count</code>: the number of readings the object holds.</li>
+<li><code>index</code>, <code>value</code>: the position and the temperature passed to <code>Set</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The class prints nothing itself. The examples print the results of <code>Count</code> and <code>Average</code>, and the messages of any exception thrown.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Samples day(3);
+day.Set(0, 18.0);
+day.Set(1, 21.0);
+day.Set(2, 24.0);
+std::cout &lt;&lt; &quot;count = &quot; &lt;&lt; day.Count() &lt;&lt; &quot;, average = &quot; &lt;&lt; day.Average() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>count = 3, average = 21</pre></div></div></div><div class="why"><p>The three readings add up to 63, and 63 divided by 3 is 21. When the example ends, <code>day</code> goes out of scope and its destructor releases the array.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>try {
+  Samples none(0);
+} catch (const std::invalid_argument&amp; e) {
+  std::cout &lt;&lt; &quot;error: &quot; &lt;&lt; e.what() &lt;&lt; &quot;\n&quot;;
+}
+Samples two(2);
+try {
+  two.Set(2, 1.0);
+} catch (const std::out_of_range&amp; e) {
+  std::cout &lt;&lt; &quot;error: &quot; &lt;&lt; e.what() &lt;&lt; &quot;\n&quot;;
+}
+std::cout &lt;&lt; two.Average() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>error: count must be positive
+error: bad index
+0</pre></div></div></div><div class="why"><p>A count of 0 is rejected before anything is allocated. Index 2 is out of range for two readings, so <code>Set</code> throws and changes nothing, which leaves both readings at their starting value of 0.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= count &lt;= 1,000,000</code></li>
+<li>Allocate the readings with <code>new[]</code> and release them with <code>delete[]</code>. Do not use <code>std::vector</code>.</li>
+<li>Throw from the constructor before you allocate, so that no memory is acquired and then lost.</li>
+<li>Leave <code>count_</code> and <code>readings_</code> as the only data members.</li>
+</ul></div>
+  <div class="vs" data-vs="55-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The destructor is one line, and the constructor needs only two things: the check for 0 first, then the allocation. Writing <code>new double[count]()</code> with empty parentheses makes every element start at <code>0.0</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Samples</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Samples</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">count</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"count must be positive"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">readings_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">double</span><span class="p">[</span><span class="n">count</span><span class="p">]();</span>
+<span class="w">    </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="o">~</span><span class="n">Samples</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">readings_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Samples</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Samples</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Samples</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Samples</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="nf">Count</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Set</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">index</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">count_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"bad index"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">readings_</span><span class="p">[</span><span class="n">index</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="nf">Get</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">index</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">count_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"bad index"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">readings_</span><span class="p">[</span><span class="n">index</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="nf">Average</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">double</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">readings_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">double</span><span class="o">*</span><span class="w"> </span><span class="n">readings_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>The constructor validates first and allocates second, so a failed construction acquires nothing. The destructor is the other half of RAII: it frees the array that the constructor acquired. Because <code>readings_</code> starts as <code>nullptr</code>, the destructor would also be safe on an object whose array was never allocated. Every exit from <code>Average</code>, <code>Set</code>, and <code>Get</code> is safe because none of them owns anything.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="55-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Depth Guard</h3>
+    <label class="solved"><input type="checkbox" data-solved="55-2"><span>Solved</span></label></header>
+  <div class="prose"><p>RAII is not only for memory. Any "take it, then give it back" pairing can be tied to an object's lifetime. Here the resource is a counter: a recursive function must raise a depth counter when it starts and lower it when it ends, and the counter has to come back down even when the function is abandoned by an exception.</p>
+<p>Write the class <code>DepthGuard</code>, then use it in the function <code>CountDown</code>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">DepthGuard</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">DepthGuard</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">depth</span><span class="p">);</span><span class="w">   </span><span class="c1">// adds 1 to *depth</span>
+<span class="w">  </span><span class="o">~</span><span class="n">DepthGuard</span><span class="p">();</span><span class="w">                     </span><span class="c1">// subtracts 1 from *depth</span>
+
+<span class="w">  </span><span class="c1">// You will learn why these are deleted in the next lessons.</span>
+<span class="w">  </span><span class="n">DepthGuard</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">DepthGuard</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">DepthGuard</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">DepthGuard</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">depth_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CountDown</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">depth</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">deepest</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">max_depth</span><span class="p">);</span></code></pre></div>
+<p><code>CountDown</code> must do these steps, in this order:</p>
+<ol>
+<li>Create a <code>DepthGuard</code> for <code>depth</code>. This is the first statement of the function.</li>
+<li>If <code>*depth</code> is greater than <code>*deepest</code>, set <code>*deepest</code> to <code>*depth</code>.</li>
+<li>If <code>*depth</code> is greater than <code>max_depth</code>, throw <code>std::length_error</code> with the message <code>"too deep"</code>.</li>
+<li>If <code>n &lt;= 0</code>, return 0.</li>
+<li>Otherwise return <code>n + CountDown(depth, deepest, n - 1, max_depth)</code>.</li>
+</ol></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>depth</code>: pointer to the current depth counter. The caller starts it at 0.</li>
+<li><code>deepest</code>: pointer to a counter that records the largest value <code>*depth</code> ever reached. The caller starts it at 0.</li>
+<li><code>n</code>: the number to count down from.</li>
+<li><code>max_depth</code>: the deepest the recursion is allowed to go.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>CountDown</code> returns the sum <code>n + (n-1) + ... + 1</code>. When it returns or throws, <code>*depth</code> must be back to the value it had before the call. The examples print the result (if there is one), <code>*depth</code>, and <code>*deepest</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int depth = 0;
+int deepest = 0;
+int result = CountDown(&amp;depth, &amp;deepest, 3, 10);
+std::cout &lt;&lt; &quot;result = &quot; &lt;&lt; result &lt;&lt; &quot;, depth = &quot; &lt;&lt; depth &lt;&lt; &quot;, deepest = &quot; &lt;&lt; deepest &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>result = 6, depth = 0, deepest = 4</pre></div></div></div><div class="why"><p>The calls for <code>n</code> equal to 3, 2, 1, and 0 are active at the same time, so the depth peaks at 4. The result is 3 + 2 + 1 + 0 = 6, and as the calls return, each guard subtracts 1, which leaves the depth at 0.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int depth = 0;
+int deepest = 0;
+try {
+  CountDown(&amp;depth, &amp;deepest, 5, 2);
+} catch (const std::length_error&amp; e) {
+  std::cout &lt;&lt; &quot;error: &quot; &lt;&lt; e.what() &lt;&lt; &quot;\n&quot;;
+}
+std::cout &lt;&lt; &quot;depth = &quot; &lt;&lt; depth &lt;&lt; &quot;, deepest = &quot; &lt;&lt; deepest &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>error: too deep
+depth = 0, deepest = 3</pre></div></div></div><div class="why"><p>The third nested call reaches depth 3, which is greater than <code>max_depth</code> (2), so it throws. Three calls are active at that moment. As the exception unwinds through them, each call's <code>DepthGuard</code> is destroyed and subtracts 1, so <code>depth</code> ends at 0 even though no function reached its normal return.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= n &lt;= 1,000</code></li>
+<li><code>1 &lt;= max_depth &lt;= 2,000</code></li>
+<li><code>depth</code> and <code>deepest</code> are never <code>nullptr</code>.</li>
+<li>Do not add a <code>try</code>/<code>catch</code> and do not subtract from <code>*depth</code> anywhere except in <code>~DepthGuard</code>. The destructor alone must restore the counter.</li>
+</ul></div>
+  <div class="vs" data-vs="55-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The constructor adds 1 and the destructor subtracts 1. After that, the only thing <code>CountDown</code> has to do for cleanup is create the guard as a local variable, which is why it must be the first statement. Every way of leaving the function, including the throw, destroys that local.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">DepthGuard</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">DepthGuard</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">depth</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">depth_</span><span class="p">(</span><span class="n">depth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++*</span><span class="n">depth_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">DepthGuard</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">--*</span><span class="n">depth_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">DepthGuard</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">DepthGuard</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">DepthGuard</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">DepthGuard</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">depth_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CountDown</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">depth</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">deepest</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">max_depth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">DepthGuard</span><span class="w"> </span><span class="n">guard</span><span class="p">(</span><span class="n">depth</span><span class="p">);</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="n">depth</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="o">*</span><span class="n">deepest</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">*</span><span class="n">deepest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">depth</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="n">depth</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">max_depth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">length_error</span><span class="p">(</span><span class="s">"too deep"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">CountDown</span><span class="p">(</span><span class="n">depth</span><span class="p">,</span><span class="w"> </span><span class="n">deepest</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="n">max_depth</span><span class="p">);</span>
+<span class="p">}</span></code></pre></div>
+<p>The constructor is the "acquire" step (raise the counter) and the destructor is the "release" step (lower it). <code>CountDown</code> has two exits that a manual version would have to patch, the early <code>return 0</code> and the <code>throw</code>, plus the normal return, and the local <code>guard</code> covers all three. Each recursive call has its own <code>guard</code>, and during unwinding they are destroyed from the innermost call outward.</p>
+<p>Nothing in this problem allocates memory, so the leak checker has nothing to find. The proof that the guard works is in the printed counters.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="55-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Who Gets Destroyed, and When</h3>
+    <label class="solved"><input type="checkbox" data-solved="55-3"><span>Solved</span></label></header>
+  <div class="prose"><p>Destructors run at times you do not write down, so you have to predict them from the structure of the code. Read each program and give the exact output it prints. Every constructor prints <code>+name</code> and every destructor prints <code>-name</code>, so the output is a record of when each object begins and ends.</p>
+<p>Pay attention to four things: objects destroyed at the end of an inner scope, objects destroyed in reverse order, an object created with <code>new</code> whose destructor runs only if somebody deletes it, and data members, which are built and destroyed around the destructor of the object that owns them.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><p>A complete C++ program that uses the class <code>Tag</code>. Nothing is read from standard input.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The exact lines the program prints, in order, one per line.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>#include &lt;iostream&gt;
+#include &lt;string&gt;
+
+class Tag {
+ public:
+  explicit Tag(const std::string&amp; name) : name_(name) {
+    std::cout &lt;&lt; &quot;+&quot; &lt;&lt; name_ &lt;&lt; &quot;\n&quot;;
+  }
+  ~Tag() { std::cout &lt;&lt; &quot;-&quot; &lt;&lt; name_ &lt;&lt; &quot;\n&quot;; }
+  Tag(const Tag&amp;) = delete;
+  Tag&amp; operator=(const Tag&amp;) = delete;
+
+ private:
+  std::string name_;
+};
+
+int main() {
+  Tag a(&quot;a&quot;);
+  Tag* b = new Tag(&quot;b&quot;);
+  {
+    Tag c(&quot;c&quot;);
+    Tag d(&quot;d&quot;);
+    std::cout &lt;&lt; &quot;inner scope\n&quot;;
+  }
+  delete b;
+  Tag e(&quot;e&quot;);
+  std::cout &lt;&lt; &quot;end\n&quot;;
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>+a
++b
++c
++d
+inner scope
+-d
+-c
+-b
++e
+end
+-e
+-a</pre></div></div></div><div class="why"><p><code>a</code> is created first and destroyed last. <code>b</code> lives on the free store, so it is destroyed at the <code>delete b;</code> statement and not at a brace. <code>c</code> and <code>d</code> are destroyed at the closing brace of the inner scope, <code>d</code> first because it was constructed last. <code>e</code> is created after that, so at the end of <code>main</code> it is destroyed before <code>a</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+
+class Tag {
+ public:
+  explicit Tag(const std::string&amp; name) : name_(name) {
+    std::cout &lt;&lt; &quot;+&quot; &lt;&lt; name_ &lt;&lt; &quot;\n&quot;;
+  }
+  ~Tag() { std::cout &lt;&lt; &quot;-&quot; &lt;&lt; name_ &lt;&lt; &quot;\n&quot;; }
+  Tag(const Tag&amp;) = delete;
+  Tag&amp; operator=(const Tag&amp;) = delete;
+
+ private:
+  std::string name_;
+};
+
+class Crate {
+ public:
+  Crate() : body_(&quot;body&quot;), lid_(&quot;lid&quot;) { std::cout &lt;&lt; &quot;crate built\n&quot;; }
+  ~Crate() { std::cout &lt;&lt; &quot;crate gone\n&quot;; }
+
+ private:
+  Tag body_;
+  Tag lid_;
+};
+
+void Run(bool fail) {
+  Tag outer(&quot;outer&quot;);
+  Tag* heap = new Tag(&quot;heap&quot;);
+  Crate crate;
+  if (fail) {
+    throw std::runtime_error(&quot;boom&quot;);
+  }
+  delete heap;
+}
+
+int main() {
+  try {
+    Run(true);
+  } catch (const std::runtime_error&amp; e) {
+    std::cout &lt;&lt; &quot;caught &quot; &lt;&lt; e.what() &lt;&lt; &quot;\n&quot;;
+  }
+  std::cout &lt;&lt; &quot;done\n&quot;;
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>+outer
++heap
++body
++lid
+crate built
+crate gone
+-lid
+-body
+-outer
+caught boom
+done</pre></div></div></div><div class="why"><p>While <code>Crate</code> is being built, its members are constructed in the order they are declared in the class (<code>body_</code>, then <code>lid_</code>), and then the constructor body prints <code>crate built</code>. When <code>Run</code> throws, the exception unwinds the function's locals in reverse order. <code>crate</code> is destroyed first: its destructor body prints <code>crate gone</code>, and only then are its members destroyed, <code>lid_</code> before <code>body_</code>. Then <code>outer</code> is destroyed. The variable <code>heap</code> is a plain pointer, so unwinding discards it without deleting anything. The <code>delete heap;</code> line was skipped by the throw, so <code>-heap</code> is never printed and the object leaks. A class that owned that memory would have avoided this.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The programs compile and run without error. Example 2 leaks <code>heap</code> on purpose, and that leak is part of what you are asked to notice.</li>
+<li>Every object's constructor and destructor print exactly once each, or not at all if the destructor never runs.</li>
+<li>The output ends with a newline after the last line shown.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Keep a list of live objects as you step through <code>main</code>, adding to it at each construction and removing from it at each closing brace, <code>delete</code>, or <code>throw</code>. Remove objects in the reverse of the order they were added, except for the one that you <code>delete</code> explicitly.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Step through each program and track which objects are alive.</p>
+<p><strong>Example 1.</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Statement</th>
+<th>Prints</th>
+<th>Live objects afterward</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Tag a("a");</code></td>
+<td><code>+a</code></td>
+<td>a</td>
+</tr>
+<tr>
+<td><code>Tag* b = new Tag("b");</code></td>
+<td><code>+b</code></td>
+<td>a, b</td>
+</tr>
+<tr>
+<td><code>Tag c("c");</code></td>
+<td><code>+c</code></td>
+<td>a, b, c</td>
+</tr>
+<tr>
+<td><code>Tag d("d");</code></td>
+<td><code>+d</code></td>
+<td>a, b, c, d</td>
+</tr>
+<tr>
+<td><code>std::cout &lt;&lt; "inner scope\n";</code></td>
+<td><code>inner scope</code></td>
+<td>a, b, c, d</td>
+</tr>
+<tr>
+<td>closing brace of the inner scope</td>
+<td><code>-d</code>, then <code>-c</code></td>
+<td>a, b</td>
+</tr>
+<tr>
+<td><code>delete b;</code></td>
+<td><code>-b</code></td>
+<td>a</td>
+</tr>
+<tr>
+<td><code>Tag e("e");</code></td>
+<td><code>+e</code></td>
+<td>a, e</td>
+</tr>
+<tr>
+<td><code>std::cout &lt;&lt; "end\n";</code></td>
+<td><code>end</code></td>
+<td>a, e</td>
+</tr>
+<tr>
+<td><code>return 0;</code> ends <code>main</code></td>
+<td><code>-e</code>, then <code>-a</code></td>
+<td>none</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Example 2.</strong> <code>Run(true)</code> constructs <code>outer</code>, then <code>heap</code>, then <code>crate</code> (which prints <code>+body</code>, <code>+lid</code>, <code>crate built</code>). The <code>if (fail)</code> branch throws before <code>delete heap;</code>. Unwinding destroys <code>crate</code> (printing <code>crate gone</code>, then <code>-lid</code>, <code>-body</code>) and then <code>outer</code>. The raw pointer <code>heap</code> has no destructor to run, so nothing prints for it. The <code>catch</code> in <code>main</code> then prints <code>caught boom</code>, and <code>main</code> prints <code>done</code>.</p>
+<p>The takeaway is that destructors for stack objects are guaranteed, and destructors for objects reached through a raw pointer are only as reliable as the code that calls <code>delete</code>.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="55-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>The Sign Board</h3>
+    <label class="solved"><input type="checkbox" data-solved="55-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A lobby directory has a fixed number of slots, and each slot can show one label, such as a room name. Slots are usually empty, and labels vary in length, so each label that is on display is stored in its own <code>std::string</code> allocated on the free store. The board keeps an array of pointers, one per slot: a pointer to that slot's string, or <code>nullptr</code> if the slot is empty.</p>
+<p>Write the class <code>SignBoard</code>. It owns the array of pointers <strong>and</strong> every string that the pointers point to.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">SignBoard</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">SignBoard</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slots</span><span class="p">);</span>
+<span class="w">  </span><span class="o">~</span><span class="n">SignBoard</span><span class="p">();</span>
+
+<span class="w">  </span><span class="c1">// You will learn why these are deleted in the next lessons.</span>
+<span class="w">  </span><span class="n">SignBoard</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">SignBoard</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">SignBoard</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">SignBoard</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Put</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slot</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Clear</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slot</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Move</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">from</span><span class="p">,</span><span class="w"> </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">to</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Get</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slot</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="nf">Used</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slots_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">used_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">**</span><span class="w"> </span><span class="n">labels_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<ul>
+<li>The constructor throws <code>std::invalid_argument</code> with the message <code>"no slots"</code> if <code>slots</code> is 0. Otherwise it allocates the array of pointers and makes every slot empty.</li>
+<li><code>Put</code> stores a copy of <code>label</code> in a new <code>std::string</code> on the free store and makes the slot point to it. If the slot was occupied, the old string is freed.</li>
+<li><code>Clear</code> empties the slot and frees its string. Clearing an empty slot does nothing.</li>
+<li><code>Move</code> hands the string in slot <code>from</code> over to slot <code>to</code> <strong>without copying it</strong>. Whatever <code>to</code> held is freed, and <code>from</code> becomes empty. If <code>from</code> was empty, <code>to</code> ends up empty too. If <code>from == to</code>, nothing happens.</li>
+<li><code>Get</code> returns a copy of the slot's label, or <code>"(empty)"</code> for an empty slot.</li>
+<li><code>Used</code> returns how many slots are occupied.</li>
+<li>Every function that takes a slot number throws <code>std::out_of_range</code> with the message <code>"bad slot"</code> if a slot number is not less than <code>slots</code>, and it changes nothing in that case.</li>
+<li>The destructor frees every string that is still on the board, and the array of pointers.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>slots</code>: how many slots the board has.</li>
+<li><code>slot</code>, <code>from</code>, <code>to</code>: slot numbers, counted from 0.</li>
+<li><code>label</code>: the text to store.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The class prints nothing itself. The examples print what <code>Get</code> and <code>Used</code> return, and the messages of exceptions that are thrown.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>SignBoard board(3);
+board.Put(0, &quot;Lab&quot;);
+board.Put(2, &quot;Atrium&quot;);
+board.Put(0, &quot;Annex&quot;);
+board.Move(0, 1);
+std::cout &lt;&lt; board.Get(0) &lt;&lt; &quot;, &quot; &lt;&lt; board.Get(1) &lt;&lt; &quot;, &quot; &lt;&lt; board.Get(2)
+          &lt;&lt; &quot;, used=&quot; &lt;&lt; board.Used() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>(empty), Annex, Atrium, used=2</pre></div></div></div><div class="why"><p>The third <code>Put</code> replaces <code>"Lab"</code> with <code>"Annex"</code> in slot 0, and the old string is freed. <code>Move(0, 1)</code> gives slot 1 the very same string that slot 0 held, and slot 0 becomes empty. Slot 1 was empty before the move, so two slots are occupied afterward (slot 1 and slot 2).</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>try {
+  SignBoard none(0);
+} catch (const std::invalid_argument&amp; e) {
+  std::cout &lt;&lt; &quot;error: &quot; &lt;&lt; e.what() &lt;&lt; &quot;\n&quot;;
+}
+SignBoard board(2);
+board.Put(0, &quot;x&quot;);
+board.Put(1, &quot;y&quot;);
+board.Move(0, 0);
+board.Move(0, 1);
+try {
+  board.Move(1, 5);
+} catch (const std::out_of_range&amp; e) {
+  std::cout &lt;&lt; &quot;error: &quot; &lt;&lt; e.what() &lt;&lt; &quot;\n&quot;;
+}
+board.Clear(0);
+std::cout &lt;&lt; board.Get(0) &lt;&lt; &quot;, &quot; &lt;&lt; board.Get(1) &lt;&lt; &quot;, used=&quot; &lt;&lt; board.Used() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>error: no slots
+error: bad slot
+(empty), x, used=1</pre></div></div></div><div class="why"><p><code>Move(0, 0)</code> is a no-op, so nothing is freed by mistake. <code>Move(0, 1)</code> frees <code>"y"</code> and moves <code>"x"</code> into slot 1, which leaves one slot occupied. <code>Move(1, 5)</code> names a slot that does not exist, so it throws and changes nothing. <code>Clear(0)</code> on the empty slot 0 does nothing.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= slots &lt;= 10,000</code></li>
+<li>Labels are at most 100 characters.</li>
+<li>Use <code>new</code> and <code>delete</code> directly. Do not use <code>std::vector</code>, smart pointers, or any other container.</li>
+<li>Every <code>std::string</code> you allocate must be deleted exactly once, and the array must be released with <code>delete[]</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="55-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Think about who owns each string at every moment. <code>Put</code>, <code>Clear</code>, and <code>Move</code> all change which pointers are stored, so each of them must free the string that is being displaced. The destructor needs a loop, because deleting the array of pointers frees only the pointers and not the strings they point to. In <code>Move</code>, handle <code>from == to</code> before anything is deleted, or you will free the string that you then try to keep.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">SignBoard</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">SignBoard</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slots</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">slots</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"no slots"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">labels_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">*</span><span class="p">[</span><span class="n">slots</span><span class="p">]();</span>
+<span class="w">    </span><span class="n">slots_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">slots</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="o">~</span><span class="n">SignBoard</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">slots_</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">delete</span><span class="w"> </span><span class="n">labels_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">labels_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">SignBoard</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">SignBoard</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">SignBoard</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">SignBoard</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Put</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slot</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">CheckSlot</span><span class="p">(</span><span class="n">slot</span><span class="p">);</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">*</span><span class="w"> </span><span class="n">fresh</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="n">label</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">labels_</span><span class="p">[</span><span class="n">slot</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">++</span><span class="n">used_</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">delete</span><span class="w"> </span><span class="n">labels_</span><span class="p">[</span><span class="n">slot</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">labels_</span><span class="p">[</span><span class="n">slot</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">fresh</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Clear</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slot</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">CheckSlot</span><span class="p">(</span><span class="n">slot</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">labels_</span><span class="p">[</span><span class="n">slot</span><span class="p">]</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">delete</span><span class="w"> </span><span class="n">labels_</span><span class="p">[</span><span class="n">slot</span><span class="p">];</span>
+<span class="w">      </span><span class="n">labels_</span><span class="p">[</span><span class="n">slot</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">      </span><span class="o">--</span><span class="n">used_</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Move</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">from</span><span class="p">,</span><span class="w"> </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">CheckSlot</span><span class="p">(</span><span class="n">from</span><span class="p">);</span>
+<span class="w">    </span><span class="n">CheckSlot</span><span class="p">(</span><span class="n">to</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">from</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">labels_</span><span class="p">[</span><span class="n">to</span><span class="p">]</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">delete</span><span class="w"> </span><span class="n">labels_</span><span class="p">[</span><span class="n">to</span><span class="p">];</span>
+<span class="w">      </span><span class="o">--</span><span class="n">used_</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">labels_</span><span class="p">[</span><span class="n">to</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">labels_</span><span class="p">[</span><span class="n">from</span><span class="p">];</span>
+<span class="w">    </span><span class="n">labels_</span><span class="p">[</span><span class="n">from</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Get</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slot</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">CheckSlot</span><span class="p">(</span><span class="n">slot</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">labels_</span><span class="p">[</span><span class="n">slot</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="s">"(empty)"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="n">labels_</span><span class="p">[</span><span class="n">slot</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="nf">Used</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">used_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">CheckSlot</span><span class="p">(</span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slot</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">slot</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">slots_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"bad slot"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slots_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">unsigned</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">used_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">**</span><span class="w"> </span><span class="n">labels_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>There are two levels of ownership here, and the destructor must undo both: first each string, then the array of pointers that held them. <code>delete labels_[i]</code> is safe for an empty slot because deleting <code>nullptr</code> does nothing.</p>
+<p><code>Move</code> transfers ownership by copying a pointer: after <code>labels_[to] = labels_[from]</code>, the string has a new owner, and <code>labels_[from] = nullptr</code> makes sure the old slot does not also try to free it. If <code>to</code> was occupied, its old string has to be deleted <strong>before</strong> the pointer is overwritten, because afterward there would be no way to reach it. The <code>from == to</code> check comes first for the same reason: without it, the code would delete the string and then keep a pointer to it.</p>
+<p><code>Put</code> allocates the new string before it deletes the old one and before it touches <code>used_</code>, and <code>CheckSlot</code> runs before anything is modified, so a failed call leaves the board exactly as it was.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="45-tools-for-testing-and-debugging-memory-issues-continued.html"><span>Previous</span><strong>Tools for testing and debugging memory issues, continued</strong></a><a class="next" href="47-raii-and-dynamic-memory-in-classes-continued.html"><span>Next lesson</span><strong>RAII and dynamic memory in classes, continued</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/55.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

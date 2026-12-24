@@ -1,0 +1,452 @@
+[[mcq]]
+id = "lost-blocks"
+after = "Clause 1: return what you borrow"
+ask = '''How many `int` blocks does this program leak?'''
+code = '''
+int main() {
+  int* p = nullptr;
+  for (int i = 0; i < 3; ++i) {
+    p = new int{i};
+  }
+  delete p;
+}
+'''
+verify = "leak"
+right = ['''Two''', '''Each pass overwrites the only pointer to the block from the pass before. The final `delete` can reach just the third block.''']
+wrong = [
+  ['''None''', '''One `delete p;` releases one block, the one `p` points to now. It does not remember earlier addresses.'''],
+  ['''Three''', '''The last block is still reachable through `p`, and the `delete` after the loop returns it.'''],
+  ['''One''', '''Three blocks are borrowed and only one is returned, so two are left over.'''],
+]
+
+[[mcq]]
+id = "alias-null-check"
+after = "Clause 2: stop using what you returned"
+ask = '''What does the `if` achieve here?'''
+code = '''
+int* owner = new int{10};
+int* alias = owner;
+delete owner;
+owner = nullptr;
+if (alias != nullptr) {
+  std::cout << *alias;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''Nothing: it passes and reads a freed block''', '''Only `owner` was set to null. `alias` still holds the old address, which is not null, so the check lets the invalid read through.''']
+wrong = [
+  ['''It blocks the read, since `alias` is null too''', '''Assigning to `owner` changes only `owner`. `alias` is a separate variable with its own copy of the address.'''],
+  ['''It passes, and `alias` safely reads 10''', '''The block was returned, so no value in it is guaranteed. A second pointer does not keep it alive.'''],
+  ['''It stops the program if the block is gone''', '''A comparison with `nullptr` looks only at the address stored. It cannot tell whether that block is still allocated.'''],
+]
+
+[[mcq]]
+id = "copy-and-ref"
+after = "Passing a pointer by reference"
+ask = '''What does this print?'''
+code = '''
+void Aim(int* p, int*& q, int* target) {
+  p = target;
+  q = target;
+}
+
+int main() {
+  int x = 1;
+  int y = 2;
+  int z = 9;
+  int* a = &x;
+  int* b = &y;
+  Aim(a, b, &z);
+  std::cout << *a << " " << *b;
+}
+'''
+verify = "output"
+right = ['''`1 9`''', '''`p` is a copy of `a`, so re-aiming it is lost on return. `q` is another name for `b`, so `b` now points to `z`.''']
+wrong = [
+  ['''`9 9`''', '''This treats a plain `int*` parameter as the caller's pointer. Without `&`, the function gets its own copy.'''],
+  ['''`1 2`''', '''This would be so if both were by value. The `int*&` parameter really does change `b`.'''],
+  ['''`9 2`''', '''The two are swapped: the reference parameter is the second one.'''],
+]
+
+[[mcq]]
+id = "legal-release"
+after = "Clause 3: return only what you borrowed"
+ask = '''Which statement, added on its own, keeps the contract?'''
+code = '''
+int main() {
+  int x = 1;
+  int* a = &x;
+  int* b = new int{2};
+  int* c = b;
+  // one statement here
+}
+'''
+verify = "compiles"
+right = ['''`delete c;`''', '''`c` holds exactly the address `new` returned. The free store manager cares about the address, not which variable delivers it.''']
+wrong = [
+  ['''`delete a;`''', '''`a` points to the local `x`, which was never borrowed from the free store.'''],
+  ['''`delete &b;`''', '''`&b` is the address of the pointer variable on the stack, not the address of the block.'''],
+  ['''`delete[] c;`''', '''The block is a single `int` from `new`, so the array form does not match.'''],
+]
+
+[[mcq]]
+id = "which-line-doubles"
+after = "Clause 3: return only what you borrowed"
+ask = '''Which line is the first to break the contract?'''
+code = '''
+int* p = new int{1};
+int* q = p;
+delete p;
+p = nullptr;
+delete p;
+delete q;
+'''
+verify = "sanitizer"
+sanitizer_has = "double-free"
+right = ['''`delete q;`''', '''`q` still holds the address of the block already returned by `delete p;`, so this returns it a second time.''']
+wrong = [
+  ['''The second `delete p;`''', '''`p` is `nullptr` by then, and deleting a null pointer does nothing.'''],
+  ['''`p = nullptr;`''', '''This loses nothing: the block was already returned, and `p` is being made safe.'''],
+  ['''`int* q = p;`''', '''Having two pointers to one block is allowed. The problem is only if both delete it.'''],
+]
+
+[[mcq]]
+id = "two-clauses"
+after = "Which clause?"
+ask = '''What is wrong with this code?'''
+code = '''
+int* a = new int{1};
+int* b = new int{2};
+a = b;
+delete a;
+delete b;
+'''
+verify = "sanitizer"
+sanitizer_has = "double-free"
+right = ['''A leak and also a double delete''', '''`a = b;` drops the only pointer to the 1, which leaks. Then `a` and `b` name one block, and it is deleted twice.''']
+wrong = [
+  ['''A double delete only''', '''Look at where the first block went: after `a = b;` nothing points to it, so it can never be returned.'''],
+  ['''A leak only''', '''The two `delete`s do not release two blocks. Both pointers hold the same address by then.'''],
+  ['''Nothing: two `new`s, two `delete`s''', '''Counting keywords is not enough. What matters is which block each `delete` reaches.'''],
+]
+
+[[mcq]]
+id = "moved-ownership"
+after = "One owner per block"
+ask = '''What does this do?'''
+code = '''
+int* Take(int*& from) {
+  int* block = from;
+  from = nullptr;
+  return block;
+}
+
+int main() {
+  int* shelf = new int{99};
+  int* mine = Take(shelf);
+  delete shelf;
+  std::cout << *mine;
+  delete mine;
+}
+'''
+verify = "output"
+prints = "99"
+right = ['''It prints 99, with no errors''', '''`Take` left `shelf` null, so `delete shelf;` does nothing. `mine` is now the only owner and deletes the block once.''']
+wrong = [
+  ['''It reads a freed block through `mine`''', '''That would need `delete shelf;` to reach the block, but `shelf` no longer holds its address.'''],
+  ['''It deletes the same block twice''', '''`delete shelf;` is a delete of `nullptr`, which returns nothing. Only `delete mine;` returns the block.'''],
+  ['''It fails to compile at `Take(shelf)`''', '''`shelf` is a variable of type `int*`, so it can bind to the `int*&` parameter.'''],
+]
+
+[[mcq]]
+id = "borrower-deletes"
+after = "One owner per block"
+ask = '''Which statement names the real mistake?'''
+code = '''
+int Peek(int* p) {
+  int value = *p;
+  delete p;
+  return value;
+}
+
+int main() {
+  int* score = new int{5};
+  int total = Peek(score) + Peek(score);
+  delete score;
+}
+'''
+verify = "sanitizer"
+right = ['''`Peek` deletes a block it only borrows''', '''A function that only reads should leave the block alone. `main` owns it, and its single `delete` is the right one.''']
+wrong = [
+  ['''`Peek` should take `int*&` and null it''', '''Nulling would turn the second call into a null dereference. Reading a value should not end the block at all.'''],
+  ['''`main` should not have its `delete`''', '''Then a single call would seem fine, but the second call would still use and delete a freed block.'''],
+  ['''`value` dangles after the `delete`''', '''`value` is an `int` copy on the stack. It stays valid whatever happens to the block.'''],
+]
+
+[[mcq]]
+id = "which-return-leaks"
+after = "Cleaning up on every path"
+ask = '''Which `return` leaks?'''
+code = '''
+int Lookup(int i) {
+  if (i < 0) {
+    return -1;                  // A
+  }
+  int* table = new int[10]{};
+  if (i > 9) {
+    return -2;                  // B
+  }
+  int found = table[i];
+  delete[] table;
+  return found;                 // C
+}
+'''
+verify = "compiles"
+right = ['''Only B''', '''At B the block has been borrowed and not yet returned. A leaves before the `new`, and C comes after the `delete[]`.''']
+wrong = [
+  ['''A and B''', '''At A nothing has been allocated yet, so there is nothing to give back.'''],
+  ['''B and C''', '''The line just before C is `delete[] table;`, so C leaves nothing behind.'''],
+  ['''Only A''', '''A runs before `new`. The early exit that matters is the one after it.'''],
+]
+
+[[mcq]]
+id = "rethrow"
+after = "Cleaning up on every path"
+ask = '''What does this print?'''
+code = '''
+int main() {
+  try {
+    try {
+      throw std::runtime_error("disk");
+    } catch (...) {
+      std::cout << "freed ";
+      throw;
+    }
+    std::cout << "saved ";
+  } catch (const std::runtime_error& e) {
+    std::cout << e.what();
+  }
+}
+'''
+verify = "output"
+right = ['''`freed disk`''', '''The inner handler runs, then `throw;` sends the same exception on. It skips `saved` and reaches the outer handler with its type and message intact.''']
+wrong = [
+  ['''`freed saved`''', '''After `throw;` control does not continue below the inner `try`. The exception is in flight again.'''],
+  ['''`freed saved disk`''', '''A rethrow leaves at once. The line that prints `saved` is never reached.'''],
+  ['''`freed` and then it crashes''', '''The outer `try` catches `std::runtime_error`, and `throw;` keeps that type, so it is handled.'''],
+]
+
+[[type]]
+id = "ref-to-pointer"
+after = "Passing a pointer by reference"
+ask = '''Fill in the parameter type so that `main` sees its own pointer become null.'''
+code = '''
+void Free(____ p) {
+  delete p;
+  p = nullptr;
+}
+
+int main() {
+  int* a = new int{1};
+  Free(a);
+  std::cout << (a == nullptr);
+}
+'''
+verify = "fill"
+prints = "1"
+answers = ["int*&", "int *&", "int* &", "int * &"]
+why = '''`int*&` is a reference to a pointer: `p` is another name for `a`, so assigning `nullptr` to `p` assigns it to `a`.'''
+
+[[code]]
+id = "best-so-far-leak"
+after = "Clause 1: return what you borrow"
+title = "Plug the overwrite leak"
+kind = "function"
+prompt = '''
+`Largest` gives the right answer but leaks. Fix it so that every block it borrows is returned. Keep using a free-store `int` for the best value.
+
+`n` is at least 1.
+'''
+starter = '''
+int Largest(const int* v, int n) {
+  int* best = new int{v[0]};
+  for (int i = 1; i < n; ++i) {
+    if (v[i] > *best) {
+      best = new int{v[i]};
+    }
+  }
+  int result = *best;
+  delete best;
+  return result;
+}
+'''
+solution = '''
+int Largest(const int* v, int n) {
+  int* best = new int{v[0]};
+  for (int i = 1; i < n; ++i) {
+    if (v[i] > *best) {
+      delete best;
+      best = new int{v[i]};
+    }
+  }
+  int result = *best;
+  delete best;
+  return result;
+}
+'''
+hint = '''Look at the line that gives `best` a new address. What happens to the address it held before?'''
+takeaway = '''Before you overwrite a pointer that owns a block, either delete the block or hand it to another owner.'''
+leaks = true
+[[code.tests]]
+run = '''int v[4] = {2, 9, 4, 11};
+std::cout << Largest(v, 4);'''
+expect = "11"
+[[code.tests]]
+run = '''int v[3] = {8, 3, 1};
+std::cout << Largest(v, 3);'''
+expect = "8"
+[[code.tests]]
+run = '''int v[1] = {-6};
+std::cout << Largest(v, 1);'''
+expect = "-6"
+
+[[code]]
+id = "clear-array"
+after = "Passing a pointer by reference"
+title = "Release an array safely"
+kind = "function"
+prompt = '''
+Write `Clear`. It releases the array that `values` owns, leaves `values` null and sets `count` to 0, all as seen by the caller.
+
+Calling it a second time on the same variables must be harmless. Fix the parameter list as well as the body.
+'''
+starter = '''
+void Clear(int* values, int count) {
+  // your code here
+}
+'''
+solution = '''
+void Clear(int*& values, int& count) {
+  delete[] values;
+  values = nullptr;
+  count = 0;
+}
+'''
+hint = '''The function changes two of the caller's variables, so both parameters need to be references.'''
+takeaway = '''A function that frees a caller's block should take the pointer by reference and null it.'''
+leaks = true
+[[code.tests]]
+run = '''int* a = new int[3]{1, 2, 3};
+int n = 3;
+Clear(a, n);
+std::cout << (a == nullptr) << " " << n;'''
+expect = "1 0"
+[[code.tests]]
+run = '''int* a = new int[5]{};
+int n = 5;
+Clear(a, n);
+Clear(a, n);
+std::cout << "ok " << n;'''
+expect = "ok 0"
+[[code.tests]]
+run = '''int* a = nullptr;
+int n = 0;
+Clear(a, n);
+std::cout << (a == nullptr) << " " << n;'''
+expect = "1 0"
+
+# ---- recall
+
+[[mcq]]
+id = "r-read-after-free"
+recall = true
+ask = '''The goal is to replace a value with the next one. What is wrong?'''
+code = '''
+int* p = new int{4};
+delete p;
+p = new int{*p + 1};
+std::cout << *p;
+delete p;
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''`*p` is read after its block was returned''', '''The initializer `*p + 1` runs while `p` still holds the released address. Save the value first, or simply add 1 to `*p`.''']
+wrong = [
+  ['''The first block is leaked by the reassignment''', '''It was returned by `delete p;` before `p` was overwritten, so nothing is leaked.'''],
+  ['''The second `delete p;` is a double delete''', '''By then `p` holds the address from the second `new`, which has not been deleted before.'''],
+  ['''A deleted pointer cannot be assigned again''', '''`p` is still an ordinary variable and can be given a new address. Reading through the old one is the fault.'''],
+]
+
+[[mcq]]
+id = "r-same-block-twice"
+recall = true
+ask = '''For which call does `Drop` break the contract?'''
+code = '''
+void Drop(int*& a, int*& b) {
+  delete a;
+  a = nullptr;
+  delete b;
+  b = nullptr;
+}
+'''
+verify = "compiles"
+right = ['''Two pointers that hold one block''', '''Nulling `a` leaves `b` with the old address, so `delete b;` returns the block again. Compare `a == b` before deleting.''']
+wrong = [
+  ['''One variable passed as both arguments''', '''Then `a` and `b` are the same variable. After `a = nullptr;`, `delete b;` deletes null, which is harmless.'''],
+  ['''Two pointers that are both already null''', '''Deleting `nullptr` does nothing, however many times it happens.'''],
+  ['''Two pointers to two separate blocks''', '''Each block is then returned exactly once, which is what the contract asks.'''],
+]
+
+[[mcq]]
+id = "r-struct-scope"
+recall = true
+ask = '''What happens to the array when `box` leaves its scope?'''
+code = '''
+struct Box {
+  int* items;
+};
+
+int main() {
+  {
+    Box box{new int[3]{}};
+  }
+  std::cout << "out";
+}
+'''
+verify = "leak"
+right = ['''It stays allocated and is leaked''', '''Destroying a plain struct destroys its pointer member, not what the pointer points to. No `delete[]` ever runs.''']
+wrong = [
+  ['''It is released along with `box`''', '''Only the struct on the stack goes away. A pointer member gets no automatic `delete[]`.'''],
+  ['''It becomes a dangling pointer''', '''Dangling means a pointer to something that is gone. Here the array still exists and the pointer is what is gone.'''],
+  ['''It moves back onto the stack''', '''Objects never move between regions. The array stays on the free store until the program ends.'''],
+]
+
+[[mcq]]
+id = "r-check-first"
+recall = true
+ask = '''`Validate` may throw. Which change stops the leak without any `try`?'''
+code = '''
+void Validate(int n) {
+  if (n > 10) {
+    throw n;
+  }
+}
+
+void Load(int n) {
+  int* scratch = new int[10];
+  Validate(n);
+  for (int i = 0; i < n; ++i) {
+    scratch[i] = i;
+  }
+  delete[] scratch;
+}
+'''
+verify = "compiles"
+right = ['''Call `Validate` before the `new`''', '''If it throws at that point, nothing has been borrowed yet, so there is nothing to give back.''']
+wrong = [
+  ['''Call `Validate` after the loop''', '''The block is still allocated there, so a throw leaks it just the same. The loop would also run unchecked.'''],
+  ['''Set `scratch = nullptr` at the end''', '''A throw skips the end of the function, and nulling a pointer releases nothing.'''],
+  ['''Add a second `delete[]` after it''', '''That line runs only when `Validate` returns normally, and would then cause a double delete.'''],
+]
+

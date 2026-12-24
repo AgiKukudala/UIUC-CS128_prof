@@ -1,0 +1,437 @@
+[[mcq]]
+id = "param-count"
+after = "The implicit this parameter"
+ask = '''Which declaration inside `class Meter` is right for `a += b` between two `Meter`s?'''
+right = ['''`Meter& operator+=(const Meter& rhs);`''', '''The left operand is `*this`, so only the right operand is listed.''']
+wrong = [
+  ['''`Meter& operator+=(Meter& a, const Meter& b);`''', '''That is the non-member list. As a member it would have three operands and is rejected.'''],
+  ['''`Meter& operator+=();`''', '''With no parameter there is nothing for `b` to arrive in.'''],
+  ['''`static Meter& operator+=(const Meter& rhs);`''', '''A static function has no `this`, so there is no left operand to change.'''],
+]
+
+[[mcq]]
+id = "other-private"
+after = "Compound assignment"
+ask = '''Does this member operator compile?'''
+code = '''
+class Bank {
+ public:
+  explicit Bank(int c) : c_(c) {}
+  Bank& operator-=(const Bank& rhs) {
+    c_ -= rhs.c_;
+    return *this;
+  }
+ private:
+  int c_;
+};
+'''
+verify = "compiles"
+right = ['''Yes: access is per class, not per object''', '''Any member of `Bank` may use the private data of any `Bank`, including `rhs`.''']
+wrong = [
+  ['''No: `rhs.c_` is private to `rhs`''', '''Private does not mean private to one object. The rule is about which code is asking.'''],
+  ['''No: a `const` parameter hides its data''', '''`const` forbids changing `rhs`, and this only reads it.'''],
+  ['''No: it needs a public getter for `rhs`''', '''A getter is needed by non-members, not by the class's own functions.'''],
+]
+
+[[mcq]]
+id = "copy-return"
+after = "Compound assignment"
+ask = '''`operator+=` returns by value here. What does this print?'''
+code = '''
+struct N {
+  int v;
+  N operator+=(int k) {
+    v += k;
+    return *this;
+  }
+};
+int main() {
+  N n{1};
+  (n += 2) += 10;
+  std::cout << n.v;
+}
+'''
+verify = "output"
+right = ['''`3`''', '''The first `+=` changes `n` and returns a copy. The second adds 10 to that temporary, which is then thrown away.''']
+wrong = [
+  ['''`13`''', '''This needs `N&` as the return type, so both calls act on `n`.'''],
+  ['''`1`''', '''The first call does run on `n` itself.'''],
+  ['''`11`''', '''The second call's change is the one that is lost, not the first.'''],
+]
+
+[[code]]
+id = "fix-chain"
+after = "Compound assignment"
+title = "Make the chain stick"
+kind = "function"
+prompt = '''
+`Tank::operator-=` drains the tank but must never go below 0. Fix it so that it also behaves like the built-in `-=`: chaining such as `(t -= 2) -= 3` changes `t` both times.
+'''
+starter = '''
+class Tank {
+ public:
+  explicit Tank(int liters) : liters_(liters) {}
+  int Liters() const { return liters_; }
+
+  Tank operator-=(int n) {
+    liters_ -= n;
+    return *this;
+  }
+
+ private:
+  int liters_;
+};
+'''
+solution = '''
+class Tank {
+ public:
+  explicit Tank(int liters) : liters_(liters) {}
+  int Liters() const { return liters_; }
+
+  Tank& operator-=(int n) {
+    liters_ -= n;
+    if (liters_ < 0) {
+      liters_ = 0;
+    }
+    return *this;
+  }
+
+ private:
+  int liters_;
+};
+'''
+hint = '''Two changes: what the function returns, and a check after subtracting.'''
+takeaway = '''A compound assignment changes the object and returns that same object by reference.'''
+[[code.tests]]
+run = '''Tank t(10);
+(t -= 2) -= 3;
+std::cout << t.Liters();'''
+expect = "5"
+[[code.tests]]
+run = '''Tank t(4);
+t -= 9;
+std::cout << t.Liters();'''
+expect = "0"
+
+[[mcq]]
+id = "pre-post"
+after = "Increment and decrement"
+ask = '''`Clock` defines both `++` forms in the usual way, adding 1. What does this print?'''
+code = '''
+struct Clock {
+  int t;
+  Clock& operator++() {
+    ++t;
+    return *this;
+  }
+  Clock operator++(int) {
+    Clock old = *this;
+    ++t;
+    return old;
+  }
+};
+int main() {
+  Clock c{5};
+  Clock a = c++;
+  Clock b = ++c;
+  std::cout << a.t << " " << b.t << " " << c.t;
+}
+'''
+verify = "output"
+right = ['''`5 7 7`''', '''`c++` returns the old 5 and leaves `c` at 6. `++c` raises it to 7 and returns that.''']
+wrong = [
+  ['''`6 7 7`''', '''Postfix hands back the saved state from before the change.'''],
+  ['''`5 6 7`''', '''Prefix returns the value after incrementing, so `b` matches `c`.'''],
+  ['''`5 6 6`''', '''Both statements increment, so `c` goes up twice.'''],
+]
+
+[[mcq]]
+id = "late-save"
+after = "Increment and decrement"
+ask = '''This postfix `++` has a bug. What does the program print?'''
+code = '''
+struct C {
+  int v;
+  C operator++(int) {
+    ++v;
+    C old = *this;
+    return old;
+  }
+};
+int main() {
+  C c{0};
+  C got = c++;
+  std::cout << got.v << " " << c.v;
+}
+'''
+verify = "output"
+right = ['''`1 1`''', '''The copy is taken after the increment, so it holds the new value. Save `*this` first, then change the object.''']
+wrong = [
+  ['''`0 1`''', '''That is what a correct postfix gives. Here `old` is made too late.'''],
+  ['''`1 2`''', '''`v` is incremented only once per call.'''],
+  ['''`0 0`''', '''`++v` changes the real object, not the copy.'''],
+]
+
+[[mcq]]
+id = "subscript-ref"
+after = "Subscript operator"
+ask = '''`operator[]` returns `int` instead of `int&`. What happens to `row[0] = 7;`?'''
+code = '''
+struct Row {
+  int data[3] = {};
+  int operator[](int i) const { return data[i]; }
+};
+int main() {
+  Row row;
+  row[0] = 7;
+}
+'''
+verify = "error"
+error_line = 7
+right = ['''It does not compile''', '''The call yields a temporary copy of the element, and you cannot assign to it. Returning `int&` names the element itself.''']
+wrong = [
+  ['''It stores 7 in the element''', '''Writing through needs a reference. A value is only a copy.'''],
+  ['''It stores 7 in a copy, silently''', '''C++ refuses to assign to a returned `int`, so you find out at compile time.'''],
+  ['''It adds a new element''', '''`operator[]` does only what its body says, and an array cannot grow.'''],
+]
+
+[[mcq]]
+id = "const-overload"
+after = "Subscript operator"
+ask = '''What does this print?'''
+code = '''
+struct S {
+  int x = 0;
+  int& operator[](int) {
+    std::cout << "A";
+    return x;
+  }
+  const int& operator[](int) const {
+    std::cout << "B";
+    return x;
+  }
+};
+int main() {
+  S s;
+  const S& view = s;
+  int a = view[0];
+  s[0] = 5;
+  int b = s[0];
+}
+'''
+verify = "output"
+right = ['''`BAA`''', '''`view` is `const`, so it gets the `const` version. `s` is not, so it gets the other one, even when you only read.''']
+wrong = [
+  ['''`BAB`''', '''Reading alone does not pick the `const` version. The constness of the object does.'''],
+  ['''`AAA`''', '''Through `view` the object is `const`, so only the `const` overload can be called.'''],
+  ['''`BBB`''', '''`s` is a non-const object, so the non-const overload is the better match.'''],
+]
+
+[[mcq]]
+id = "why-not-member"
+after = "Stream insertion"
+ask = '''Why can `operator<<` for `std::cout << card` not be a member of `Card`?'''
+right = ['''Its left operand is the stream, not a `Card`''', '''A member operator is always called on its left operand. As a member of `Card` it would read `card << std::cout`.''']
+wrong = [
+  ['''Members cannot take a stream parameter''', '''They can. The problem is only which side the object ends up on.'''],
+  ['''Members cannot read the private data''', '''Members have the fullest access of all.'''],
+  ['''Members cannot return a reference''', '''`+=` is a member that returns a reference.'''],
+]
+
+[[mcq]]
+id = "missing-return-stream"
+after = "Stream insertion"
+ask = '''This version returns `void`. Which statement still works?'''
+code = '''
+struct Tag {
+  int n;
+};
+void operator<<(std::ostream& os, const Tag& t) {
+  os << t.n;
+}
+'''
+verify = "compiles"
+right = ['''`std::cout << Tag{1};`''', '''A single insertion needs nothing back. Any further `<<` would have `void` as its left operand.''']
+wrong = [
+  ['''`std::cout << Tag{1} << "\n";`''', '''The second `<<` has the `void` result on its left, so it does not compile.'''],
+  ['''`std::cout << Tag{1} << Tag{2};`''', '''The second tag needs the stream that the first call failed to return.'''],
+  ['''`std::cout << "id " << Tag{1} << ".";`''', '''The `Tag` part works, but the `"."` after it has no stream to go to.'''],
+]
+
+[[type]]
+id = "stream-signature"
+after = "Stream insertion"
+ask = '''Fill in the return type so that insertions can be chained.'''
+code = '''
+struct Id {
+  int n;
+};
+____ operator<<(std::ostream& os, const Id& id) {
+  os << id.n;
+  return os;
+}
+int main() {
+  std::cout << Id{4} << Id{2};
+}
+'''
+verify = "fill"
+prints = "42"
+answers = ["std::ostream&"]
+why = '''It returns the same stream it was given, by reference, because streams cannot be copied.'''
+
+[[code]]
+id = "print-time"
+after = "Stream insertion"
+title = "Print a game clock"
+kind = "function"
+prompt = '''
+Write `operator<<` for `GameClock` so that it prints minutes, a colon, then seconds **always as two digits**, with no newline. For 65 seconds that is `1:05`.
+'''
+given = '''
+class GameClock {
+ public:
+  explicit GameClock(int seconds) : seconds_(seconds) {}
+  int Total() const { return seconds_; }
+
+ private:
+  int seconds_;
+};
+'''
+starter = '''
+std::ostream& operator<<(std::ostream& os, const GameClock& clock) {
+  return os;
+}
+'''
+solution = '''
+std::ostream& operator<<(std::ostream& os, const GameClock& clock) {
+  int seconds = clock.Total() % 60;
+  os << clock.Total() / 60 << ":";
+  if (seconds < 10) {
+    os << "0";
+  }
+  os << seconds;
+  return os;
+}
+'''
+hint = '''Use `/ 60` and `% 60`. Write into `os`, not `std::cout`, and add the `0` yourself when needed.'''
+takeaway = '''`operator<<` writes to whichever stream it receives and returns that stream.'''
+[[code.tests]]
+run = '''std::cout << GameClock(65);'''
+expect = "1:05"
+[[code.tests]]
+run = '''std::cout << GameClock(600) << " " << GameClock(9);'''
+expect = "10:00 0:09"
+[[code.tests]]
+run = '''std::cout << GameClock(119) << "!";'''
+expect = "1:59!"
+
+[[mcq]]
+id = "choose-form"
+after = "Member or non-member"
+ask = '''Which pair is best written as **member** `+=` and **non-member** `+`, for the reason given?'''
+right = ['''`+=` changes its left operand; `+` changes neither''', '''An operator that modifies one object belongs to that object. A symmetric one treats both operands alike.''']
+wrong = [
+  ['''`+=` returns a reference; `+` cannot be a member''', '''`+` can legally be a member. Keeping it outside is a design choice.'''],
+  ['''`+=` needs private data; `+` is not allowed it''', '''A member `+` would have access. The choice follows from what gets modified.'''],
+  ['''`+=` must be a member; `+` must be a non-member''', '''Neither is forced by the language. Only `=`, `[]`, `()` and `->` must be members.'''],
+]
+
+[[mcq]]
+id = "r-plus-by-value"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct W {
+  int g;
+  W& operator+=(const W& r) {
+    g += r.g;
+    return *this;
+  }
+};
+W operator+(W lhs, const W& rhs) {
+  lhs += rhs;
+  return lhs;
+}
+int main() {
+  W a{2};
+  W b{3};
+  W c = a + b + b;
+  std::cout << a.g << " " << c.g;
+}
+'''
+verify = "output"
+right = ['''`2 8`''', '''`lhs` is a by-value copy, so `+=` changes the copy and `a` is untouched.''']
+wrong = [
+  ['''`5 8`''', '''This would need `lhs` to be a reference to `a`.'''],
+  ['''`8 8`''', '''No call writes back into `a`.'''],
+  ['''`2 5`''', '''Both additions count: 2 + 3, then + 3.'''],
+]
+
+[[mcq]]
+id = "r-self-add"
+recall = true
+ask = '''`operator+=` adds `rhs.v` to `v` and returns `*this`. `n.v` is 4. What is `n.v` after `n += n += n;`?'''
+code = '''
+struct N {
+  int v;
+  N& operator+=(const N& rhs) {
+    v += rhs.v;
+    return *this;
+  }
+};
+int main() {
+  N n{4};
+  n += n += n;
+  std::cout << n.v;
+}
+'''
+verify = "output"
+right = ['''`16`''', '''The right one runs first and makes `n.v` 8. It returns `n` itself, so the outer call adds 8 to 8.''']
+wrong = [
+  ['''`12`''', '''This adds the old value in the outer call. The argument is a reference to `n`, which is already 8.'''],
+  ['''`8`''', '''There are two additions, not one.'''],
+  ['''`24`''', '''Each call adds the current value once, so the value doubles twice.'''],
+]
+
+[[mcq]]
+id = "r-dangling"
+recall = true
+ask = '''What is wrong with this?'''
+code = '''
+struct C {
+  int v;
+  C& operator++(int) {
+    C old = *this;
+    ++v;
+    return old;
+  }
+};
+'''
+verify = "compiles"
+right = ['''It returns a reference to a dead local''', '''`old` is destroyed when the function ends. Postfix must return `C` by value.''']
+wrong = [
+  ['''It increments before saving the old state''', '''The copy is made first, so the order is right.'''],
+  ['''It must take no parameter to be postfix''', '''The `int` parameter is what makes it postfix.'''],
+  ['''It should return `*this` to be postfix''', '''That would give the new value, which is prefix behaviour.'''],
+]
+
+[[mcq]]
+id = "r-member-stream"
+recall = true
+ask = '''`operator<<` was written as a member by mistake. Which statement compiles?'''
+code = '''
+struct F {
+  int n;
+  std::ostream& operator<<(std::ostream& os) const {
+    return os << n;
+  }
+};
+'''
+verify = "compiles"
+right = ['''`F{1} << std::cout;`''', '''A member operator takes its object on the left, so the stream has to go on the right. That is why output operators are non-members.''']
+wrong = [
+  ['''`std::cout << F{1};`''', '''This looks for an operator with the stream on the left, and the member is not one.'''],
+  ['''`std::cout << "F " << F{1};`''', '''The text goes out fine, but `F` is still on the right of a stream.'''],
+  ['''`operator<<(std::cout, F{1});`''', '''That calls a non-member with two parameters, and none was written for `F`.'''],
+]
+

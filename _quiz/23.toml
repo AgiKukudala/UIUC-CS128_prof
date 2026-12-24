@@ -1,0 +1,397 @@
+[[mcq]]
+id = "which-type"
+after = "Throwing an exception"
+ask = '''`Buy(int price)` is given a sensible price, but the wallet holds too little money at that moment. Which exception type fits best?'''
+right = ['''`std::runtime_error`''', '''The argument is acceptable. The failure comes from the state of things while the program runs, which is what `runtime_error` is for.''']
+wrong = [
+  ['''`std::invalid_argument`''', '''That is for a value the function could never accept, such as a negative price. This price is fine.'''],
+  ['''`std::out_of_range`''', '''That is for an index or value outside its allowed range. Nothing about the price itself is out of bounds.'''],
+  ['''`std::logic_error`''', '''That signals a flaw in the code's own reasoning. An empty wallet is a normal runtime condition, not a bug.'''],
+]
+
+[[mcq]]
+id = "skip-rest"
+after = "Catching an exception"
+ask = '''What does this print?'''
+code = '''
+int Pay(int bill) {
+  if (bill > 10) {
+    throw std::runtime_error("short");
+  }
+  return bill;
+}
+
+int main() {
+  try {
+    std::cout << Pay(5) << " ";
+    std::cout << Pay(20) << " ";
+    std::cout << Pay(3) << " ";
+  } catch (const std::runtime_error& e) {
+    std::cout << e.what() << " ";
+  }
+  std::cout << "end";
+}
+'''
+verify = "output"
+right = ['''`5 short end`''', '''`Pay(20)` throws, so the rest of the try block is abandoned. The handler runs, then execution continues after the whole try-catch.''']
+wrong = [
+  ['''`5 short 3 end`''', '''The handler does not jump back into the try block. `Pay(3)` is skipped for good.'''],
+  ['''`5 short`''', '''Catching an exception means the program carries on. The statement after the catch block still runs.'''],
+  ['''`short end`''', '''The first call succeeded and printed before anything was thrown. Output already written is not taken back.'''],
+]
+
+[[mcq]]
+id = "try-scope"
+after = "Catching an exception"
+ask = '''Why does this not compile?'''
+code = '''
+int main() {
+  try {
+    int count = std::stoi("12");
+  } catch (const std::invalid_argument& e) {
+    std::cout << e.what();
+  }
+  std::cout << count;
+}
+'''
+verify = "error"
+error_line = 7
+right = ['''`count` does not exist outside the try block''', '''A try block is a scope like any braces. Declare `count` before `try` and assign to it inside.''']
+wrong = [
+  ['''`count` may be unset if an exception is thrown''', '''The compiler's complaint is simpler: the name is not visible on that line at all.'''],
+  ['''A try block cannot declare new variables''', '''It can, and the declaration is fine. The variable just ends at the closing brace.'''],
+  ['''`stoi` must be caught with `catch (...)`''', '''Any matching handler is acceptable, and the language never forces you to catch at all.'''],
+]
+
+[[mcq]]
+id = "unwind-trace"
+after = "Stack unwinding"
+ask = '''What does this print?'''
+code = '''
+void Low() {
+  throw std::runtime_error("x");
+}
+void Mid() {
+  std::cout << "a";
+  Low();
+  std::cout << "b";
+}
+int main() {
+  try {
+    Mid();
+    std::cout << "c";
+  } catch (const std::runtime_error& e) {
+    std::cout << "d";
+  }
+  std::cout << "e";
+}
+'''
+verify = "output"
+right = ['''`ade`''', '''`Mid` has no handler, so it is abandoned along with `Low`. The handler in `main` runs, and `c`, still inside the try block, is skipped.''']
+wrong = [
+  ['''`abde`''', '''`Mid` does not finish its own body first. An exception leaves it at the point of the call to `Low`.'''],
+  ['''`adce`''', '''After the handler, execution continues past the try-catch, not back inside the try block.'''],
+  ['''`ad`''', '''The exception was handled, so the program goes on to print `e`.'''],
+]
+
+[[mcq]]
+id = "first-match"
+after = "Several handlers"
+ask = '''What does this print?'''
+code = '''
+try {
+  throw std::invalid_argument("oops");
+} catch (const std::runtime_error& e) {
+  std::cout << "A";
+} catch (const std::logic_error& e) {
+  std::cout << "B";
+} catch (const std::exception& e) {
+  std::cout << "C";
+}
+'''
+verify = "output"
+right = ['''`B`''', '''`invalid_argument` is a kind of `logic_error`, so the second handler matches. It is the first match from the top, and only one handler runs.''']
+wrong = [
+  ['''`A`''', '''`runtime_error` is a separate branch of the family. It does not include `invalid_argument`.'''],
+  ['''`BC`''', '''After one handler finishes, the others are not considered, even if they would match.'''],
+  ['''`C`''', '''`std::exception` would match, but handlers are tried in order and an earlier one already did.'''],
+]
+
+[[mcq]]
+id = "order-handlers"
+after = "Several handlers"
+ask = '''You want a separate message for `std::out_of_range` and a general one for other standard exceptions. In which order do the handlers go?'''
+right = ['''`out_of_range` first, then `exception`''', '''The first matching handler wins, so the narrow one must be offered the exception before the broad one.''']
+wrong = [
+  ['''`exception` first, then `out_of_range`''', '''`std::exception` catches every standard type, so the second handler could never run.'''],
+  ['''Either order, the closest type is chosen''', '''C++ does not look for the best match among handlers. It takes the first that fits.'''],
+  ['''`out_of_range` after a `catch (...)`''', '''`catch (...)` must be the last handler, so putting a handler after it does not compile.'''],
+]
+
+[[mcq]]
+id = "bare-rethrow"
+after = "Rethrowing and adding context"
+ask = '''What does this print?'''
+code = '''
+void Load() {
+  try {
+    throw std::out_of_range("k");
+  } catch (const std::logic_error& e) {
+    std::cout << "log ";
+    throw;
+  }
+}
+
+int main() {
+  try {
+    Load();
+    std::cout << "ok ";
+  } catch (const std::out_of_range& e) {
+    std::cout << "range " << e.what();
+  }
+}
+'''
+verify = "output"
+right = ['''`log range k`''', '''`throw;` sends on the very same object. It is still an `out_of_range` even though `Load` caught it through a base type.''']
+wrong = [
+  ['''`log ok`''', '''Catching in `Load` does not end the matter: `throw;` raises the exception again, so `ok` is skipped.'''],
+  ['''`log `''', '''A rethrow can be caught by a caller. `main` has a handler for it.'''],
+  ['''`range k`''', '''The handler in `Load` runs first and prints before it rethrows.'''],
+]
+
+[[mcq]]
+id = "stoi-partial"
+after = "Exceptions from library functions"
+ask = '''What does this print?'''
+code = '''
+try {
+  std::cout << std::stoi("7up") + 1 << " ";
+  std::cout << std::stoi("up7") + 1;
+} catch (const std::invalid_argument&) {
+  std::cout << "bad";
+}
+'''
+verify = "output"
+right = ['''`8 bad`''', '''`stoi` reads digits from the front and ignores what follows, so `"7up"` gives 7. `"up7"` has no number at the front, so it throws.''']
+wrong = [
+  ['''`bad`''', '''Trailing letters do not make `stoi` throw. It quietly stops at the `u`.'''],
+  ['''`8 8`''', '''`stoi` does not search through the string for digits. It must find them at the start.'''],
+  ['''`8 1`''', '''A failed conversion does not produce 0. It throws `std::invalid_argument`.'''],
+]
+
+[[mcq]]
+id = "at-vs-index"
+after = "Exceptions from library functions"
+ask = '''`std::vector<int> v = {1, 2};` sits inside a try block with a handler for `std::out_of_range`. Which access is certain to reach that handler?'''
+right = ['''`v.at(2)`''', '''`at` checks the index and throws `std::out_of_range` when it is not valid. Index 2 is one past the end.''']
+wrong = [
+  ['''`v[2]`''', '''`[]` does no checking. This is undefined behavior, not an exception, so no handler is promised.'''],
+  ['''`v.at(1)`''', '''Index 1 is the last element of a two element vector, so nothing is thrown.'''],
+  ['''`v[-1]`''', '''Also unchecked. A bad index given to `[]` never throws.'''],
+]
+
+[[mcq]]
+id = "local-check"
+after = "When not to use exceptions"
+ask = '''`IndexOf(names, who)` often fails to find the name, and that is normal. What should it do then?'''
+right = ['''Return a value that means "not found"''', '''A routine outcome that the caller expects is not an error. A return value such as `-1`, clearly documented, says so directly.''']
+wrong = [
+  ['''Throw `std::out_of_range` to the caller''', '''Exceptions are for when a function cannot do what it promised. A search that finds nothing has done its job.'''],
+  ['''Throw and catch inside `IndexOf` itself''', '''Throwing to yourself is a roundabout `return` and helps no one.'''],
+  ['''Return `0`, the safest default number''', '''0 is a real index, so the caller would think the name is in the first slot.'''],
+]
+
+[[type]]
+id = "message-call"
+after = "Catching an exception"
+ask = '''Fill in the expression that prints the message the thrower supplied.'''
+code = '''
+try {
+  throw std::runtime_error("no disk");
+} catch (const std::runtime_error& err) {
+  std::cout << ____;
+}
+'''
+verify = "fill"
+prints = "no disk"
+answers = ["err.what()"]
+why = '''Every standard exception has `what()`, which returns the message given when it was created. `err` alone cannot be printed.'''
+
+[[code]]
+id = "seat-price"
+after = "Throwing an exception"
+title = "Reject a bad row"
+kind = "function"
+prompt = '''
+Write `SeatPrice`. Rows 1 to 3 cost 50 and rows 4 to 10 cost 30. For any other row, throw `std::out_of_range`.
+'''
+starter = '''
+int SeatPrice(int row) {
+  // your code here
+  return 0;
+}
+'''
+solution = '''
+int SeatPrice(int row) {
+  if (row < 1 || row > 10) {
+    throw std::out_of_range("no such row");
+  }
+  if (row <= 3) {
+    return 50;
+  }
+  return 30;
+}
+'''
+hint = '''Check for the impossible rows first. After that you only have two prices to choose between.'''
+takeaway = '''Validate and throw at the top, so the rest of the function can assume good input.'''
+[[code.tests]]
+run = '''std::cout << SeatPrice(1) << " " << SeatPrice(3) << " " << SeatPrice(4) << " " << SeatPrice(10);'''
+expect = "50 50 30 30"
+[[code.tests]]
+run = '''try {
+  std::cout << SeatPrice(0);
+} catch (const std::out_of_range&) {
+  std::cout << "out";
+}'''
+expect = "out"
+[[code.tests]]
+run = '''try {
+  std::cout << SeatPrice(11);
+} catch (const std::out_of_range&) {
+  std::cout << "out";
+}'''
+expect = "out"
+
+[[code]]
+id = "safe-get"
+after = "Exceptions from library functions"
+title = "Fall back on a bad index"
+kind = "function"
+prompt = '''
+Write `ValueOr`. It returns the element of `items` at `index`, or `fallback` if the index is not valid. Use `at` and catch the exception. A negative index must also give `fallback`.
+'''
+starter = '''
+int ValueOr(std::vector<int> items, int index, int fallback) {
+  return items.at(index);
+}
+'''
+solution = '''
+int ValueOr(std::vector<int> items, int index, int fallback) {
+  try {
+    return items.at(index);
+  } catch (const std::out_of_range&) {
+    return fallback;
+  }
+}
+'''
+hint = '''Put the access inside `try`. A negative `int` turns into a huge index, which `at` also rejects.'''
+takeaway = '''The function that knows the right response is the one that should catch.'''
+[[code.tests]]
+run = '''std::cout << ValueOr({4, 5, 6}, 2, -1);'''
+expect = "6"
+[[code.tests]]
+run = '''std::cout << ValueOr({4, 5, 6}, 3, -1);'''
+expect = "-1"
+[[code.tests]]
+run = '''std::cout << ValueOr({4, 5, 6}, -2, 99);'''
+expect = "99"
+
+[[mcq]]
+id = "r-loop-placement"
+recall = true
+ask = '''What does this print?'''
+code = '''
+std::vector<std::string> words = {"2", "x", "3"};
+int sum = 0;
+try {
+  for (std::string w : words) {
+    sum += std::stoi(w);
+  }
+} catch (const std::invalid_argument&) {
+  std::cout << "skip ";
+}
+std::cout << sum;
+'''
+verify = "output"
+right = ['''`skip 2`''', '''The try block surrounds the whole loop, so the throw on `"x"` leaves the loop for good. `"3"` is never read.''']
+wrong = [
+  ['''`skip 5`''', '''That needs the try block inside the loop, so that the next pass still happens.'''],
+  ['''`skip 0`''', '''The first addition had already happened. An exception does not undo earlier work.'''],
+  ['''`5`''', '''`"x"` cannot be converted, so `stoi` throws and the handler prints `skip`.'''],
+]
+
+[[mcq]]
+id = "r-self-catch"
+recall = true
+ask = '''A function catches its own `throw` and returns 0 for bad input. What is the main problem?'''
+right = ['''Callers can no longer choose the response''', '''The function has decided for everyone that bad input means 0, and a caller cannot tell that result from a real 0.''']
+wrong = [
+  ['''A function cannot catch what it throws''', '''It can, and it compiles. It is just a roundabout `if`.'''],
+  ['''The program terminates when this runs''', '''The handler matches, so execution continues normally.'''],
+  ['''The exception reaches the caller anyway''', '''Once a handler finishes without rethrowing, the exception is over.'''],
+]
+
+[[mcq]]
+id = "r-base-catch"
+recall = true
+ask = '''Which single handler catches both `std::invalid_argument` and `std::out_of_range` but **not** `std::runtime_error`?'''
+right = ['''`catch (const std::logic_error& e)`''', '''Both types derive from `logic_error`, while `runtime_error` sits on a different branch.''']
+wrong = [
+  ['''`catch (const std::exception& e)`''', '''That is the base of all three, so it would catch `runtime_error` too.'''],
+  ['''`catch (const std::out_of_range& e)`''', '''It catches only its own type. `invalid_argument` is a sibling, not a child.'''],
+  ['''`catch (...)`''', '''This catches everything, including `runtime_error`, and gives no access to `what()`.'''],
+]
+
+[[mcq]]
+id = "r-wrong-handler"
+recall = true
+ask = '''What does this print before the program stops or finishes?'''
+code = '''
+void Run() {
+  try {
+    throw std::runtime_error("r");
+  } catch (const std::logic_error&) {
+    std::cout << "inner ";
+  }
+  std::cout << "after ";
+}
+
+int main() {
+  try {
+    Run();
+  } catch (const std::exception& e) {
+    std::cout << "outer " << e.what();
+  }
+}
+'''
+verify = "output"
+right = ['''`outer r`''', '''The handler in `Run` does not match a `runtime_error`, so unwinding leaves `Run` without running its last line.''']
+wrong = [
+  ['''`inner after `''', '''`runtime_error` is not a `logic_error`, so that handler is passed over.'''],
+  ['''`after outer r`''', '''The statement after the try-catch runs only if the exception was handled there or never thrown.'''],
+  ['''`inner outer r`''', '''A handler that does not match runs none of its code.'''],
+]
+
+[[mcq]]
+id = "r-try-inside"
+recall = true
+ask = '''What does this print?'''
+code = '''
+for (int i = 0; i < 3; ++i) {
+  try {
+    if (i == 1) {
+      throw std::runtime_error("odd");
+    }
+    std::cout << i;
+  } catch (const std::runtime_error&) {
+    std::cout << "x";
+  }
+}
+'''
+verify = "output"
+right = ['''`0x2`''', '''The try block is inside the loop, so a throw ends only that pass. The loop carries on with `i` equal to 2.''']
+wrong = [
+  ['''`0x`''', '''That happens when the try surrounds the loop. Here the handler finishes and the loop continues.'''],
+  ['''`0x12`''', '''The rest of the try block is skipped on the throwing pass, so 1 is not printed.'''],
+  ['''`012x`''', '''The handler runs at the moment of the throw, not after the loop ends.'''],
+]

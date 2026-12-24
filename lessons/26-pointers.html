@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Pointers · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="25">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-pointers-matter" data-marks=""><span>Why pointers matter</span></a></li><li><a href="#a-quick-review-objects-live-at-addresses" data-marks="q:25.equal-not-same"><span>A quick review: objects live at addresses</span></a></li><li><a href="#what-a-pointer-is" data-marks="q:25.indirect-write"><span>What a pointer is</span></a></li><li><a href="#declaring-and-initializing-a-pointer" data-marks="q:25.wrong-type q:25.declare-pointer"><span>Declaring and initializing a pointer</span></a></li><li><a href="#dereferencing-following-the-pointer" data-marks="q:25.copy-through q:25.write-value q:25.retarget c:25.fix-lowest"><span>Dereferencing: following the pointer</span></a></li><li><a href="#the-two-meanings-of" data-marks="q:25.two-on-one-line"><span>The two meanings of *</span></a></li><li><a href="#pointers-as-function-parameters" data-marks="q:25.param-reassigned c:25.swap-values"><span>Pointers as function parameters</span></a></li><li><a href="#guarding-against-nullptr" data-marks="q:25.check-too-late q:25.safe-condition"><span>Guarding against nullptr</span></a></li><li><a href="#mistakes-to-watch-for" data-marks="q:25.trace-chain"><span>Mistakes to watch for</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:25.r-two-names q:25.r-swaps-pointers q:25.r-which-zeroes q:25.r-dangling q:25.r-null-then-set"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="25-1"><span>Clamp in Place</span></a></li><li><a href="#problem-2" data-pmark="25-2"><span>Same Value or Same Object?</span></a></li><li><a href="#problem-3" data-pmark="25-3"><span>Pointer to the Larger</span></a></li><li><a href="#problem-4" data-pmark="25-4"><span>Sort Three Through Pointers</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 5, lesson 26 of 76</p>
+      <h1>Pointers</h1>
+      <p class="lede">A pointer is a variable that stores the address of another object, which lets you read and change that object from somewhere else in your program.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-pointers-matter">Why pointers matter</h2>
+<p>Every function you have written so far works on <strong>copies</strong>. When you call <code>Heal(health)</code>, the function receives its own private copy of <code>health</code>, and nothing it does to that copy can reach the caller's variable. Most of the time that isolation is exactly what you want. Sometimes it is the problem: you want a function to update a score, swap two values, or fill in a result that lives in the caller.</p>
+<p>Pointers solve this. Instead of handing a function a copy of a value, you hand it the <strong>location</strong> of the original. Anyone holding the location can go there and read or change what they find.</p>
+<p>Pointers are also the foundation for most of what comes later in this course. Arrays, dynamic memory, linked lists, and trees are all built by storing addresses and following them. Getting comfortable with the three operations in this lesson (take an address, store it, follow it) pays off for the rest of the semester.</p>
+<h2 id="a-quick-review-objects-live-at-addresses">A quick review: objects live at addresses</h2>
+<p>When you define a variable, the program sets aside a region of memory to hold its value. C++ calls that region an <strong>object</strong>. Every object has four properties worth keeping straight:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Property</th>
+<th>Meaning</th>
+<th>Example for <code>int score = 90;</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Name</td>
+<td>How your code refers to it</td>
+<td><code>score</code></td>
+</tr>
+<tr>
+<td>Type</td>
+<td>How to interpret its bytes and how many there are</td>
+<td><code>int</code></td>
+</tr>
+<tr>
+<td>Value</td>
+<td>What is currently stored</td>
+<td><code>90</code></td>
+</tr>
+<tr>
+<td>Address</td>
+<td>Where in memory it lives</td>
+<td>something like <code>0x16fdff04c</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>You have used the first three constantly. The fourth, the address, has been there all along; you just never needed it. Memory is a long row of numbered bytes, and an object's address is the number of its first byte.</p>
+<p>The <strong>address-of operator</strong> <code>&amp;</code> asks an object where it lives:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">90</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"value:   "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"address: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">&amp;</span><span class="n">score</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>value:   90
+address: 0x16fdff04c</code></pre></div>
+<p>The address prints in hexadecimal, and it will be different on your machine and often different each time you run the program. You never need to know the actual number. What matters is that the address is a value, and values can be stored in variables.</p>
+<section class="deck" data-deck="25.equal-not-same" aria-label="Check yourself"></section>
+<h2 id="what-a-pointer-is">What a pointer is</h2>
+<p>A <strong>pointer</strong> is a variable whose value is the address of another object. That is the whole definition. A pointer is an ordinary object with its own name, type, value, and address; the only special thing is that its value is somebody else's location.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  name      address     value
+  -----     -------     ------
+  score     0x1000      90
+  p         0x1008      0x1000  ───►  "go look at score"</code></pre></div>
+<p>We say that <code>p</code> <strong>points to</strong> <code>score</code>. Because <code>p</code> knows where <code>score</code> lives, code that has <code>p</code> can reach <code>score</code> without using the name <code>score</code> at all. That is called <strong>indirect access</strong>, or <strong>indirection</strong>.</p>
+<section class="deck" data-deck="25.indirect-write" aria-label="Check yourself"></section>
+<h2 id="declaring-and-initializing-a-pointer">Declaring and initializing a pointer</h2>
+<p>To declare a pointer, write the type of the object it will point to, then <code>*</code>, then the pointer's name:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">90</span><span class="p">;</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">score</span><span class="p">;</span><span class="w">   </span><span class="c1">// p is a "pointer to int"; it holds the address of score</span></code></pre></div>
+<p>Read <code>int* p</code> right to left: "<code>p</code> is a pointer to an <code>int</code>." The type of <code>p</code> is <code>int*</code>, not <code>int</code>. The pointed-to type is part of the pointer's type, and the compiler enforces it:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">90</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">score</span><span class="p">;</span><span class="w">          </span><span class="c1">// error: score is an int, not an address</span>
+<span class="w">  </span><span class="kt">double</span><span class="o">*</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">score</span><span class="p">;</span><span class="w">      </span><span class="c1">// error: &amp;score is an int*, not a double*</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">*</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">score</span><span class="p">;</span><span class="w"> </span><span class="c1">// error: wrong pointed-to type</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The pointed-to type matters because it tells the compiler what it will find at that address: how many bytes to read and how to interpret them.</p>
+<section class="deck" data-deck="25.wrong-type" aria-label="Check yourself"></section>
+<h3 id="the-null-pointer">The null pointer</h3>
+<p>A pointer does not have to point at anything. The keyword <code>nullptr</code> is the value that means "this pointer points to nothing":</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span><span class="w">   </span><span class="c1">// p exists, but it does not point to any object yet</span></code></pre></div>
+<p>Always initialize your pointers. If you have a real address, use it. If you do not have one yet, use <code>nullptr</code>. A pointer you leave uninitialized holds whatever garbage bits were already in memory, and there is no way to tell that garbage from a real address.</p>
+<section class="deck" data-deck="25.declare-pointer" aria-label="Check yourself"></section>
+<h2 id="dereferencing-following-the-pointer">Dereferencing: following the pointer</h2>
+<p>Storing an address is only useful if you can follow it. The <strong>dereference operator</strong> <code>*</code>, placed in front of a pointer in an expression, means "the object this pointer points to."</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">90</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">score</span><span class="p">;</span><span class="w">   </span><span class="c1">// p holds the address of score</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"score = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"*p    = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">   </span><span class="c1">// read through the pointer</span>
+
+<span class="w">  </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">95</span><span class="p">;</span><span class="w">                                 </span><span class="c1">// write through the pointer</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"score = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>score = 90
+*p    = 90
+score = 95</pre></div>
+<p>The expression <code>*p</code> is not a copy of <code>score</code>. It <strong>is</strong> <code>score</code>, reached by a different route. Reading <code>*p</code> reads <code>score</code>, and assigning to <code>*p</code> assigns to <code>score</code>. Anything you can do with an <code>int</code> variable you can do with <code>*p</code>: <code>*p += 5</code>, <code>(*p)++</code>, <code>if (*p % 2 == 0)</code>, and so on.</p>
+<section class="deck" data-deck="25.copy-through" aria-label="Check yourself"></section>
+<h3 id="changing-the-pointer-versus-changing-what-it-points-to">Changing the pointer versus changing what it points to</h3>
+<p>There are two different things you can assign to, and mixing them up is the most common pointer bug:</p>
+<ul>
+<li><code>*p = 20;</code> changes the <strong>object <code>p</code> points to</strong>. The pointer still points to the same place.</li>
+<li><code>p = &amp;other;</code> changes <strong>the pointer itself</strong>. It now points somewhere new, and the old object is untouched.</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">a</span><span class="p">;</span>
+
+<span class="w">  </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span><span class="w">    </span><span class="c1">// a becomes 10</span>
+<span class="w">  </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">b</span><span class="p">;</span><span class="w">     </span><span class="c1">// p now points to b; a keeps its value</span>
+<span class="w">  </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">20</span><span class="p">;</span><span class="w">    </span><span class="c1">// b becomes 20</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", b = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>a = 10, b = 20</pre></div>
+<section class="deck" data-deck="25.write-value 25.retarget" aria-label="Check yourself"></section><section class="exercise" id="ex-fix-lowest" data-exercise="25.fix-lowest" aria-label="Exercise"></section>
+<h2 id="the-two-meanings-of">The two meanings of <code>*</code></h2>
+<p>The <code>*</code> character does two unrelated jobs, and which one it is doing depends only on where it appears.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Where it appears</th>
+<th>What it is called</th>
+<th>What it means</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>In a <strong>declaration</strong>, after a type</td>
+<td>Pointer declarator</td>
+<td>"This variable is a pointer"</td>
+<td><code>int* p = &amp;score;</code></td>
+</tr>
+<tr>
+<td>In an <strong>expression</strong>, before a pointer</td>
+<td>Dereference operator</td>
+<td>"The object this points to"</td>
+<td><code>*p = 95;</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>In <code>int* p = &amp;score;</code> nothing is being dereferenced. The <code>*</code> is part of the type, and the <code>=</code> initializes <code>p</code> (the pointer) with an address. In <code>*p = 95;</code> there is no type in front, so the <code>*</code> is an operation on an existing pointer, and the <code>=</code> assigns to the pointed-to <code>int</code>.</p>
+<p>The same split applies to <code>&amp;</code>: in a declaration it means something else (a reference, which you will meet soon), and in an expression in front of an object it means address-of.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: declaring two pointers on one line</p>
+<p>The <code>*</code> attaches to the variable name, not to the type. This line declares one pointer and one plain <code>int</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="p">,</span><span class="w"> </span><span class="n">q</span><span class="p">;</span><span class="w">   </span><span class="c1">// p is an int*, but q is just an int</span></code></pre></div>
+<p>Declare one pointer per line and the problem never comes up.</p>
+</div>
+<section class="deck" data-deck="25.two-on-one-line" aria-label="Check yourself"></section>
+<h2 id="pointers-as-function-parameters">Pointers as function parameters</h2>
+<p>Here is the payoff. A function whose parameter is a pointer receives an address, and by dereferencing it the function can change an object that belongs to its caller.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">AddOneByValue</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="p">}</span><span class="w">       </span><span class="c1">// changes a private copy</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">AddOneByPointer</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">*</span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">n</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="p">}</span><span class="w">  </span><span class="c1">// changes the caller's object</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">AddOneByValue</span><span class="p">(</span><span class="n">count</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"after by-value:   "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">AddOneByPointer</span><span class="p">(</span><span class="o">&amp;</span><span class="n">count</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"after by-pointer: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>after by-value:   5
+after by-pointer: 6</pre></div>
+<p>Notice the call site: <code>AddOneByPointer(&amp;count)</code>. The <code>&amp;</code> is a visible signal to anyone reading the code that this function might modify <code>count</code>.</p>
+<p>The pointer itself is still passed by value. The function gets its own copy of the <em>address</em>. Reassigning that copy inside the function (<code>n = nullptr;</code>) would not affect the caller; only writing through it (<code>*n = ...</code>) does.</p>
+<section class="deck" data-deck="25.param-reassigned" aria-label="Check yourself"></section><section class="exercise" id="ex-swap-values" data-exercise="25.swap-values" aria-label="Exercise"></section>
+<h2 id="guarding-against-nullptr">Guarding against <code>nullptr</code></h2>
+<p>Dereferencing a null pointer is <strong>undefined behavior</strong>. In practice the program usually crashes with a segmentation fault, but the language makes no promise about what happens. A function that accepts a pointer cannot assume the caller passed a real address, so check before you dereference:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Reset</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">value</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"null pointer"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">*</span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">lives</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Reset</span><span class="p">(</span><span class="o">&amp;</span><span class="n">lives</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"lives = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">lives</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Reset</span><span class="p">(</span><span class="nb">nullptr</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"caught: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>lives = 0
+caught: null pointer</pre></div>
+<p>Do the null check <strong>first</strong>, before any other work. That way a bad call leaves everything exactly as it was.</p>
+<div class="admonition tip">
+<p class="admonition-title">Comparing pointers compares addresses</p>
+<p><code>p == q</code> asks "do these point to the same object?" To ask "do the objects they point to hold equal values?" you must dereference both: <code>*p == *q</code>. Two different variables can hold the same value, and those two questions then have different answers.</p>
+</div>
+<section class="deck" data-deck="25.check-too-late 25.safe-condition" aria-label="Check yourself"></section>
+<h2 id="mistakes-to-watch-for">Mistakes to watch for</h2>
+<p><strong>Using an uninitialized pointer.</strong> <code>int* p; *p = 5;</code> writes to a random location. Initialize every pointer, with <code>nullptr</code> if nothing better is available.</p>
+<p><strong>Dereferencing without checking.</strong> If a pointer could be null (for example, it is a function parameter), test it before <code>*p</code>.</p>
+<p><strong>Assigning a value where an address is needed, or the reverse.</strong> <code>p = 5;</code> does not compile, because <code>5</code> is not an address. <code>*p = &amp;x;</code> does not compile either, because <code>*p</code> is an <code>int</code> and <code>&amp;x</code> is an address. When the compiler complains about converting between <code>int</code> and <code>int*</code>, you have the levels of indirection mixed up.</p>
+<p><strong>Meaning <code>*p = b</code> but writing <code>p = &amp;b</code>.</strong> The first copies a value into the object you already point to. The second abandons that object and points somewhere else. Decide which one you want before you type.</p>
+<p><strong>Holding on to an address after its object is gone.</strong> A pointer does not keep its target alive. If a function returns the address of one of its own local variables, that variable no longer exists when the caller receives the pointer. This is called a dangling pointer, and you will study it in detail when you get to the stack.</p>
+<section class="deck" data-deck="25.trace-chain" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Every object has a name, a type, a value, and an <strong>address</strong>. <code>&amp;object</code> gives you the address.</li>
+<li>A <strong>pointer</strong> is a variable that stores an address. <code>int* p = &amp;score;</code> makes <code>p</code> point to <code>score</code>.</li>
+<li><code>*p</code> in an expression <strong>dereferences</strong> the pointer: it is the pointed-to object itself, for both reading and writing.</li>
+<li><code>*</code> after a type in a declaration makes a pointer; <code>*</code> before a pointer in an expression follows it. Same symbol, different jobs.</li>
+<li><code>*p = v</code> changes the target. <code>p = &amp;other</code> re-aims the pointer.</li>
+<li>Passing a pointer to a function lets the function modify the caller's object.</li>
+<li><code>nullptr</code> means "points to nothing." Never dereference it; check first and throw <code>std::invalid_argument</code> if a null pointer is not acceptable.</li>
+<li><code>p == q</code> compares addresses. <code>*p == *q</code> compares values.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="25.r-two-names 25.r-swaps-pointers 25.r-which-zeroes 25.r-dangling 25.r-null-then-set"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="25-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Clamp in Place</h3>
+    <label class="solved"><input type="checkbox" data-solved="25-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A game keeps a player's volume setting in an <code>int</code>. The setting must stay inside an allowed range, so after every change the game "clamps" it: values below the range are raised to the lowest allowed value, and values above the range are lowered to the highest allowed value.</p>
+<p>Write a function that clamps an <code>int</code> <strong>in the caller's variable</strong> by going through a pointer.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">Clamp</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">lo</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">hi</span><span class="p">);</span></code></pre></div>
+<p>If <code>value</code> is <code>nullptr</code>, throw <code>std::invalid_argument</code> with the message <code>"null pointer"</code>. Otherwise, if the pointed-to value is less than <code>lo</code>, set it to <code>lo</code>; if it is greater than <code>hi</code>, set it to <code>hi</code>; if it is already in range, leave it alone.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>value</code>: a pointer to the <code>int</code> to clamp, or <code>nullptr</code>.</li>
+<li><code>lo</code>, <code>hi</code>: the inclusive bounds of the allowed range.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns nothing. Its effect is that the <code>int</code> that <code>value</code> points to ends up within <code>[lo, hi]</code>. The examples print that variable after the call.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int x = 15;
+Clamp(&amp;x, 0, 10);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>x = 10</pre></div></div></div><div class="why"><p>15 is above the upper bound, so the function writes <code>hi</code> (10) through the pointer into <code>x</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Clamp(nullptr, 0, 10);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>std::invalid_argument: null pointer</pre></div></div></div><div class="why"><p>There is no object to clamp, so the function must throw before it tries to dereference anything.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>lo &lt;= hi</code></li>
+<li><code>-1,000,000 &lt;= lo, hi, *value &lt;= 1,000,000</code></li>
+<li><code>value</code> may be <code>nullptr</code>.</li>
+<li>Do not return the clamped value; modify the caller's <code>int</code> through the pointer.</li>
+</ul></div>
+  <div class="vs" data-vs="25-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Do the <code>nullptr</code> check first. After that, <code>*value</code> behaves exactly like an ordinary <code>int</code> variable: you can compare it and assign to it.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Clamp</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">lo</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">hi</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">value</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"null pointer"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">lo</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">*</span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">lo</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="n">value</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">hi</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">*</span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">hi</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span></code></pre></div>
+<p>The null check comes first so that a bad call never reaches a dereference. From there, every use of <code>*value</code> reads or writes the caller's variable directly. Nothing is returned because nothing needs to be: the change has already happened in the caller's object.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="25-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Same Value or Same Object?</h3>
+    <label class="solved"><input type="checkbox" data-solved="25-2"><span>Solved</span></label></header>
+  <div class="prose"><p>Three pointers are handed to you. Some of them may point to the same <code>int</code>, some may point to different <code>int</code>s that happen to hold equal values, and some may be <code>nullptr</code>.</p>
+<p>Write a function that returns how many <strong>distinct objects</strong> the three pointers point to.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">CountTargets</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">c</span><span class="p">);</span></code></pre></div>
+<p>Two pointers refer to the same object exactly when they hold the same address. A null pointer points to no object and contributes nothing to the count.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>a</code>, <code>b</code>, <code>c</code>: each is either <code>nullptr</code> or the address of an <code>int</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return an <code>int</code> from 0 to 3: the number of different <code>int</code> objects that at least one of the pointers points to.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int x = 5;
+int y = 5;
+CountTargets(&amp;x, &amp;y, &amp;x);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>2</pre></div></div></div><div class="why"><p><code>x</code> and <code>y</code> hold the same value but are different objects at different addresses. The first and third arguments are both the address of <code>x</code>, so only two distinct objects are involved.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int x = 5;
+CountTargets(&amp;x, nullptr, &amp;x);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>1</pre></div></div></div><div class="why"><p>The null pointer points to nothing, and the other two pointers hold the same address, so there is one object.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Each pointer is either <code>nullptr</code> or a valid address of an <code>int</code>.</li>
+<li>The values stored in the pointed-to <code>int</code>s are irrelevant; do not dereference the pointers.</li>
+<li>Return a value in the range <code>0</code> to <code>3</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="25-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>You never need <code>*</code> in this function. Comparing two pointers with <code>==</code> or <code>!=</code> compares the addresses they hold, which is exactly the question "is this the same object?"</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">CountTargets</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">c</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">count</span><span class="o">++</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">b</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">a</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">count</span><span class="o">++</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">count</span><span class="o">++</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Go through the pointers in order and count each one only if it is non-null and its address has not been seen in an earlier pointer. The comparison <code>b != a</code> compares addresses, so two variables that both hold 5 are still counted separately. If you wrote <code>*b != *a</code> instead, Example 1 would wrongly return 1, and Example 2 would crash by dereferencing a null pointer.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="25-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Pointer to the Larger</h3>
+    <label class="solved"><input type="checkbox" data-solved="25-3"><span>Solved</span></label></header>
+  <div class="prose"><p>Write a function that looks at two <code>int</code>s through pointers and returns <strong>a pointer to whichever one holds the larger value</strong>. Because the result is an address and not a copy, the caller can use it to modify the winning variable.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">Larger</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">b</span><span class="p">);</span></code></pre></div>
+<p>Rules:</p>
+<ul>
+<li>If both pointers are non-null, return the pointer whose target holds the larger value. On a tie, return <code>a</code>.</li>
+<li>If exactly one pointer is <code>nullptr</code>, return the other one.</li>
+<li>If both are <code>nullptr</code>, return <code>nullptr</code>.</li>
+</ul>
+<p>The function must not change either <code>int</code>.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>a</code>, <code>b</code>: each is either <code>nullptr</code> or the address of an <code>int</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return an <code>int*</code> equal to <code>a</code>, <code>b</code>, or <code>nullptr</code> according to the rules above. The examples write a new value through the returned pointer and then print both variables, which shows which variable the pointer referred to.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int x = 4;
+int y = 9;
+int* winner = Larger(&amp;x, &amp;y);
+*winner = 0;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>x = 4, y = 0</pre></div></div></div><div class="why"><p><code>y</code> holds the larger value, so the function returns the address of <code>y</code>. Writing 0 through that pointer changes <code>y</code> and leaves <code>x</code> alone.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int x = 3;
+int y = 3;
+int* winner = Larger(&amp;x, &amp;y);
+*winner = 10;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>x = 10, y = 3</pre></div></div></div><div class="why"><p>The values tie, and a tie goes to the first argument, so the returned pointer is the address of <code>x</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Each pointer is either <code>nullptr</code> or a valid address of an <code>int</code>.</li>
+<li><code>-1,000,000,000 &lt;= *a, *b &lt;= 1,000,000,000</code></li>
+<li>Never dereference a null pointer.</li>
+<li>Do not modify <code>*a</code> or <code>*b</code> inside the function.</li>
+</ul></div>
+  <div class="vs" data-vs="25-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Handle the null cases before you compare any values. Once you know both pointers are non-null, compare <code>*a</code> with <code>*b</code>, but return <code>a</code> or <code>b</code> (the pointer), not <code>*a</code> or <code>*b</code> (the value).</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">Larger</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">b</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="n">b</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="o">*</span><span class="n">a</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The first check covers two rules at once: if <code>a</code> is null, the answer is <code>b</code> whether or not <code>b</code> is also null. After the two null checks, both pointers are safe to dereference. The comparison uses the values (<code>*b &gt; *a</code>), but the function returns the pointer itself, so the caller receives the location of the winner. Using a strict <code>&gt;</code> means a tie falls through to <code>return a</code>.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="25-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Sort Three Through Pointers</h3>
+    <label class="solved"><input type="checkbox" data-solved="25-4"><span>Solved</span></label></header>
+  <div class="prose"><p>Write a function that receives the addresses of three <code>int</code> variables and rearranges their <strong>values</strong> so that the first variable holds the smallest, the second holds the middle, and the third holds the largest.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">SortThree</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">c</span><span class="p">);</span></code></pre></div>
+<p>After the call, <code>*a &lt;= *b &lt;= *c</code> must hold, and the three variables must contain the same three values they started with, in some order.</p>
+<p>If any of the three pointers is <code>nullptr</code>, throw <code>std::invalid_argument</code> with the message <code>"null pointer"</code> and leave every variable unchanged.</p>
+<p>You may write a helper function. You may not use arrays, <code>std::vector</code>, <code>std::sort</code>, or <code>std::swap</code>; the point is to move values around using only pointers.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>a</code>, <code>b</code>, <code>c</code>: each is either <code>nullptr</code> or the address of an <code>int</code>. When all three are non-null, they point to three different variables.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns nothing. Its effect is that the three pointed-to <code>int</code>s are in non-decreasing order. The examples print the three variables after the call.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int x = 9;
+int y = 2;
+int z = 5;
+SortThree(&amp;x, &amp;y, &amp;z);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>x = 2, y = 5, z = 9</pre></div></div></div><div class="why"><p>The smallest value (2) ends up in the variable the first pointer refers to, the middle value (5) in the second, and the largest (9) in the third.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int x = 4;
+int y = 4;
+int z = 1;
+SortThree(&amp;x, &amp;y, &amp;z);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>x = 1, y = 4, z = 4</pre></div></div></div><div class="why"><p>Duplicate values are allowed. The order only needs to be non-decreasing, so the two 4s sit next to each other after the 1.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>-1,000,000,000 &lt;= *a, *b, *c &lt;= 1,000,000,000</code></li>
+<li>Non-null pointers refer to three distinct <code>int</code> objects.</li>
+<li>If any pointer is <code>nullptr</code>, throw before modifying anything.</li>
+<li>No arrays, <code>std::vector</code>, <code>std::sort</code>, or <code>std::swap</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="25-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Start with a helper <code>void Swap(int* p, int* q)</code> that exchanges two values through pointers using a temporary <code>int</code>. Then three "compare and swap if out of order" steps are enough: first and second, then second and third, then first and second again.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Swap</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">q</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">temp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="p">;</span>
+<span class="w">  </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">q</span><span class="p">;</span>
+<span class="w">  </span><span class="o">*</span><span class="n">q</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">temp</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">SortThree</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">c</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"null pointer"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="n">a</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="o">*</span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Swap</span><span class="p">(</span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="n">b</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="n">b</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="o">*</span><span class="n">c</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Swap</span><span class="p">(</span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="n">c</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="n">a</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="o">*</span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Swap</span><span class="p">(</span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="n">b</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span></code></pre></div>
+<p><code>Swap</code> copies one value into a temporary, overwrites it with the other, then stores the temporary back. Notice that <code>SortThree</code> passes <code>a</code> and <code>b</code> straight to <code>Swap</code> without <code>&amp;</code>: they already are addresses.</p>
+<p>The three comparisons work like this. After the first two, the largest value has been pushed into <code>*c</code>: the first step puts the larger of the first pair in <code>*b</code>, and the second step moves the larger of <code>*b</code> and <code>*c</code> into <code>*c</code>. That leaves <code>*a</code> and <code>*b</code> holding the two smaller values in unknown order, and the third step fixes that. All null checks happen before the first swap, so a bad call cannot leave the variables half-sorted.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="25-software-and-errors.html"><span>Previous</span><strong>Software and errors</strong></a><a class="next" href="27-arrays.html"><span>Next lesson</span><strong>Arrays</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/25.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

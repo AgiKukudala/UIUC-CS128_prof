@@ -1,0 +1,366 @@
+[[mcq]]
+id = "ubsan-keeps-going"
+after = "UndefinedBehaviorSanitizer"
+ask = '''Built with `-fsanitize=undefined` only, what does UBSan do when it reaches the overflow?'''
+code = '''
+int main() {
+  int a = INT_MAX;
+  a += 1;
+  std::cout << "end\n";
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "signed integer overflow"
+right = ['''Reports it, then prints `end`''', '''By default UBSan writes a one-line `runtime error` and carries on. That is why its reports are easy to miss in a noisy program.''']
+wrong = [
+  ['''Reports it and stops there''', '''That is how ASan behaves. UBSan stops only if you add `-fno-sanitize-recover=undefined`.'''],
+  ['''Prints `end` with no report''', '''Signed overflow is one of the things this flag checks, so a report does appear.'''],
+  ['''Refuses to compile the line''', '''UBSan checks while the program runs. The code compiles normally.'''],
+]
+
+[[mcq]]
+id = "ubsan-sees-which"
+after = "UndefinedBehaviorSanitizer"
+ask = '''With UBSan alone, which of these two writes is reported?'''
+code = '''
+void Fill(int* h) {
+  int s[4] = {};
+  int i = 4;
+  s[i] = 1;    // A
+  h[i] = 1;    // B: h points to new int[4]
+}
+'''
+verify = "compiles"
+right = ['''Only A''', '''The compiler can see that `s` has 4 elements and can check the index. Behind `h` is just an `int*`, with no size to check against.''']
+wrong = [
+  ['''Only B''', '''This is reversed. UBSan needs a size the compiler knows, which the stack array has.'''],
+  ['''A and B alike''', '''ASan would catch both, since it guards stack arrays and free-store blocks alike. UBSan does not track block sizes.'''],
+  ['''Neither one''', '''UBSan does check indices on arrays whose size is visible, as `s` is.'''],
+]
+
+[[mcq]]
+id = "direct-indirect"
+after = "Finding leaks"
+ask = '''Nothing here is released. What would a leak checker report?'''
+code = '''
+int main() {
+  int** g = new int*[2];
+  g[0] = new int[5]{};
+  g[1] = new int[5]{};
+}
+'''
+verify = "leak"
+right = ['''1 direct block and 2 indirect''', '''Nothing points to the outer array, so it is a direct leak. The rows are lost only because the block holding their addresses is lost.''']
+wrong = [
+  ['''3 direct blocks and no indirect''', '''The rows still have pointers to them, stored inside the lost outer array. That makes them indirect.'''],
+  ['''2 direct blocks and 1 indirect''', '''This is reversed. The indirect blocks are the ones pointed to by another lost block.'''],
+  ['''1 direct block and 10 indirect''', '''Blocks are counted per `new`. Each row of five `int`s is a single block.'''],
+]
+
+[[mcq]]
+id = "trace-is-allocation"
+after = "Finding leaks"
+ask = '''The report says `Direct leak of 40 byte(s) in 1 object(s)`. Which block is missing its release?'''
+code = '''
+int main() {
+  int* ids = new int[4]{};
+  int* ages = new int[10]{};
+  int* sum = new int{0};
+  delete[] ids;
+  delete sum;
+}
+'''
+verify = "leak"
+right = ['''The one `ages` points to''', '''Ten `int`s of 4 bytes are 40 bytes, and `ages` is the only pointer with no matching `delete[]`.''']
+wrong = [
+  ['''The one `ids` points to''', '''That block is 16 bytes, and it is released by `delete[] ids;`.'''],
+  ['''The one `sum` points to''', '''It is 4 bytes and released by `delete sum;`.'''],
+  ['''All three, counted as one''', '''A report counts only blocks still allocated at exit, and two of these were returned.'''],
+]
+
+[[mcq]]
+id = "valgrind-build"
+after = "Valgrind"
+ask = '''Which pair of commands checks a program correctly with Valgrind?'''
+right = ['''`clang++ -gdwarf-4 m.cc -o m` then `valgrind --leak-check=full ./m`''', '''Valgrind works on an ordinary build. The debug flag only supplies line numbers in a format it can read.''']
+wrong = [
+  ['''`clang++ -fsanitize=address m.cc -o m` then `valgrind --leak-check=full ./m`''', '''ASan and Valgrind interfere with each other. Valgrind needs a build without sanitizers.'''],
+  ['''`clang++ -fsanitize=valgrind m.cc -o m` then `./m --leak-check=full`''', '''Valgrind is not a compiler feature. It is a separate program that runs yours.'''],
+  ['''`valgrind clang++ -gdwarf-4 m.cc -o m` then `./m --leak-check=full`''', '''This checks the compiler while it runs, not your program, and passes the option to your program.'''],
+]
+
+[[mcq]]
+id = "read-valgrind"
+after = "Reading Valgrind's report"
+ask = '''What happened?'''
+code = '''
+Invalid write of size 4
+   at 0x1091E5: main (a.cc:9)
+ Address 0x4dd5040 is 4 bytes inside a block of size 12 free'd
+   at 0x484B8E4: operator delete[](void*)
+   by 0x1091DC: main (a.cc:7)
+'''
+lang = "text"
+right = ['''Element 1 was written after release''', '''The block is three `int`s, already freed at line 7. 4 bytes inside is index 1, written at line 9.''']
+wrong = [
+  ['''Element 4 of the array was overflowed''', '''"Inside a block" means the address is within its bounds. The 4 is a byte offset, not an index.'''],
+  ['''The array was deleted twice at line 9''', '''A double free is headed `Invalid free() / delete / delete[]`. This is a write.'''],
+  ['''One element past the end was written''', '''That would read "0 bytes after a block of size 12".'''],
+]
+
+[[mcq]]
+id = "lost-category"
+after = "Reading Valgrind's report"
+ask = '''How does Valgrind classify the block this program never frees?'''
+code = '''
+int* cache = nullptr;
+
+int main() {
+  cache = new int[8]{};
+}
+'''
+verify = "compiles"
+right = ['''Still reachable''', '''At exit the global `cache` still holds the start of the block, so the program could have freed it.''']
+wrong = [
+  ['''Definitely lost''', '''That needs every pointer to the block to be gone. `cache` is a global and still holds it.'''],
+  ['''Indirectly lost''', '''This is for blocks reachable only through another lost block. No other block is involved.'''],
+  ['''Possibly lost''', '''This is for when only a pointer into the middle remains. `cache` points at the start.'''],
+]
+
+[[mcq]]
+id = "uninit-tool"
+after = "Choosing a tool"
+ask = '''Which tool reports the problem on the `if` line?'''
+code = '''
+int* seen = new int[3];
+if (seen[1] > 0) {
+  std::cout << "yes";
+}
+delete[] seen;
+'''
+verify = "compiles"
+right = ['''Valgrind''', '''The read is in bounds of a live block, but the value was never set. Memcheck tracks which bytes are initialized.''']
+wrong = [
+  ['''AddressSanitizer''', '''ASan asks only whether the bytes may be touched. These belong to the program, so it stays quiet.'''],
+  ['''UndefinedBehaviorSanitizer''', '''UBSan checks operations such as overflow and null access, not whether memory was ever written.'''],
+  ['''The leak checker''', '''The block is released. The fault is in using its contents.'''],
+]
+
+[[mcq]]
+id = "release-before-overwrite"
+after = "Pairing every new with a delete"
+ask = '''This leaks two blocks. Where does one added `delete[] buf;` fix it?'''
+code = '''
+int* buf = nullptr;
+for (int n = 1; n <= 3; ++n) {
+  // A
+  buf = new int[n]{};
+  // B
+}
+delete[] buf;
+'''
+verify = "compiles"
+right = ['''At A''', '''Each pass releases the previous block just before `buf` forgets it. The first pass deletes null, which is harmless.''']
+wrong = [
+  ['''At B''', '''That releases the block made in the same pass, and the `delete[]` after the loop then frees the last one twice.'''],
+  ['''Just before the loop''', '''That deletes `nullptr` once. The overwrites inside the loop still lose blocks.'''],
+  ['''Just after the loop''', '''Only the last address is left in `buf` there, so this is a double delete and two blocks stay lost.'''],
+]
+
+[[mcq]]
+id = "silencing"
+after = "Pairing every new with a delete"
+ask = '''A test reports a write just past a `new int[10]` block. Which response actually fixes it?'''
+right = ['''Correct the index that reaches 10''', '''The report describes an access outside the block. Only changing that access, or the size the program truly needs, removes the mistake.''']
+wrong = [
+  ['''Allocate 64 to leave some headroom''', '''The bad index stays. A bigger input will run past the new end too.'''],
+  ['''Zero the block with `new int[10]{}`''', '''That gives the ten elements a value. The write still lands outside them.'''],
+  ['''Test the pointer against `nullptr` first''', '''The pointer is valid. It is the index that goes too far.'''],
+]
+
+[[type]]
+id = "no-recover"
+after = "UndefinedBehaviorSanitizer"
+ask = '''Type the flag that makes the first UBSan report stop the program.'''
+code = '''
+clang++ -g -fsanitize=undefined ____ main.cc -o main
+'''
+lang = "sh"
+answers = ["-fno-sanitize-recover=undefined", "-fno-sanitize-recover=all", "-fno-sanitize-recover"]
+why = '''`-fno-sanitize-recover=undefined` turns "report and continue" into "report and exit with a failing status".'''
+
+[[code]]
+id = "saturating-add"
+after = "UndefinedBehaviorSanitizer"
+title = "Add without overflowing"
+kind = "function"
+prompt = '''
+Return `a + b`, except that a result too big for `int` gives `INT_MAX` and one too small gives `INT_MIN`. No signed overflow may happen along the way, or UBSan will report it.
+'''
+starter = '''
+int ClampedAdd(int a, int b) {
+  int sum = a + b;
+  if (sum > INT_MAX) {
+    return INT_MAX;
+  }
+  if (sum < INT_MIN) {
+    return INT_MIN;
+  }
+  return sum;
+}
+'''
+solution = '''
+int ClampedAdd(int a, int b) {
+  if (b > 0 && a > INT_MAX - b) {
+    return INT_MAX;
+  }
+  if (b < 0 && a < INT_MIN - b) {
+    return INT_MIN;
+  }
+  return a + b;
+}
+'''
+hint = '''Once `a + b` has overflowed it is too late to test it. Compare `a` with `INT_MAX - b` first, and only when `b` is positive.'''
+takeaway = '''Test whether an operation would overflow before doing it, because the overflow itself is already undefined.'''
+[[code.tests]]
+run = '''std::cout << (ClampedAdd(2000000000, 2000000000) == INT_MAX);'''
+expect = "1"
+[[code.tests]]
+run = '''std::cout << (ClampedAdd(-2000000000, -2000000000) == INT_MIN);'''
+expect = "1"
+[[code.tests]]
+run = '''std::cout << ClampedAdd(-5, 12) << " " << ClampedAdd(INT_MAX, -1);'''
+expect = "7 2147483646"
+
+[[code]]
+id = "destroy-nested"
+after = "Finding leaks"
+title = "Release a nested structure"
+kind = "function"
+prompt = '''
+A `Survey` on the free store owns two arrays. `Destroy` must release everything that belongs to it, including the `Survey` itself. A null argument must be harmless.
+'''
+given = '''
+struct Survey {
+  int* ages;
+  int* scores;
+};
+
+Survey* Make() {
+  return new Survey{new int[3]{}, new int[3]{}};
+}
+'''
+starter = '''
+void Destroy(Survey* s) {
+  delete s;
+}
+'''
+solution = '''
+void Destroy(Survey* s) {
+  if (s == nullptr) {
+    return;
+  }
+  delete[] s->ages;
+  delete[] s->scores;
+  delete s;
+}
+'''
+hint = '''There were three `new`s. Release the two arrays while you can still reach them, and check for null before you follow `s`.'''
+takeaway = '''Free nested structures inside out: what a block owns first, then the block.'''
+leaks = true
+[[code.tests]]
+run = '''Destroy(Make());
+std::cout << "done";'''
+expect = "done"
+[[code.tests]]
+run = '''Destroy(nullptr);
+std::cout << "ok";'''
+expect = "ok"
+
+# ---- recall
+
+[[mcq]]
+id = "r-which-input-leaks"
+recall = true
+ask = '''A leak checker is run once per test. Which call makes it report a leak?'''
+code = '''
+int Score(int n) {
+  int* t = new int[3]{1, 2, 3};
+  if (n > 2) {
+    return -1;
+  }
+  int r = t[n];
+  delete[] t;
+  return r;
+}
+'''
+verify = "compiles"
+right = ['''`Score(3)`''', '''Only an argument above 2 takes the early return, which leaves before `delete[] t;`. A test suite without such a case stays clean.''']
+wrong = [
+  ['''`Score(2)`''', '''`2 > 2` is false, so this reads the last element and releases the array.'''],
+  ['''`Score(0)`''', '''This takes the normal path through the `delete[]`.'''],
+  ['''`Score(1)`''', '''This also reaches the `delete[]` before returning.'''],
+]
+
+[[mcq]]
+id = "r-index-from-valgrind"
+recall = true
+ask = '''The program uses `int` arrays. What was written?'''
+code = '''
+Invalid write of size 4
+ Address 0x4dd5054 is 0 bytes after a block of size 40 alloc'd
+'''
+lang = "text"
+right = ['''Index 10 of a 10-element array''', '''40 bytes is ten `int`s, indices 0 to 9. The address just after them is index 10.''']
+wrong = [
+  ['''Index 40 of a 40-element array''', '''The size is in bytes. Divide by the 4 bytes of each `int` to get the element count.'''],
+  ['''Index 9 of a 10-element array''', '''Index 9 is the last valid element and would not be reported.'''],
+  ['''Index 0 of an already freed array''', '''A freed block is described as `free'd`, with the address "inside" it.'''],
+]
+
+[[mcq]]
+id = "r-shift-tool"
+recall = true
+ask = '''Which tool reports the fault here?'''
+code = '''
+int bits = 40;
+int mask = 1 << bits;
+'''
+verify = "compiles"
+right = ['''UBSan''', '''Shifting a 32-bit `int` by 40 is undefined, but touches no memory illegally. UBSan checks exactly that kind of operation.''']
+wrong = [
+  ['''AddressSanitizer''', '''No block or array is accessed, so there is nothing for ASan to check.'''],
+  ['''Valgrind Memcheck''', '''Memcheck watches memory use. A shift count that is too large is an ordinary instruction to it.'''],
+  ['''The leak checker''', '''Nothing is allocated here.'''],
+]
+
+[[mcq]]
+id = "r-advanced-pointer"
+recall = true
+ask = '''At exit, the only pointer to this block is a global that was moved. How does Valgrind classify it?'''
+code = '''
+int* cursor = nullptr;
+
+int main() {
+  cursor = new int[4]{};
+  cursor += 2;
+}
+'''
+verify = "compiles"
+right = ['''Possibly lost''', '''The remaining pointer is into the middle of the block, so Valgrind cannot be sure the program still means to own it.''']
+wrong = [
+  ['''Still reachable''', '''That needs a pointer to the start. `cursor` has been advanced past it.'''],
+  ['''Definitely lost''', '''This is for blocks with no pointer into them at all, and `cursor` is still inside.'''],
+  ['''Indirectly lost''', '''This is for blocks held only by another lost block, and there is only one block here.'''],
+]
+
+[[mcq]]
+id = "r-mac-leaks"
+recall = true
+ask = '''On an Apple-silicon Mac your sanitized build prints no leak report, although you know the program leaks. What finds the leak?'''
+right = ['''A normal build, run under `leaks --atExit`''', '''ASan does not support leak detection on this platform. Apple's `leaks` tool checks an ordinary program as it exits.''']
+wrong = [
+  ['''The same build, with `detect_leaks=1` set''', '''On this platform that setting is rejected as unsupported.'''],
+  ['''A new build with `-fsanitize=undefined`''', '''UBSan does not look for leaks on any platform.'''],
+  ['''A normal build, run under Valgrind''', '''Valgrind does not run on Apple-silicon Macs. It is the right choice on Linux.'''],
+]

@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Unit testing with Catch2 · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="29">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-use-a-framework" data-marks=""><span>Why use a framework</span></a></li><li><a href="#setting-up-catch2" data-marks="q:29.two-mains"><span>Setting up Catch2</span></a></li><li><a href="#your-first-test-case" data-marks="q:29.read-report q:29.tagged-case"><span>Your first test case</span></a></li><li><a href="#require-and-check" data-marks="q:29.count-assertions q:29.which-macro c:29.spec-from-tests q:29.approx-need c:29.own-approx"><span>REQUIRE and CHECK</span></a></li><li><a href="#testing-exceptions" data-marks="q:29.throws-type q:29.type-nothrow"><span>Testing exceptions</span></a></li><li><a href="#sections" data-marks="q:29.config-main q:29.section-trace"><span>Sections</span></a></li><li><a href="#running-and-organizing-tests" data-marks="q:29.select-tag"><span>Running and organizing tests</span></a></li><li><a href="#tests-that-catch-bugs" data-marks="q:29.catches-bug"><span>Tests that catch bugs</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:29.r-self-compare q:29.r-and-inside q:29.r-require-section q:29.r-expected-source"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="29-1"><span>What Does Catch2 Count?</span></a></li><li><a href="#problem-2" data-pmark="29-2"><span>Test the Percentage Function</span></a></li><li><a href="#problem-3" data-pmark="29-3"><span>Trace the Sections</span></a></li><li><a href="#problem-4" data-pmark="29-4"><span>Test the Remover</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 6, lesson 30 of 76</p>
+      <h1>Unit testing with Catch2</h1>
+      <p class="lede">Catch2 is a C++ unit-testing framework. You write TEST_CASEs from REQUIRE and CHECK assertions, share setup with SECTIONs, and run everything from one executable that reports each failure.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-use-a-framework">Why use a framework</h2>
+<p>The hand-built tests from the last lesson worked, but every test program needed the same plumbing: a <code>Check</code> helper, a <code>main</code> that calls each test, printing code, and a way to tell pass from fail. They also lacked things you quickly miss. You cannot run one test by name. A failing check shows only the values you remembered to print. There is no summary, and no exit status that a script can read.</p>
+<p>A <strong>testing framework</strong> supplies all of that. It is a library that gives you macros for writing tests and a program that finds, runs, and reports them. This lesson uses <strong>Catch2</strong>. You write <strong>test cases</strong>, each a named group of assertions about your code. A collection of test cases for one piece of code is a <strong>test suite</strong>. Catch2 generates the <code>main</code> function, runs every test case, and prints a report.</p>
+<h2 id="setting-up-catch2">Setting up Catch2</h2>
+<p>Catch2 comes as a single header, <code>catch.hpp</code>. A typical project keeps the code under test and the tests apart:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>project/
+  includes/average.hpp    declares the function under test
+  src/average.cc          defines it
+  tests/catch.hpp         the Catch2 header
+  tests/catch_main.cc     generates main for the test program
+  tests/tests.cc          your test cases</code></pre></div>
+<p>The function under test in this lesson is <code>Average</code>, which returns the mean of a vector as a <code>double</code> and throws <code>std::invalid_argument</code> if the vector is empty:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">double</span><span class="w"> </span><span class="nf">Average</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">values</span><span class="p">);</span></code></pre></div>
+<p>Exactly one file in the test program asks Catch2 to generate <code>main</code>. It defines <code>CATCH_CONFIG_MAIN</code> before including the header:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// tests/catch_main.cc</span>
+<span class="cp">#define CATCH_CONFIG_MAIN</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"catch.hpp"</span></code></pre></div>
+<p>The header is large, so it is slow to compile. Keeping it in its own file means you compile it once and reuse the object file while you edit <code>tests.cc</code>. Your program's own <code>main</code> is not part of the test build: there can be only one <code>main</code>, and Catch2 supplies this one.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-c<span class="w"> </span>tests/catch_main.cc<span class="w"> </span>-o<span class="w"> </span>catch_main.o
+<span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-Iincludes<span class="w"> </span>-Itests<span class="w"> </span>src/average.cc<span class="w"> </span>tests/tests.cc<span class="w"> </span>catch_main.o<span class="w"> </span>-o<span class="w"> </span>run_tests
+<span class="gp">$ </span>./run_tests</code></pre></div>
+<div class="admonition note">
+<p class="admonition-title">Catch2 versions</p>
+<p>This lesson uses the single-header form, <code>#include "catch.hpp"</code> with <code>CATCH_CONFIG_MAIN</code>, which is Catch2 version 2. Version 3 splits the library: you write <code>#include &lt;catch2/catch_test_macros.hpp&gt;</code>, link against <code>Catch2::Catch2WithMain</code> instead of defining <code>CATCH_CONFIG_MAIN</code>, and spell the floating-point helper <code>Catch::Approx</code>. The macros you write inside tests are the same in both.</p>
+</div>
+<section class="deck" data-deck="29.two-mains" aria-label="Check yourself"></section>
+<h2 id="your-first-test-case">Your first test case</h2>
+<p>A test case is written with the <code>TEST_CASE</code> macro. Its first argument is a name, its second is a string of tags, and its body is ordinary C++ containing assertions:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// tests/tests.cc</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"average.hpp"</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"catch.hpp"</span>
+
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="n">TEST_CASE</span><span class="p">(</span><span class="s">"Average of several values"</span><span class="p">,</span><span class="w"> </span><span class="s">"[average]"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">REQUIRE</span><span class="p">(</span><span class="n">Average</span><span class="p">({</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">6</span><span class="p">})</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mf">4.0</span><span class="p">);</span>
+<span class="w">  </span><span class="n">REQUIRE</span><span class="p">(</span><span class="n">Average</span><span class="p">({</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">})</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mf">1.5</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="n">TEST_CASE</span><span class="p">(</span><span class="s">"Average of one value is that value"</span><span class="p">,</span><span class="w"> </span><span class="s">"[average][edge]"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">REQUIRE</span><span class="p">(</span><span class="n">Average</span><span class="p">({</span><span class="mi">7</span><span class="p">})</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mf">7.0</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="n">TEST_CASE</span><span class="p">(</span><span class="s">"Average of an empty vector is an error"</span><span class="p">,</span><span class="w"> </span><span class="s">"[average][error]"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">REQUIRE_THROWS_AS</span><span class="p">(</span><span class="n">Average</span><span class="p">({}),</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">);</span>
+<span class="p">}</span></code></pre></div>
+<p>You never call these test cases. Each <code>TEST_CASE</code> registers itself before <code>main</code> runs, and Catch2's <code>main</code> runs them all. The name should describe a behavior, and every name in the program must be unique. Tags are words in square brackets; a test case can have several, and you use them to run a subset.</p>
+<p>When everything passes, the report is short:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>===============================================================================
+All tests passed (4 assertions in 3 test cases)</code></pre></div>
+<p>Suppose <code>Average</code> had been written with integer division, so that <code>Average({1, 2})</code> returns <code>1.0</code>. The report then points at the failure:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>-------------------------------------------------------------------------------
+Average of several values
+-------------------------------------------------------------------------------
+tests/tests.cc:6
+...............................................................................
+
+tests/tests.cc:8: FAILED:
+  REQUIRE( Average({1, 2}) == 1.5 )
+with expansion:
+  1.0 == 1.5
+
+===============================================================================
+test cases: 3 | 2 passed | 1 failed
+assertions: 4 | 3 passed | 1 failed</code></pre></div>
+<p>Read it from the top: the test case name, the file and line, the assertion exactly as you wrote it, and then the <strong>expansion</strong>, which shows the actual values on each side of the comparison. That is the main advantage over a hand-written check, which only knows what you told it to print. The program also exits with a nonzero status when any assertion fails, so a script can tell.</p>
+<section class="deck" data-deck="29.read-report 29.tagged-case" aria-label="Check yourself"></section>
+<h2 id="require-and-check">REQUIRE and CHECK</h2>
+<p>Catch2 has a family of assertion macros. Each has a <code>REQUIRE</code> form and a <code>CHECK</code> form, and the two forms differ only in what a failure does.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Macro</th>
+<th>Passes when</th>
+<th>On failure</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>REQUIRE(expr)</code></td>
+<td><code>expr</code> is true</td>
+<td>stops the current test case (or section)</td>
+</tr>
+<tr>
+<td><code>CHECK(expr)</code></td>
+<td><code>expr</code> is true</td>
+<td>records the failure and keeps going</td>
+</tr>
+<tr>
+<td><code>REQUIRE_FALSE(expr)</code>, <code>CHECK_FALSE(expr)</code></td>
+<td><code>expr</code> is false</td>
+<td>same as above</td>
+</tr>
+<tr>
+<td><code>REQUIRE_THROWS(expr)</code></td>
+<td>evaluating <code>expr</code> throws anything</td>
+<td>same as above</td>
+</tr>
+<tr>
+<td><code>REQUIRE_THROWS_AS(expr, type)</code></td>
+<td><code>expr</code> throws <code>type</code> (or a class derived from it)</td>
+<td>same as above</td>
+</tr>
+<tr>
+<td><code>REQUIRE_THROWS_WITH(expr, message)</code></td>
+<td><code>expr</code> throws and <code>what()</code> equals <code>message</code></td>
+<td>same as above</td>
+</tr>
+<tr>
+<td><code>REQUIRE_NOTHROW(expr)</code></td>
+<td><code>expr</code> throws nothing</td>
+<td>same as above</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use <code>REQUIRE</code> when the lines after it make no sense if it fails, such as checking the size before indexing. Use <code>CHECK</code> for independent facts, so that one run shows every failure instead of only the first:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">TEST_CASE</span><span class="p">(</span><span class="s">"Average is not rounded"</span><span class="p">,</span><span class="w"> </span><span class="s">"[average]"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">CHECK</span><span class="p">(</span><span class="n">Average</span><span class="p">({</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">})</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mf">4.0</span><span class="p">);</span>
+<span class="w">  </span><span class="n">CHECK</span><span class="p">(</span><span class="n">Average</span><span class="p">({</span><span class="mi">10</span><span class="p">})</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mf">10.0</span><span class="p">);</span>
+<span class="w">  </span><span class="n">REQUIRE</span><span class="p">(</span><span class="n">Average</span><span class="p">({</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">})</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mf">2.0</span><span class="p">);</span>
+<span class="w">  </span><span class="n">CHECK</span><span class="p">(</span><span class="n">Average</span><span class="p">({</span><span class="mi">3</span><span class="p">})</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mf">3.0</span><span class="p">);</span>
+<span class="p">}</span></code></pre></div>
+<p>With the correct <code>Average</code>, the first <code>CHECK</code> fails (the mean is 3.0) and the run continues. The second <code>CHECK</code> passes. The <code>REQUIRE</code> fails (the mean is 1.5) and stops the test case, so the last <code>CHECK</code> never runs and is not counted. The report lists both failures with their expansions.</p>
+<p>Write the comparison directly inside the macro: <code>REQUIRE(Average(v) == 4.0)</code>, not <code>REQUIRE(bool_variable)</code>. Catch2 takes the expression apart so it can print both sides. The price is that it cannot take apart <code>&amp;&amp;</code> or <code>||</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">REQUIRE</span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span><span class="w">      </span><span class="c1">// compile error: chained comparisons are not supported</span>
+<span class="n">REQUIRE</span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span><span class="w">                </span><span class="c1">// write two assertions instead</span>
+<span class="n">REQUIRE</span><span class="p">(</span><span class="n">b</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span></code></pre></div>
+<section class="deck" data-deck="29.count-assertions 29.which-macro" aria-label="Check yourself"></section><section class="exercise" id="ex-spec-from-tests" data-exercise="29.spec-from-tests" aria-label="Exercise"></section>
+<h3 id="floating-point-values">Floating-point values</h3>
+<p><code>0.1 + 0.2</code> is not exactly <code>0.3</code> in binary floating point, so comparing doubles with <code>==</code> is fragile. <code>Approx</code> compares within a tolerance:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">TEST_CASE</span><span class="p">(</span><span class="s">"floating point"</span><span class="p">,</span><span class="w"> </span><span class="s">"[float]"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">CHECK</span><span class="p">(</span><span class="mf">0.1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mf">0.2</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mf">0.3</span><span class="p">);</span><span class="w">                           </span><span class="c1">// fails</span>
+<span class="w">  </span><span class="n">CHECK</span><span class="p">(</span><span class="mf">0.1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mf">0.2</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">Approx</span><span class="p">(</span><span class="mf">0.3</span><span class="p">));</span><span class="w">                   </span><span class="c1">// passes</span>
+<span class="w">  </span><span class="n">CHECK</span><span class="p">(</span><span class="mf">1.0</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">3.0</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">Approx</span><span class="p">(</span><span class="mf">0.3333</span><span class="p">).</span><span class="n">margin</span><span class="p">(</span><span class="mf">0.001</span><span class="p">));</span><span class="w">  </span><span class="c1">// passes</span>
+<span class="w">  </span><span class="n">CHECK</span><span class="p">(</span><span class="mf">1.0</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">3.0</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">Approx</span><span class="p">(</span><span class="mf">0.3333</span><span class="p">));</span><span class="w">                </span><span class="c1">// fails</span>
+<span class="p">}</span></code></pre></div>
+<p>The first failure prints <code>0.3 == 0.3</code>. The two numbers differ in the digits the report does not show, which is exactly why you use <code>Approx</code>. The default tolerance of <code>Approx</code> is a small fraction of the value, too tight for <code>0.3333</code> versus one third, so the last check also fails. <code>.margin(0.001)</code> sets an absolute tolerance. Choose a margin that fits the precision the specification promises.</p>
+<p>Other types work with <code>==</code> as well. Catch2 prints strings with quotes and vectors with their contents, for example <code>{ 1, 2, 3 } == { 1, 2, 4 }</code>, which makes a mismatch easy to spot.</p>
+<section class="deck" data-deck="29.approx-need" aria-label="Check yourself"></section><section class="exercise" id="ex-own-approx" data-exercise="29.own-approx" aria-label="Exercise"></section>
+<h2 id="testing-exceptions">Testing exceptions</h2>
+<p>Error paths need tests as much as normal paths, and the exception macros make them short:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">TEST_CASE</span><span class="p">(</span><span class="s">"Average rejects an empty vector"</span><span class="p">,</span><span class="w"> </span><span class="s">"[average][error]"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">REQUIRE_THROWS</span><span class="p">(</span><span class="n">Average</span><span class="p">({}));</span>
+<span class="w">  </span><span class="n">REQUIRE_THROWS_AS</span><span class="p">(</span><span class="n">Average</span><span class="p">({}),</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">);</span>
+<span class="w">  </span><span class="n">REQUIRE_THROWS_WITH</span><span class="p">(</span><span class="n">Average</span><span class="p">({}),</span><span class="w"> </span><span class="s">"cannot average zero values"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">REQUIRE_NOTHROW</span><span class="p">(</span><span class="n">Average</span><span class="p">({</span><span class="mi">1</span><span class="p">}));</span>
+<span class="p">}</span></code></pre></div>
+<p>Each macro checks something different. <code>REQUIRE_THROWS</code> accepts any exception. <code>REQUIRE_THROWS_AS</code> checks the type, and <code>REQUIRE_THROWS_WITH</code> checks the message text exactly. <code>REQUIRE_NOTHROW</code> confirms that valid input does not throw. When the specification names an exception type, test for that type, not for <code>std::exception</code>, which would also pass for a different mistake.</p>
+<p>When one of these fails, the report says why. Here the function threw <code>std::out_of_range</code> but the test expected <code>std::invalid_argument</code>, then a function that did not throw at all, then a message with an extra <code>!</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  REQUIRE_THROWS_AS( Pick({1}, 5), std::invalid_argument )
+due to unexpected exception with message:
+  bad index
+
+  REQUIRE_THROWS_AS( NoThrow(5), std::invalid_argument )
+because no exception was thrown where one was expected:
+
+  REQUIRE_THROWS_WITH( Pick({1}, 5), "bad index!" )
+with expansion:
+  "bad index" equals: "bad index!"</code></pre></div>
+<section class="deck" data-deck="29.throws-type 29.type-nothrow" aria-label="Check yourself"></section>
+<h2 id="sections">Sections</h2>
+<p>Often several tests need the same starting data. You could copy the setup into each test case, or you could use <strong>sections</strong>. A <code>SECTION</code> is a named block inside a test case:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">TEST_CASE</span><span class="p">(</span><span class="s">"vector operations"</span><span class="p">,</span><span class="w"> </span><span class="s">"[vector]"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">values</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">SECTION</span><span class="p">(</span><span class="s">"push_back grows the vector"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">values</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="mi">4</span><span class="p">);</span>
+<span class="w">    </span><span class="n">REQUIRE</span><span class="p">(</span><span class="n">values</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">SECTION</span><span class="p">(</span><span class="s">"clear empties the vector"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">values</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+<span class="w">    </span><span class="n">REQUIRE</span><span class="p">(</span><span class="n">values</span><span class="p">.</span><span class="n">empty</span><span class="p">());</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">SECTION</span><span class="p">(</span><span class="s">"the data starts at three elements"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">REQUIRE</span><span class="p">(</span><span class="n">values</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">3</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span></code></pre></div>
+<p>Catch2 runs the test case once per section, starting at the top each time, and enters only one section on each pass. Code outside the sections therefore runs again for every pass, so each section gets a fresh <code>values</code> and never sees another section's changes. The third section passes even though the first two modify the vector.</p>
+<p>Code before and after the sections runs on every pass. This trace makes the order visible, using sections that nest:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">TEST_CASE</span><span class="p">(</span><span class="s">"trace"</span><span class="p">,</span><span class="w"> </span><span class="s">"[trace]"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"setup</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">SECTION</span><span class="p">(</span><span class="s">"A"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  A</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="n">SECTION</span><span class="p">(</span><span class="s">"B"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  B</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="n">SECTION</span><span class="p">(</span><span class="s">"B1"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"    B1</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">    </span><span class="n">SECTION</span><span class="p">(</span><span class="s">"B2"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"    B2</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">SECTION</span><span class="p">(</span><span class="s">"C"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  C</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"cleanup</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>setup
+  A
+cleanup
+setup
+  B
+    B1
+cleanup
+setup
+  B
+    B2
+cleanup
+setup
+  C
+cleanup</code></pre></div>
+<p>There is one pass per innermost section: A, then B with B1, then B with B2, then C. Each pass runs <code>setup</code> first and <code>cleanup</code> last. A failed <code>REQUIRE</code> stops only the pass it is in; Catch2 still runs the remaining sections afterwards.</p>
+<section class="deck" data-deck="29.config-main 29.section-trace" aria-label="Check yourself"></section>
+<h2 id="running-and-organizing-tests">Running and organizing tests</h2>
+<p>The test program takes command-line arguments that choose what runs:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>./run_tests</code></td>
+<td>runs every test case</td>
+</tr>
+<tr>
+<td><code>./run_tests "[edge]"</code></td>
+<td>runs test cases tagged <code>[edge]</code></td>
+</tr>
+<tr>
+<td><code>./run_tests "Average of one value is that value"</code></td>
+<td>runs the test case with that exact name</td>
+</tr>
+<tr>
+<td><code>./run_tests "~[error]"</code></td>
+<td>runs everything except test cases tagged <code>[error]</code></td>
+</tr>
+<tr>
+<td><code>./run_tests -l</code></td>
+<td>lists the test cases and their tags without running them</td>
+</tr>
+<tr>
+<td><code>./run_tests -s</code></td>
+<td>also shows the assertions that passed</td>
+</tr>
+<tr>
+<td><code>./run_tests -a</code></td>
+<td>stops after the first failed assertion</td>
+</tr>
+</tbody>
+</table></div>
+<p>Listing the example suite prints:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>All available test cases:
+  Average of several values
+      [average]
+  Average of one value is that value
+      [average][edge]
+  Average of an empty vector is an error
+      [average][error]
+3 test cases</code></pre></div>
+<p>A few habits keep a suite readable:</p>
+<ul>
+<li>Name each test case for the behavior it checks, so a failure report reads like a broken requirement.</li>
+<li>Test one behavior per test case. Several assertions about that behavior are fine.</li>
+<li>Keep test cases independent. Any one must pass when run alone and in any order.</li>
+<li>Give tests tags that describe their purpose, such as <code>[edge]</code> and <code>[error]</code>.</li>
+</ul>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: setting up Catch2 wrongly</p>
+<p>Two files that both define <code>CATCH_CONFIG_MAIN</code> fail at link time with duplicate symbol errors, and no file defining it fails with undefined symbols. Two test cases with the same name make the program stop at startup with <code>TEST_CASE( "..." ) already defined</code>.</p>
+</div>
+<section class="deck" data-deck="29.select-tag" aria-label="Check yourself"></section>
+<h2 id="tests-that-catch-bugs">Tests that catch bugs</h2>
+<p>A test suite is good when it passes on correct code and fails on wrong code. The first half is easy. The second half is the skill. For each assertion, ask which bug it would catch. If you cannot name one, the assertion is probably not earning its place:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">REQUIRE</span><span class="p">(</span><span class="n">Average</span><span class="p">({</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">})</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">Average</span><span class="p">({</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">}));</span><span class="w">   </span><span class="c1">// can never fail</span>
+<span class="n">REQUIRE</span><span class="p">(</span><span class="n">Average</span><span class="p">({</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">})</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mf">3.0</span><span class="p">);</span><span class="w">               </span><span class="c1">// fails on a wrong divisor or a wrong sum</span></code></pre></div>
+<p>Take the expected value from the specification, never by running the code and copying what it printed. Otherwise the test just records the bug.</p>
+<p>To check your suite, imagine plausible mistakes: an off-by-one boundary, a <code>&lt;</code> that should be <code>&lt;=</code>, a forgotten case, the wrong exception type. Ask whether some test would fail for each. You can even make the mistake on purpose and confirm that a test fails. The practice problems for this lesson automate that idea with the shape from the last lesson: your test function is handed the implementation to test, and it must return <code>true</code> for the correct version and <code>false</code> for each faulty one.</p>
+<p>Functions that modify their arguments need fresh data for every check, which is what a <code>SECTION</code> gives you. If you reuse one vector across checks, an earlier call can leave data behind that makes a later check pass or fail for the wrong reason. Test what the code does as seen from outside, its return values, its changes to arguments, and its exceptions, rather than how it does it internally.</p>
+<section class="deck" data-deck="29.catches-bug" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Catch2 is a testing framework. <code>#define CATCH_CONFIG_MAIN</code> before including <code>catch.hpp</code> in exactly one file makes it generate <code>main</code>.</li>
+<li><code>TEST_CASE("name", "[tag]")</code> defines a test case that registers itself. Names must be unique and should describe a behavior.</li>
+<li><code>REQUIRE</code> stops the test case (or section) on failure. <code>CHECK</code> records the failure and continues. Both come in <code>_FALSE</code> forms and in exception forms.</li>
+<li><code>REQUIRE_THROWS</code>, <code>REQUIRE_THROWS_AS(expr, type)</code>, <code>REQUIRE_THROWS_WITH(expr, message)</code>, and <code>REQUIRE_NOTHROW</code> test error paths. Test for the specific exception type the specification names.</li>
+<li>Write the comparison directly in the macro so the report shows both values. Avoid <code>&amp;&amp;</code> and <code>||</code> inside it. Use <code>Approx</code> for floating-point comparisons.</li>
+<li><code>SECTION</code>s share setup: the test case runs once per innermost section, from the top each time, so sections do not affect one another.</li>
+<li>Run subsets with a tag or name on the command line, and list tests with <code>-l</code>.</li>
+<li>Judge a suite by whether it passes on correct code and fails on each plausible bug: ask what mistake each assertion would catch, and take expected values from the specification.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="29.r-self-compare 29.r-and-inside 29.r-require-section 29.r-expected-source"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="29-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>What Does Catch2 Count?</h3>
+    <label class="solved"><input type="checkbox" data-solved="29-1"><span>Solved</span></label></header>
+  <div class="prose"><p>Each example gives a function and a Catch2 test case written against it. Work out which assertions run, which of those pass, and which fail. Then report the numbers Catch2 would print on its <code>assertions:</code> line.</p>
+<p>Remember what the macros do when they fail. <code>CHECK</code> records the failure and the test case keeps going. <code>REQUIRE</code> records the failure and stops the test case immediately, so the assertions after it never run and are not counted at all. An assertion that does not run is neither passed nor failed.</p>
+<p>Evaluate every function by hand, carefully. Both functions below contain a mistake, which is the reason some assertions fail.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><p>A function definition and a test case, as C++ source. The test case has no <code>SECTION</code>s, so it runs exactly once, from top to bottom.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>One line in the form <code>passed: P, failed: F</code>, where <code>P</code> is the number of assertions that ran and passed, and <code>F</code> is the number that ran and failed.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int ClampTo(int value, int low, int high) {
+  if (value &lt; low) {
+    return low;
+  }
+  return value;
+}
+
+TEST_CASE(&quot;clamp&quot;, &quot;[clamp]&quot;) {
+  CHECK(ClampTo(5, 0, 10) == 5);
+  CHECK(ClampTo(-3, 0, 10) == 0);
+  CHECK(ClampTo(15, 0, 10) == 10);
+  REQUIRE(ClampTo(10, 0, 10) == 10);
+  REQUIRE(ClampTo(11, 0, 10) == 10);
+  CHECK(ClampTo(0, 0, 10) == 0);
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>passed: 3, failed: 2</pre></div></div></div><div class="why"><p><code>ClampTo</code> never applies the upper bound, so it returns the value unchanged unless the value is below <code>low</code>. The first <code>CHECK</code> returns 5 and passes. The second returns <code>low</code>, which is 0, and passes. The third returns 15 where 10 is expected and fails, but it is a <code>CHECK</code>, so the test case continues. The first <code>REQUIRE</code> returns 10 and passes. The second <code>REQUIRE</code> returns 11 where 10 is expected and fails, which stops the test case, so the final <code>CHECK</code> never runs. That is 3 passed, 2 failed, and 1 not run.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>double Half(int n) {
+  return n / 2;
+}
+
+TEST_CASE(&quot;half&quot;, &quot;[half]&quot;) {
+  CHECK(Half(8) == 4.0);
+  CHECK_FALSE(Half(1) == 0.5);
+  CHECK(Half(7) == Approx(3.0));
+  REQUIRE_NOTHROW(Half(1));
+  REQUIRE(Half(7) == 3.5);
+  CHECK(Half(2) == 1.0);
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>passed: 4, failed: 1</pre></div></div></div><div class="why"><p><code>n / 2</code> is integer division, so <code>Half(8)</code> is 4.0, <code>Half(7)</code> is 3.0, <code>Half(1)</code> is 0.0, and <code>Half(2)</code> is 1.0. The first assertion passes. <code>Half(1) == 0.5</code> is false, so <code>CHECK_FALSE</code> passes. <code>Half(7)</code> is 3.0, which equals <code>Approx(3.0)</code>, so that passes. <code>Half</code> throws nothing, so <code>REQUIRE_NOTHROW</code> passes. <code>Half(7) == 3.5</code> is false, so the <code>REQUIRE</code> fails and ends the test case. The last <code>CHECK</code> never runs. That is 4 passed and 1 failed.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Every test case in the examples and in your own checking has no <code>SECTION</code>s, so it runs once.</li>
+<li>Count only assertions that actually run. Assertions after a failed <code>REQUIRE</code> are not counted.</li>
+<li>A failed <code>CHECK</code> does not stop anything, and a failed <code>CHECK_FALSE</code> behaves the same way.</li>
+<li><code>Approx(x)</code> with no margin accepts values equal to <code>x</code> within a very small tolerance. It is only used here on values that are exactly equal or clearly different.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Go through the assertions in order and write down the value each call returns before you decide pass or fail. Stop counting the moment a <code>REQUIRE</code> fails. Remember that <code>CHECK_FALSE(cond)</code> passes when <code>cond</code> is false.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Work through each assertion from top to bottom, evaluating the function by hand, and stop at the first failing <code>REQUIRE</code>.</p>
+<p><strong>Example 1.</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Assertion</th>
+<th>Value of the call</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CHECK(ClampTo(5, 0, 10) == 5)</code></td>
+<td>5</td>
+<td>pass</td>
+</tr>
+<tr>
+<td><code>CHECK(ClampTo(-3, 0, 10) == 0)</code></td>
+<td>0 (below <code>low</code>, so <code>low</code>)</td>
+<td>pass</td>
+</tr>
+<tr>
+<td><code>CHECK(ClampTo(15, 0, 10) == 10)</code></td>
+<td>15</td>
+<td>fail, continue</td>
+</tr>
+<tr>
+<td><code>REQUIRE(ClampTo(10, 0, 10) == 10)</code></td>
+<td>10</td>
+<td>pass</td>
+</tr>
+<tr>
+<td><code>REQUIRE(ClampTo(11, 0, 10) == 10)</code></td>
+<td>11</td>
+<td>fail, stop</td>
+</tr>
+<tr>
+<td><code>CHECK(ClampTo(0, 0, 10) == 0)</code></td>
+<td>not run</td>
+<td>not counted</td>
+</tr>
+</tbody>
+</table></div>
+<p>Answer: <code>passed: 3, failed: 2</code>.</p>
+<p><strong>Example 2.</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Assertion</th>
+<th>Value of the call</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CHECK(Half(8) == 4.0)</code></td>
+<td>4.0</td>
+<td>pass</td>
+</tr>
+<tr>
+<td><code>CHECK_FALSE(Half(1) == 0.5)</code></td>
+<td><code>0.0 == 0.5</code> is false</td>
+<td>pass</td>
+</tr>
+<tr>
+<td><code>CHECK(Half(7) == Approx(3.0))</code></td>
+<td>3.0</td>
+<td>pass</td>
+</tr>
+<tr>
+<td><code>REQUIRE_NOTHROW(Half(1))</code></td>
+<td>nothing thrown</td>
+<td>pass</td>
+</tr>
+<tr>
+<td><code>REQUIRE(Half(7) == 3.5)</code></td>
+<td>3.0</td>
+<td>fail, stop</td>
+</tr>
+<tr>
+<td><code>CHECK(Half(2) == 1.0)</code></td>
+<td>not run</td>
+<td>not counted</td>
+</tr>
+</tbody>
+</table></div>
+<p>Answer: <code>passed: 4, failed: 1</code>.</p>
+<p>The subtle part in both is the final line. A failed <code>REQUIRE</code> ends the test case, so the assertion after it contributes nothing, even though it would have passed.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="29-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Test the Percentage Function</h3>
+    <label class="solved"><input type="checkbox" data-solved="29-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A function computes what percentage <code>part</code> is of <code>whole</code>. Its specification, checked in this order:</p>
+<ol>
+<li>If <code>whole &lt;= 0</code>, throw <code>std::invalid_argument</code> with the message <code>"whole must be positive"</code>.</li>
+<li>Otherwise, if <code>part &lt; 0</code> or <code>part &gt; whole</code>, throw <code>std::out_of_range</code> with the message <code>"part must be between 0 and whole"</code>.</li>
+<li>Otherwise return <code>100.0 * part / whole</code>.</li>
+</ol>
+<p>You are writing the tests, not the function. Catch2 is not available here, so write the checks in plain C++ the way you would write them with <code>REQUIRE</code>, <code>REQUIRE_THROWS_AS</code>, <code>REQUIRE_THROWS_WITH</code>, and <code>Approx</code>. The function under test is passed in as a parameter, so your test function can be run against a correct version and against several faulty ones:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="k">using</span><span class="w"> </span><span class="n">PercentageFn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="p">)(</span><span class="kt">int</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="p">);</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">PercentageTestsPass</span><span class="p">(</span><span class="n">PercentageFn</span><span class="w"> </span><span class="n">percentage</span><span class="p">);</span></code></pre></div>
+<p>Return <code>true</code> if the version behaves according to the specification on every check you make, and <code>false</code> if any check fails. Your function has to return <code>true</code> for the correct version and <code>false</code> for each of seven faulty versions. Each faulty version differs from the correct one in exactly one way: a wrong result, a wrong exception type, a wrong message, a wrong boundary, or checks made in the wrong order.</p>
+<p>Compare returned values with a tolerance, not with <code>==</code>, as you would with <code>Approx</code>. A faulty version might throw where it should return a value, or the other way around. Either must make your function return <code>false</code> instead of letting an exception escape.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>percentage</code>: the version of the function to test. The examples use versions named <code>PercentageCorrect</code>, <code>PercentageFraction</code>, and so on; the driver defines them.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return <code>true</code> if every check passed, <code>false</code> otherwise. The examples print the returned value.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>PercentageTestsPass(PercentageCorrect);   // a correct version
+PercentageTestsPass(PercentageFraction);  // returns part / whole, a fraction between 0 and 1</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>true
+false</pre></div></div></div><div class="why"><p>The correct version passes every check. The faulty version computes <code>1.0 * part / whole</code>, so <code>1</code> of <code>4</code> comes out as <code>0.25</code> instead of <code>25</code>, which any check of a returned value reveals.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>PercentageTestsPass(PercentageWrongType);  // throws std::invalid_argument for a bad part
+PercentageTestsPass(PercentageZeroWhole);  // accepts whole == 0</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>false
+false</pre></div></div></div><div class="why"><p>Both faulty versions are wrong only on error paths. The first throws the wrong exception type for <code>part &gt; whole</code>, and the second lets <code>whole == 0</code> through instead of rejecting it. A suite that checks only returned values passes both.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The version passed in always returns a <code>double</code> or throws <code>std::invalid_argument</code> or <code>std::out_of_range</code>. Nothing else is thrown.</li>
+<li>Call <code>percentage</code> only with <code>part</code> and <code>whole</code> between -1000 and 1000.</li>
+<li>Do not print anything, and do not keep state between calls to <code>PercentageTestsPass</code>.</li>
+<li><code>std::invalid_argument</code> and <code>std::out_of_range</code> are different types. Do not catch both as the same type, or you cannot tell them apart.</li>
+</ul></div>
+  <div class="vs" data-vs="29-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Use two small helpers. One calls the function inside <code>try</code> and returns the text <code>"&lt;exception type&gt;: &lt;message&gt;"</code> if it throws, or an empty string if it does not. The other returns whether the function returns a value close to an expected one, and <code>false</code> if it throws. Then choose inputs for each rule: ordinary values, both ends of the valid range, each error with its exact type and message, and an input that breaks two rules at once to check the order.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cmath&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">using</span><span class="w"> </span><span class="n">PercentageFn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="p">)(</span><span class="kt">int</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="p">);</span>
+
+<span class="c1">// "" if the call returns normally, otherwise "&lt;type&gt;: &lt;message&gt;".</span>
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">ThrownBy</span><span class="p">(</span><span class="n">PercentageFn</span><span class="w"> </span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">part</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">whole</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">percentage</span><span class="p">(</span><span class="n">part</span><span class="p">,</span><span class="w"> </span><span class="n">whole</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="s">"invalid_argument: "</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">();</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="s">"out_of_range: "</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">();</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(...)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="s">"other"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="s">""</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">ReturnsNear</span><span class="p">(</span><span class="n">PercentageFn</span><span class="w"> </span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">part</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">whole</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">expected</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">fabs</span><span class="p">(</span><span class="n">percentage</span><span class="p">(</span><span class="n">part</span><span class="p">,</span><span class="w"> </span><span class="n">whole</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">expected</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mf">1e-9</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(...)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">PercentageTestsPass</span><span class="p">(</span><span class="n">PercentageFn</span><span class="w"> </span><span class="n">percentage</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">ReturnsNear</span><span class="p">(</span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mf">25.0</span><span class="p">)</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="o">!</span><span class="n">ReturnsNear</span><span class="p">(</span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mf">100.0</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">3.0</span><span class="p">)</span><span class="w"> </span><span class="o">||</span>
+<span class="w">      </span><span class="o">!</span><span class="n">ReturnsNear</span><span class="p">(</span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">)</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="o">!</span><span class="n">ReturnsNear</span><span class="p">(</span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mf">100.0</span><span class="p">)</span><span class="w"> </span><span class="o">||</span>
+<span class="w">      </span><span class="o">!</span><span class="n">ReturnsNear</span><span class="p">(</span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">,</span><span class="w"> </span><span class="mf">37.5</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">kWhole</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"invalid_argument: whole must be positive"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">kPart</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"out_of_range: part must be between 0 and whole"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">ThrownBy</span><span class="p">(</span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">kWhole</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">ThrownBy</span><span class="p">(</span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">kWhole</span><span class="w"> </span><span class="o">&amp;&amp;</span>
+<span class="w">         </span><span class="n">ThrownBy</span><span class="p">(</span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">-5</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">kWhole</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">ThrownBy</span><span class="p">(</span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="mi">6</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">kPart</span><span class="w"> </span><span class="o">&amp;&amp;</span>
+<span class="w">         </span><span class="n">ThrownBy</span><span class="p">(</span><span class="n">percentage</span><span class="p">,</span><span class="w"> </span><span class="mi">-1</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">kPart</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The value checks cover an ordinary fraction, a repeating decimal (compared with a tolerance, like <code>Approx</code>), the lowest valid part (0), the highest (<code>part == whole</code>), and a result with a fractional part. They catch the faulty versions that return a fraction, divide as integers, or reject <code>part == whole</code>.</p>
+<p>The error checks compare the exception type and message together, like <code>REQUIRE_THROWS_AS</code> plus <code>REQUIRE_THROWS_WITH</code>, which catches a wrong type or a typo in a message. <code>(0, 0)</code> has <code>whole</code> exactly on its boundary, so it catches a version that rejects only negative wholes. <code>(1, 0)</code> and <code>(1, -5)</code> break both rules at once, because <code>part &gt; whole</code> as well as <code>whole &lt;= 0</code>; the specification says <code>whole</code> is checked first, so a version that checks <code>part</code> first reports the wrong exception.</p>
+<p>In Catch2 the same checks would read <code>REQUIRE(Percentage(1, 3) == Approx(100.0 / 3.0))</code> and <code>REQUIRE_THROWS_AS(Percentage(6, 5), std::out_of_range)</code>.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="29-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Trace the Sections</h3>
+    <label class="solved"><input type="checkbox" data-solved="29-3"><span>Solved</span></label></header>
+  <div class="prose"><p>Each example is a Catch2 test case that uses <code>SECTION</code>s and prints with <code>std::cout</code>. Catch2 runs a test case once for each innermost section, starting at the top every time and entering only one section at each level on each pass. Work out exactly what the program prints, in order.</p>
+<p>Only count the lines that the test case itself prints with <code>std::cout</code>. Ignore the failure report that Catch2 writes when an assertion fails.</p>
+<p>Rules to apply:</p>
+<ul>
+<li>Code outside the sections, before or after them, runs again on every pass.</li>
+<li>On each pass, the first section at each level that has not finished yet is entered, and the other sections at that level are skipped for that pass.</li>
+<li>Variables are created fresh on every pass, so a change made in one pass is gone in the next.</li>
+<li>If a <code>REQUIRE</code> fails, the rest of that pass is skipped, including any code after the section that would have run. The section counts as finished, and Catch2 still goes on to run the sections that have not run yet.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><p>A Catch2 test case written in C++, with <code>SECTION</code>s that may be nested.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The lines the test case prints, in the order they are printed, one per line, across all passes.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>TEST_CASE(&quot;queue of tasks&quot;, &quot;[tasks]&quot;) {
+  std::vector&lt;std::string&gt; tasks = {&quot;write&quot;, &quot;test&quot;};
+  std::cout &lt;&lt; &quot;setup: &quot; &lt;&lt; tasks.size() &lt;&lt; &quot;\n&quot;;
+
+  SECTION(&quot;add a task&quot;) {
+    tasks.push_back(&quot;ship&quot;);
+    std::cout &lt;&lt; &quot;added: &quot; &lt;&lt; tasks.size() &lt;&lt; &quot;\n&quot;;
+  }
+  SECTION(&quot;remove a task&quot;) {
+    tasks.pop_back();
+    std::cout &lt;&lt; &quot;removed: &quot; &lt;&lt; tasks.size() &lt;&lt; &quot;\n&quot;;
+  }
+  std::cout &lt;&lt; &quot;done\n&quot;;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>setup: 2
+added: 3
+done
+setup: 2
+removed: 1
+done</pre></div></div></div><div class="why"><p>There are two sections, so there are two passes. On the first pass <code>setup: 2</code> prints, the first section runs and prints <code>added: 3</code>, the second section is skipped, and <code>done</code> prints. On the second pass <code>tasks</code> is created again with two elements, so <code>setup: 2</code> prints again, the first section is already finished and is skipped, the second runs and prints <code>removed: 1</code>, and <code>done</code> prints.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>TEST_CASE(&quot;numbers&quot;, &quot;[numbers]&quot;) {
+  int total = 10;
+  std::cout &lt;&lt; &quot;start &quot; &lt;&lt; total &lt;&lt; &quot;\n&quot;;
+
+  SECTION(&quot;double&quot;) {
+    total *= 2;
+    std::cout &lt;&lt; &quot;double &quot; &lt;&lt; total &lt;&lt; &quot;\n&quot;;
+    SECTION(&quot;then add&quot;) {
+      total += 1;
+      std::cout &lt;&lt; &quot;add &quot; &lt;&lt; total &lt;&lt; &quot;\n&quot;;
+      REQUIRE(total == 20);
+      std::cout &lt;&lt; &quot;after require\n&quot;;
+    }
+    SECTION(&quot;then subtract&quot;) {
+      total -= 1;
+      std::cout &lt;&lt; &quot;subtract &quot; &lt;&lt; total &lt;&lt; &quot;\n&quot;;
+    }
+  }
+  SECTION(&quot;reset&quot;) {
+    total = 0;
+    std::cout &lt;&lt; &quot;reset &quot; &lt;&lt; total &lt;&lt; &quot;\n&quot;;
+  }
+  std::cout &lt;&lt; &quot;end\n&quot;;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>start 10
+double 20
+add 21
+start 10
+double 20
+subtract 19
+end
+start 10
+reset 0
+end</pre></div></div></div><div class="why"><p>There are three innermost sections, so there are three passes. Pass 1 enters <code>double</code> and then <code>then add</code>. After <code>add 21</code> the <code>REQUIRE(total == 20)</code> fails because <code>total</code> is 21. That ends the pass, so neither <code>after require</code> nor <code>end</code> prints. Pass 2 enters <code>double</code> again, skips <code>then add</code> because it has finished, and runs <code>then subtract</code> on a fresh <code>total</code> of 10 doubled to 20, giving <code>subtract 19</code>; then <code>end</code> prints. Pass 3 enters <code>reset</code> and prints <code>reset 0</code> and <code>end</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The examples use only the macros and rules described above.</li>
+<li>Every test case has at least one section and finishes after one pass per innermost section.</li>
+<li>A failing <code>REQUIRE</code> does not stop the other sections from running.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Write down the list of innermost sections in order. Each one is one pass. For each pass, list the sections that contain it, then replay the code from the top: print the outside lines, enter only the sections on this pass's path, and skip the rest. Reset every variable at the start of each pass.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Count the passes first. In Example 1 the innermost sections are <code>add a task</code> and <code>remove a task</code>. In Example 2 they are <code>then add</code>, <code>then subtract</code>, and <code>reset</code>. Replay the test case from the top once per innermost section.</p>
+<p><strong>Example 1</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Pass</th>
+<th>Section entered</th>
+<th>Printed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>add a task</code></td>
+<td><code>setup: 2</code>, <code>added: 3</code>, <code>done</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>remove a task</code></td>
+<td><code>setup: 2</code>, <code>removed: 1</code>, <code>done</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Example 2</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Pass</th>
+<th>Path entered</th>
+<th>Printed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>double</code>, then <code>then add</code></td>
+<td><code>start 10</code>, <code>double 20</code>, <code>add 21</code>, then the <code>REQUIRE</code> fails and the pass ends</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>double</code>, then <code>then subtract</code></td>
+<td><code>start 10</code>, <code>double 20</code>, <code>subtract 19</code>, <code>end</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>reset</code></td>
+<td><code>start 10</code>, <code>reset 0</code>, <code>end</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Two things trip people up. First, <code>total</code> is rebuilt at the top of every pass, so the <code>+= 1</code> from pass 1 never affects pass 2. Second, the failing <code>REQUIRE</code> in pass 1 abandons only that pass: it does not skip <code>then subtract</code> or <code>reset</code>, which still run in later passes.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="29-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Test the Remover</h3>
+    <label class="solved"><input type="checkbox" data-solved="29-4"><span>Solved</span></label></header>
+  <div class="prose"><p><code>RemoveAll</code> deletes every element equal to <code>target</code> from a vector, in place, and keeps the remaining elements in their original order:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">RemoveAll</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">target</span><span class="p">);</span></code></pre></div>
+<p>For example, removing <code>2</code> from <code>{1, 2, 3, 2, 4}</code> leaves <code>{1, 3, 4}</code>. If <code>target</code> is not present the vector is unchanged. An empty vector stays empty.</p>
+<p>You are writing the tests, not the function. The function under test is passed in as a parameter, so your test function can run against a correct version and against several faulty ones. Because <code>RemoveAll</code> changes its argument, every check needs its <strong>own fresh vector</strong>, just as every <code>SECTION</code> in Catch2 starts from fresh setup:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">using</span><span class="w"> </span><span class="n">RemoveAllFn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kt">void</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="p">)(</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="p">);</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">RemoveAllTestsPass</span><span class="p">(</span><span class="n">RemoveAllFn</span><span class="w"> </span><span class="n">remove_all</span><span class="p">);</span></code></pre></div>
+<p>Return <code>true</code> if the version behaves according to the specification on every check you make, and <code>false</code> if any check fails. It must return <code>true</code> for the correct version and <code>false</code> for each of six faulty versions. Each faulty version has exactly one mistake of the kind that really occurs when people write this loop. You cannot see them. Think about how deleting from a vector while looping over it goes wrong, and about the structural end cases from the lesson on testing: empty, one element, first element, last element, adjacent duplicates, and a target that is not there.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>remove_all</code>: the version of the function to test. The examples use versions named <code>RemoveAllCorrect</code>, <code>RemoveAllFirstOnly</code>, and so on; the driver defines them.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return <code>true</code> if every check passed, <code>false</code> otherwise. The examples print the returned value.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>RemoveAllTestsPass(RemoveAllCorrect);    // a correct version
+RemoveAllTestsPass(RemoveAllFirstOnly);  // removes only the first match</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>true
+false</pre></div></div></div><div class="why"><p>The correct version passes every check. The faulty version stops after deleting the first match, so any input where the target appears twice leaves one behind.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>RemoveAllTestsPass(RemoveAllSkipsNeighbor);        // deleting shifts the next element past the loop
+RemoveAllTestsPass(RemoveAllIgnoresSingleElement); // does nothing for a one-element vector</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>false
+false</pre></div></div></div><div class="why"><p>Both faulty versions pass a test with an ordinary vector such as <code>{1, 2, 3, 2, 4}</code>. The first fails only when the target occurs twice in a row, because the element that slides into the deleted position is never examined. The second fails only for a vector of exactly one element.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The version passed in never crashes and never reads out of bounds, for any vector of up to 20 elements.</li>
+<li>Create a new vector for every check. Do not reuse a vector that a previous call may have changed.</li>
+<li>Do not print anything, and do not keep state between calls to <code>RemoveAllTestsPass</code>.</li>
+<li>Compare whole vectors with <code>==</code>. Comparing only the sizes is not enough to catch a version that reorders elements.</li>
+</ul></div>
+  <div class="vs" data-vs="29-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Write each check as: build the input vector, call the function, compare the whole vector with the expected one. Make a short list of inputs, one for each way the loop can go wrong: target appears twice in a row, target is the last element, target is the first element and order matters, target lies between smaller and larger values, vector has one element, vector is empty, target is absent.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">using</span><span class="w"> </span><span class="n">RemoveAllFn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kt">void</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="p">)(</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="p">);</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">RemoveCase</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">input</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">target</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">expected</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">RemoveAllTestsPass</span><span class="p">(</span><span class="n">RemoveAllFn</span><span class="w"> </span><span class="n">remove_all</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">RemoveCase</span><span class="o">&gt;</span><span class="w"> </span><span class="n">cases</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="p">{{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">},</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">}},</span><span class="w">  </span><span class="c1">// two separate matches</span>
+<span class="w">      </span><span class="p">{{</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">},</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="p">{}},</span><span class="w">               </span><span class="c1">// adjacent matches, everything removed</span>
+<span class="w">      </span><span class="p">{{</span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mi">6</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">},</span><span class="w"> </span><span class="mi">7</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mi">6</span><span class="p">}},</span><span class="w">           </span><span class="c1">// match at the last position</span>
+<span class="w">      </span><span class="p">{{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">},</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">}},</span><span class="w">     </span><span class="c1">// match at the first position, order must hold</span>
+<span class="w">      </span><span class="p">{{</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mi">9</span><span class="p">},</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">9</span><span class="p">}},</span><span class="w">           </span><span class="c1">// smaller and larger values must stay</span>
+<span class="w">      </span><span class="p">{{</span><span class="mi">4</span><span class="p">},</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="p">{}},</span><span class="w">                     </span><span class="c1">// single element</span>
+<span class="w">      </span><span class="p">{{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">},</span><span class="w"> </span><span class="mi">9</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">}},</span><span class="w">        </span><span class="c1">// target absent</span>
+<span class="w">      </span><span class="p">{{},</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="p">{}},</span><span class="w">                      </span><span class="c1">// empty vector</span>
+<span class="w">  </span><span class="p">};</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">RemoveCase</span><span class="o">&amp;</span><span class="w"> </span><span class="n">test</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">cases</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">values</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">test</span><span class="p">.</span><span class="n">input</span><span class="p">;</span>
+<span class="w">    </span><span class="n">remove_all</span><span class="p">(</span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="n">test</span><span class="p">.</span><span class="n">target</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">values</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">test</span><span class="p">.</span><span class="n">expected</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Each case is aimed at one family of mistakes. <code>{2, 2, 2}</code> catches the loop that erases an element and then moves on, skipping the neighbor that slid into its place, and also a version that never looks at the last element. <code>{5, 6, 7}</code> catches a version that never examines the last position. <code>{1, 2, 3, 4}</code> catches removal by swapping with the last element, which is fast but changes the order. <code>{3, 5, 9}</code> catches a comparison written as <code>&lt;=</code> instead of <code>==</code>, which would also delete the smaller values. <code>{4}</code> catches an early return for short vectors. The first case catches versions that remove only the first match. Every case copies <code>test.input</code> into a new <code>values</code>, so one call cannot affect the next.</p>
+<p>In Catch2 you would put the setup at the top of the test case and each check in its own <code>SECTION</code>, so each check starts from fresh data.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="29-testing-and-debugging.html"><span>Previous</span><strong>Testing and debugging</strong></a><a class="next" href="31-test-driven-development-tdd.html"><span>Next lesson</span><strong>Test-driven development (TDD)</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/29.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

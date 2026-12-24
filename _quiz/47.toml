@@ -1,0 +1,495 @@
+[[mcq]]
+id = "array-member-copy"
+after = "Copies you already make"
+ask = '''What does this print?'''
+code = '''
+struct Fixed {
+  int a[2];
+};
+
+struct View {
+  int* a;
+};
+
+int main() {
+  Fixed f{{1, 2}};
+  Fixed g = f;
+  g.a[0] = 9;
+  int raw[2] = {1, 2};
+  View v{raw};
+  View w = v;
+  w.a[0] = 9;
+  std::cout << f.a[0] << " " << v.a[0];
+}
+'''
+verify = "output"
+right = ['''`1 9`''', '''An array member is part of the object, so its elements are copied. A pointer member holds only an address, and copying it shares the elements.''']
+wrong = [
+  ['''`1 1`''', '''This assumes copying `View` also copies what its pointer refers to. Only the address is copied.'''],
+  ['''`9 9`''', '''`Fixed` holds its two `int`s inside itself, so `g` has its own pair.'''],
+  ['''`9 1`''', '''The two cases are reversed: the array member is duplicated and the pointer member is shared.'''],
+]
+
+[[mcq]]
+id = "count-copies"
+after = "Initialization versus assignment"
+ask = '''What does this print?'''
+code = '''
+struct T {
+  T() = default;
+  T(const T&) { std::cout << 'c'; }
+  T& operator=(const T&) {
+    std::cout << '=';
+    return *this;
+  }
+};
+
+void F(T) {}
+void G(const T&) {}
+
+int main() {
+  T a;
+  T b = a;
+  F(b);
+  G(a);
+  b = a;
+}
+'''
+verify = "output"
+right = ['''`cc=`''', '''`T b = a;` creates `b`, and passing to `F` creates its parameter: two copy constructions. `G` binds a reference, and `b = a;` assigns to an existing object.''']
+wrong = [
+  ['''`=c=`''', '''The `=` in `T b = a;` is initialization, not assignment, because `b` is new.'''],
+  ['''`ccc=`''', '''A `const T&` parameter is another name for `a`. Calling `G` copies nothing.'''],
+  ['''`c=`''', '''The by-value parameter of `F` is also a new object made from an existing one.'''],
+]
+
+[[mcq]]
+id = "what-is-shared"
+after = "The default copy is memberwise"
+ask = '''What does this print?'''
+code = '''
+struct Item {
+  int* stock;
+  int price;
+};
+
+int main() {
+  Item a{new int{1}, 5};
+  Item b = a;
+  *b.stock = 2;
+  b.price = 6;
+  std::cout << *a.stock << " " << a.price;
+  delete a.stock;
+}
+'''
+verify = "output"
+right = ['''`2 5`''', '''Both members are copied. `price` is a value, so the copies are independent. `stock` is an address, so both lead to one `int`.''']
+wrong = [
+  ['''`1 5`''', '''This would be a deep copy. The compiler never allocates a second `int` for you.'''],
+  ['''`2 6`''', '''This treats `b` as another name for `a`. It is a separate object with its own `price`.'''],
+  ['''`1 6`''', '''This has it backwards: the value member is independent and the pointed-to `int` is shared.'''],
+]
+
+[[mcq]]
+id = "repoint-copy"
+after = "The default copy is memberwise"
+ask = '''What does this print?'''
+code = '''
+struct Item {
+  int* stock;
+};
+
+int main() {
+  Item a{new int{1}};
+  Item b = a;
+  b.stock = new int{7};
+  *b.stock += 1;
+  std::cout << *a.stock << " " << *b.stock;
+  delete a.stock;
+  delete b.stock;
+}
+'''
+verify = "output"
+right = ['''`1 8`''', '''Sharing lasts only while both pointers hold the same address. Giving `b.stock` a new address changes `b`'s member and leaves `a`'s alone.''']
+wrong = [
+  ['''`8 8`''', '''A copy is not a permanent link. After the reassignment the two pointers refer to different `int`s.'''],
+  ['''`7 8`''', '''This lets the assignment to `b.stock` write into the shared `int`. It changes the pointer, not the pointee.'''],
+  ['''`2 8`''', '''The `+= 1` acts on the object `b` points to now, which `a` does not share.'''],
+]
+
+[[mcq]]
+id = "copy-dies-first"
+after = "When sharing breaks"
+ask = '''Why is the last line undefined behavior?'''
+code = '''
+struct Buf {
+  int* data;
+  ~Buf() { delete[] data; }
+};
+
+int main() {
+  Buf a{new int[2]{1, 2}};
+  {
+    Buf b = a;
+  }
+  std::cout << a.data[0];
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''`b`'s destructor freed the shared array''', '''`b` got a copy of the address. When its block ended it ran `delete[]` on it, leaving `a.data` dangling.''']
+wrong = [
+  ['''`a` was emptied by being copied''', '''Copying only reads the source. `a.data` holds the same address as before.'''],
+  ['''`b` was never given its own size''', '''The struct has no size, and reading index 0 would be fine if the array still existed.'''],
+  ['''`a.data` is destroyed with the block''', '''`a` lives until the end of `main`. Only `b` belongs to the inner block.'''],
+]
+
+[[mcq]]
+id = "no-guard"
+after = "Deep copy"
+ask = '''`CopyFrom` has no self-check. What happens on `a.CopyFrom(a)`?'''
+code = '''
+struct Buf {
+  int* data = new int[2]{4, 5};
+  int size = 2;
+
+  void CopyFrom(const Buf& other) {
+    delete[] data;
+    size = other.size;
+    data = new int[size];
+    for (int i = 0; i < size; ++i) {
+      data[i] = other.data[i];
+    }
+  }
+};
+
+int main() {
+  Buf a;
+  a.CopyFrom(a);
+  std::cout << a.data[0];
+  delete[] a.data;
+}
+'''
+verify = "compiles"
+right = ['''The old values are destroyed''', '''`other` is `a` itself. The array is released, then a new uninitialized one is allocated and "copied" from itself, so 4 and 5 are gone.''']
+wrong = [
+  ['''Nothing changes in `a`''', '''Without the check every step still runs, and the first one releases the data that was to be copied.'''],
+  ['''The array is leaked''', '''`delete[] data;` releases the old block before the new one is allocated.'''],
+  ['''The array is freed twice''', '''The second `delete[]`, at the end of `main`, releases the new block, a different one.'''],
+]
+
+[[mcq]]
+id = "skip-release"
+after = "Deep copy"
+ask = '''This copy works, but something is wrong. What?'''
+code = '''
+struct Buf {
+  int* data = new int[2]{};
+
+  void CopyFrom(const Buf& other) {
+    data = new int[2]{other.data[0], other.data[1]};
+  }
+  ~Buf() { delete[] data; }
+};
+
+int main() {
+  Buf a;
+  Buf b;
+  b.CopyFrom(a);
+}
+'''
+verify = "leak"
+right = ['''`b`'s first array is leaked''', '''`data` is overwritten while it still owns a block. The old array must be released before the new address is stored.''']
+wrong = [
+  ['''Both objects share one array''', '''`new` makes a separate array and only the values are copied into it.'''],
+  ['''`a`'s array is freed twice''', '''`b.data` never holds `a`'s address, so each destructor frees its own block.'''],
+  ['''`b` cannot read `a.data`''', '''Members of another object of the same type are accessible inside the member function.'''],
+]
+
+[[mcq]]
+id = "rows-shared"
+after = "Deep means every level"
+ask = '''What does this print?'''
+code = '''
+int** a = new int*[1]{new int[1]{3}};
+int** b = new int*[1];
+b[0] = a[0];
+b[0][0] = 8;
+std::cout << a[0][0] << " " << (a == b);
+delete[] a[0];
+delete[] a;
+delete[] b;
+'''
+verify = "output"
+right = ['''`8 0`''', '''The outer arrays are different blocks, so `a == b` is false. But `b[0]` holds the same row address as `a[0]`, so the cells are shared.''']
+wrong = [
+  ['''`3 0`''', '''A new outer array is only half a copy. The row itself needs its own `new`.'''],
+  ['''`8 1`''', '''The row is shared, but `a` and `b` point to two separate outer arrays.'''],
+  ['''`3 1`''', '''`b` came from its own `new`, and writing through it reaches the shared row.'''],
+]
+
+[[mcq]]
+id = "old-row-count"
+after = "Deep means every level"
+ask = '''Replacing a 3-row grid with a 1-row one leaks here. Which two rows are lost, and why?'''
+code = '''
+int main() {
+  int rows = 3;
+  int** g = new int*[rows]{new int{1}, new int{2}, new int{3}};
+  rows = 1;                       // the new size is taken first
+  for (int r = 0; r < rows; ++r) {
+    delete g[r];
+  }
+  delete[] g;
+}
+'''
+verify = "leak"
+right = ['''Rows 1 and 2: the loop uses the new count''', '''The old rows must be freed while `rows` still describes them. Release first, then take the new size.''']
+wrong = [
+  ['''Rows 0 and 1: `delete[] g` runs too soon''', '''`delete[] g` comes after the loop. Row 0 was released by the loop.'''],
+  ['''Rows 1 and 2: each needs `delete[]` here''', '''Each row is a single `int` from `new`, so `delete` is the matching form.'''],
+  ['''Rows 0 and 2: only row 1 was ever visited''', '''The loop starts at `r = 0`, so the one row it visits is row 0.'''],
+]
+
+[[mcq]]
+id = "view-destructor"
+after = "Sharing on purpose"
+ask = '''`Peek` is a view of data that someone else owns. Which destructor completes it so the program prints `5`?'''
+code = '''
+struct Peek {
+  int* data;
+  ____
+};
+
+int main() {
+  int* owned = new int[1]{5};
+  {
+    Peek p{owned};
+  }
+  std::cout << owned[0];
+  delete[] owned;
+}
+'''
+verify = "fill"
+prints = "5"
+right = ['''`~Peek() {}`''', '''A view never releases what it points to. The owner does that, once.''']
+wrong = [
+  ['''`~Peek() { delete[] data; }`''', '''This makes the view behave like an owner: the array is gone while `main` still uses it.'''],
+  ['''`~Peek() { delete data; }`''', '''Changing the form does not help. The view should not release the block at all.'''],
+  ['''`~Peek() { *data = 0; }`''', '''This writes to the owner's data as the view dies, so `main` no longer sees 5.'''],
+]
+
+[[type]]
+id = "which-function"
+after = "Initialization versus assignment"
+ask = '''`b` does not exist yet. Which special function does this line call? Answer in two words.'''
+code = '''
+Matrix b = a;
+'''
+lang = "text"
+answers = ["copy constructor", "the copy constructor", "copy ctor"]
+why = '''The line creates `b`, so it is initialization, even though it is written with `=`.'''
+
+[[code]]
+id = "stop-the-copy"
+after = "When sharing breaks"
+title = "Stop an unwanted copy"
+kind = "function"
+prompt = '''
+`Total` only reads the buffer, yet calling it destroys the caller's array. Change `Total` so that no copy is made and the caller's data cannot be modified.
+'''
+given = '''
+struct Buf {
+  int* data;
+  int size;
+  ~Buf() { delete[] data; }
+};
+'''
+starter = '''
+int Total(Buf buf) {
+  int sum = 0;
+  for (int i = 0; i < buf.size; ++i) {
+    sum += buf.data[i];
+  }
+  return sum;
+}
+'''
+solution = '''
+int Total(const Buf& buf) {
+  int sum = 0;
+  for (int i = 0; i < buf.size; ++i) {
+    sum += buf.data[i];
+  }
+  return sum;
+}
+'''
+hint = '''The body is fine. Look at how the parameter receives the argument.'''
+takeaway = '''Pass an owning object by `const&` when a function only reads it; by value it copies the pointer and then destroys the copy.'''
+[[code.tests]]
+run = '''Buf b{new int[3]{1, 2, 3}, 3};
+std::cout << Total(b) << " ";
+std::cout << b.data[2];'''
+expect = "6 3"
+[[code.tests]]
+run = '''Buf b{new int[2]{4, 4}, 2};
+std::cout << Total(b) + Total(b);'''
+expect = "16"
+
+[[code]]
+id = "copy-jagged"
+after = "Deep means every level"
+title = "Deep copy a jagged grid"
+kind = "function"
+prompt = '''
+Return a deep copy of a jagged grid: `rows` rows, where row `r` holds `lengths[r]` values. The copy must share nothing with the source.
+'''
+given = '''
+void Free(int** g, int rows) {
+  for (int r = 0; r < rows; ++r) {
+    delete[] g[r];
+  }
+  delete[] g;
+}
+'''
+starter = '''
+int** CopyJagged(int** src, const int* lengths, int rows) {
+  int** copy = new int*[rows];
+  for (int r = 0; r < rows; ++r) {
+    copy[r] = src[r];
+  }
+  return copy;
+}
+'''
+solution = '''
+int** CopyJagged(int** src, const int* lengths, int rows) {
+  int** copy = new int*[rows];
+  for (int r = 0; r < rows; ++r) {
+    copy[r] = new int[lengths[r]];
+    for (int c = 0; c < lengths[r]; ++c) {
+      copy[r][c] = src[r][c];
+    }
+  }
+  return copy;
+}
+'''
+hint = '''Every row needs its own `new`, sized by that row's length.'''
+takeaway = '''For every `new` the original made, the copy needs a `new` of its own.'''
+leaks = true
+[[code.tests]]
+run = '''int len[2] = {1, 3};
+int** a = new int*[2]{new int[1]{5}, new int[3]{1, 2, 3}};
+int** b = CopyJagged(a, len, 2);
+b[1][2] = 9;
+std::cout << a[1][2] << " " << b[1][2] << " " << b[0][0];
+Free(a, 2);
+Free(b, 2);'''
+expect = "3 9 5"
+[[code.tests]]
+run = '''int len[1] = {2};
+int** a = new int*[1]{new int[2]{7, 8}};
+int** b = CopyJagged(a, len, 1);
+Free(a, 1);
+std::cout << b[0][0] << b[0][1];
+Free(b, 1);'''
+expect = "78"
+
+# ---- recall
+
+[[mcq]]
+id = "r-mixed-members"
+recall = true
+ask = '''After `Card b = a;` with the default copy, which member do the two objects share?'''
+code = '''
+struct Card {
+  std::string owner;
+  std::vector<int> visits;
+  int* points;
+  int level;
+};
+'''
+verify = "compiles"
+right = ['''What `points` refers to''', '''A raw pointer is copied as an address. Every other member here copies its own contents.''']
+wrong = [
+  ['''The elements of `visits`''', '''`std::vector` has a copy constructor that duplicates the elements.'''],
+  ['''The characters of `owner`''', '''`std::string` copies its characters, so each card has its own.'''],
+  ['''The value of `level`''', '''An `int` is copied by value. Changing one `level` leaves the other alone.'''],
+]
+
+[[mcq]]
+id = "r-loop-copies-pointer"
+recall = true
+ask = '''This was meant to be a deep copy. What does it print?'''
+code = '''
+struct Buf {
+  int* data = new int{1};
+  void CopyFrom(const Buf& other) {
+    delete data;
+    data = other.data;
+  }
+};
+
+int main() {
+  Buf a;
+  Buf b;
+  b.CopyFrom(a);
+  *a.data = 6;
+  std::cout << *b.data;
+  delete a.data;
+}
+'''
+verify = "output"
+right = ['''`6`''', '''`data = other.data;` copies the address. `b` released its own `int` and now shares `a`'s, which is a shallow copy.''']
+wrong = [
+  ['''`1`''', '''That needs `data = new int{*other.data};`. Without a `new` there is no second object.'''],
+  ['''`0`''', '''`b`'s first `int` is gone, but `b.data` no longer points at it.'''],
+  ['''Undefined: `b.data` dangles''', '''The pointer was reassigned right after the `delete`, to a live object.'''],
+]
+
+[[mcq]]
+id = "r-count-arrays"
+recall = true
+ask = '''When the last declaration has run, how many `int` arrays exist?'''
+code = '''
+struct Buf {
+  int* data;
+};
+
+int main() {
+  Buf a{new int[4]{}};
+  Buf b = a;
+  Buf& c = b;
+  Buf d = c;
+}
+'''
+verify = "compiles"
+right = ['''One''', '''There is a single `new`. The default copies duplicate only the address, and `c` is just another name for `b`.''']
+wrong = [
+  ['''Three''', '''This gives `a`, `b` and `d` an array each, which would need a copy constructor that calls `new`.'''],
+  ['''Four''', '''This counts every name. Copies here allocate nothing, and a reference is not even an object.'''],
+  ['''Two''', '''No line makes a second array. `Buf d = c;` copies the pointer like `Buf b = a;` does.'''],
+]
+
+[[mcq]]
+id = "r-view-dangles"
+recall = true
+ask = '''The view never deletes anything. Why is the print still wrong?'''
+code = '''
+struct View {
+  const int* data;
+};
+
+int main() {
+  int* owned = new int{3};
+  View v{owned};
+  delete owned;
+  std::cout << *v.data;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''The view outlived the data''', '''A view is only usable while the owner keeps the data alive. After the `delete`, `v.data` dangles.''']
+wrong = [
+  ['''The view should have copied the `int`''', '''A view shares on purpose. The mistake is reading after the owner released it.'''],
+  ['''`const int*` cannot read a `new`ed `int`''', '''Reading through a pointer to `const` is fine. `const` only forbids writing.'''],
+  ['''The `int` was deleted by the wrong name''', '''`owned` is the owner and the right one to release it.'''],
+]

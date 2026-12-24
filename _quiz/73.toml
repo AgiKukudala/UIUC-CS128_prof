@@ -1,0 +1,479 @@
+[[mcq]]
+id = "arrow-chain"
+after = "From list nodes to tree nodes"
+ask = '''What does this print?'''
+code = '''
+struct TNode {
+  int value;
+  TNode* left = nullptr;
+  TNode* right = nullptr;
+  TNode(int value) : value(value) {}
+};
+
+int main() {
+  TNode a(20), b(11), c(31), d(16);
+  a.left = &b;
+  a.right = &c;
+  b.right = &d;
+  std::cout << a.left->right->value << " " << (c.left == nullptr);
+}
+'''
+verify = "output"
+right = ['''`16 1`''', '''`a.left` is the node 11, and its `right` is the node 16. Nothing was ever stored in `c.left`, so it still holds its default, `nullptr`, and the comparison prints as 1.''']
+wrong = [
+  ['''`31 1`''', '''31 is the node at `a.right`. A chain of arrows is followed left to right: first `left` of `a`, which is 11, then `right` of that node.'''],
+  ['''`11 1`''', '''This stops after the first arrow. `->right` takes one more step, from 11 down to 16.'''],
+  ['''`16 0`''', '''`c.left` was never assigned, but it is not garbage: the member initializer sets it to `nullptr`, so the comparison is true.'''],
+]
+
+[[mcq]]
+id = "expose-root"
+after = "A class that owns the root"
+ask = '''Someone adds `TNode* Root() { return root_; }` to the public part of a BST class. What is the main risk?'''
+right = ['''Callers can change values or links and break the ordering''', '''A `TNode*` gives write access to the whole structure. The class can only promise the BST property while its own functions are the only ones that change nodes.''']
+wrong = [
+  ['''Each call to it makes a second copy of the whole tree''', '''Returning a pointer copies one address. No node is duplicated, which is why writes through it reach the real tree.'''],
+  ['''The code fails to compile because `root_` is private''', '''`Root` is a member function, so it may read `root_`. Private only restricts code outside the class.'''],
+  ['''The destructor no longer frees the nodes it handed out''', '''The destructor still walks from `root_` and frees everything, whoever else has seen the address.'''],
+]
+
+[[mcq]]
+id = "trace-slot"
+after = "Insert: walk, then attach"
+ask = '''You insert 50, 30, 70, 40, 60 into an empty BST, then insert 35. Where does 35 end up?'''
+right = ['''Left child of 40''', '''35 < 50 goes left to 30, 35 is not < 30 so it goes right to 40, and 35 < 40 goes left into an empty slot.''']
+wrong = [
+  ['''Right child of 30''', '''That slot is already taken by 40. The walk continues through occupied slots and only attaches at a `nullptr`.'''],
+  ['''Left child of 60''', '''60 is in the right subtree of 50. Once 35 compares smaller than the root, nothing on the right side is ever visited.'''],
+  ['''Left child of 30''', '''35 is larger than 30, so at 30 the walk turns right, not left.'''],
+]
+
+[[mcq]]
+id = "no-parent"
+after = "Insert: walk, then attach"
+ask = '''This insert has no `parent` pointer. What does it print?'''
+code = '''
+struct Node {
+  int value;
+  Node* left = nullptr;
+  Node* right = nullptr;
+};
+
+int main() {
+  Node* root = new Node{10};
+  Node* current = root;
+  while (current != nullptr) {
+    current = (5 < current->value) ? current->left : current->right;
+  }
+  current = new Node{5};
+  std::cout << (root->left == nullptr ? "missing" : "linked");
+  delete current;
+  delete root;
+}
+'''
+verify = "output"
+right = ['''`missing`''', '''`current` is a local copy of a pointer. Assigning to it does not write into `root->left`, so you need the last real node, the parent, to store the new address.''']
+wrong = [
+  ['''`linked`''', '''`current` got the value that was in `root->left`, not the slot itself. Changing the variable afterward leaves the node untouched.'''],
+  ['''Nothing, the loop crashes''', '''The condition checks `current != nullptr` before every dereference, so the loop stops safely.'''],
+  ['''Nothing, it does not compile''', '''Assigning a `new Node` to a `Node*` variable is ordinary code. The mistake is in what it achieves.'''],
+]
+
+[[mcq]]
+id = "discarded-result"
+after = "A recursive version"
+ask = '''What does this print?'''
+code = '''
+struct TNode {
+  int value;
+  TNode* left = nullptr;
+  TNode* right = nullptr;
+};
+TNode* Insert(TNode* node, int value) {
+  if (node == nullptr) { return new TNode{value}; }
+  if (value < node->value) { node->left = Insert(node->left, value); }
+  else { node->right = Insert(node->right, value); }
+  return node;
+}
+
+int main() {
+  TNode* root = nullptr;
+  Insert(root, 4);
+  std::cout << (root == nullptr ? "empty" : "has 4");
+}
+'''
+verify = "output"
+right = ['''`empty`''', '''`node` is a copy of `root`. The function returns the new node's address, but the caller drops it, so `root` stays null and the node leaks. Write `root = Insert(root, 4);`.''']
+wrong = [
+  ['''`has 4`''', '''This would need `Insert` to take the pointer by reference. It takes it by value, so only the returned pointer can carry the new node out.'''],
+  ['''It dereferences `nullptr`''', '''The first line of `Insert` handles a null `node` before anything is read through it.'''],
+  ['''It fails to compile''', '''Ignoring a returned value is allowed in C++, which is why this mistake is easy to miss.'''],
+]
+
+[[type]]
+id = "attach-right"
+after = "A recursive version"
+ask = '''A recursive insert is called on an empty tree as below. Complete the line so the tree actually receives the value.'''
+code = '''
+struct TNode {
+  int value;
+  TNode* left = nullptr;
+  TNode* right = nullptr;
+};
+TNode* Insert(TNode* node, int value) {
+  if (node == nullptr) { return new TNode{value}; }
+  return node;
+}
+
+int main() {
+  TNode* root = nullptr;
+  ____ = Insert(root, 2);
+  std::cout << root->value;
+}
+'''
+verify = "fill"
+prints = "2"
+answers = ["root"]
+why = '''`Insert` receives a copy of `root`, so the only way the new node gets out is through the return value. Store it back where the pointer came from.'''
+
+[[mcq]]
+id = "duplicate-spot"
+after = "Duplicates go right"
+ask = '''With `value < current->value` as the only test, you insert 6, 9, 6. Where is the second 6?'''
+right = ['''Left child of 9''', '''At the root, 6 is not < 6, so it goes right. At 9, 6 < 9, so it goes left. A duplicate lands somewhere in the right subtree, not necessarily as the right child.''']
+wrong = [
+  ['''Right child of the first 6''', '''That slot already holds 9. "Duplicates go right" picks a direction, and then the walk carries on.'''],
+  ['''Left child of the first 6''', '''Equal values fail the `<` test, so they take the `else` branch and go right.'''],
+  ['''Right child of 9''', '''At 9 the comparison is made again with 9, and 6 is smaller, so the walk turns left.'''],
+]
+
+[[mcq]]
+id = "less-equal"
+after = "Duplicates go right"
+ask = '''An `Insert` is changed from `value < current->value` to `value <= current->value`, in both places. What changes?'''
+right = ['''Duplicates now go into the left subtree''', '''An equal value now passes the test and goes left. Every other operation would have to follow the same policy to find those copies.''']
+wrong = [
+  ['''Duplicates are now rejected by the tree''', '''Both branches still lead down to an empty slot and attach a node. Rejecting needs an equality check that returns early.'''],
+  ['''Inserting a duplicate now loops forever''', '''Every pass still moves one step down, so the walk reaches `nullptr` as before.'''],
+  ['''Nothing, since equal values are interchangeable''', '''The values are equal but the tree's shape differs. A search that looks right for equals would miss them.'''],
+]
+
+[[mcq]]
+id = "postorder-deletes"
+after = "Cleaning up the nodes"
+ask = '''The tree has root 8, children 4 and 12, and 2 as the left child of 4. In which order does this delete them?'''
+code = '''
+void Clear(TNode* node) {
+  if (node == nullptr) {
+    return;
+  }
+  Clear(node->left);
+  Clear(node->right);
+  delete node;
+}
+'''
+lang = "text"
+right = ['''2, 4, 12, 8''', '''Each node waits until both of its subtrees are gone. 2 goes first, then its parent 4, then the right side, and the root last.''']
+wrong = [
+  ['''8, 4, 2, 12''', '''This deletes each node as soon as it is reached. `delete` comes after both recursive calls, so the root is last.'''],
+  ['''2, 12, 4, 8''', '''This removes all the leaves first. The recursion finishes the whole left subtree, including 4, before it starts on the right.'''],
+  ['''2, 4, 8, 12''', '''This deletes the node between its two subtrees. Here both calls come before `delete`.'''],
+]
+
+[[mcq]]
+id = "shallow-tree-copy"
+after = "Cleaning up the nodes"
+ask = '''This tree class does not delete its copy operations. What happens when `main` ends?'''
+code = '''
+struct Node { int value; };
+
+class Tree {
+ public:
+  Tree() : root_(new Node{1}) {}
+  ~Tree() { delete root_; }
+
+ private:
+  Node* root_;
+};
+
+int main() {
+  Tree a;
+  Tree b = a;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "double-free"
+right = ['''The same node is deleted twice''', '''The generated copy constructor copies the pointer only. `b` and `a` own one node between them, and both destructors free it.''']
+wrong = [
+  ['''Each tree frees its own node''', '''This would need a deep copy. The compiler-generated one copies the address, not the node it points to.'''],
+  ['''One node is never freed''', '''Only one node was ever allocated, and it is freed too many times, not too few.'''],
+  ['''`Tree b = a;` does not compile''', '''It compiles unless you write `Tree(const Tree&) = delete;`. The compiler supplies a copy by default.'''],
+]
+
+[[mcq]]
+id = "bushiest-order"
+after = "Insertion order and shape"
+ask = '''Which insertion order gives a BST of height 2? Height counts edges.'''
+right = ['''4, 6, 2, 7, 5, 3, 1''', '''4 is the root, 6 and 2 become its children, and the last four values fill the four slots below them. A middle value first, then the middles of each half, keeps the tree balanced.''']
+wrong = [
+  ['''1, 7, 2, 6, 3, 5, 4''', '''This looks mixed, but each value falls between the two before it. The tree is one zigzag chain of height 6.'''],
+  ['''4, 3, 2, 1, 5, 6, 7''', '''The root is the middle value, but each side then arrives in order and forms a chain. The height is 3.'''],
+  ['''2, 1, 3, 4, 5, 6, 7''', '''2 as the root has one value below it and five above. The five arrive sorted, so the height is 5.'''],
+]
+
+[[mcq]]
+id = "capital-letters"
+after = "Making the tree generic"
+ask = '''You insert `"bob"`, then `"Zed"`, then `"amy"` into a `BinarySearchTree<std::string>`. What is the shape?'''
+right = ['''`Zed` left of `bob`, `amy` right of `Zed`''', '''Uppercase letters have smaller character codes than lowercase ones. `"Zed"` is less than `"bob"`, and `"amy"` goes left at `bob` and then right, because `'a'` is greater than `'Z'`.''']
+wrong = [
+  ['''`amy` left of `bob`, `Zed` right of `bob`''', '''This is dictionary order ignoring case. `std::string` compares character codes, where `'Z'` (90) comes before `'b'` (98).'''],
+  ['''`Zed` left of `bob`, `amy` left of `Zed`''', '''`Zed` is placed correctly, but `'a'` (97) is larger than `'Z'` (90), so `amy` goes to its right.'''],
+  ['''`Zed` right of `bob`, `amy` left of `bob`''', '''The tree compares strings with `<`, not by the order they arrive or alphabetically without case. `"Zed" < "bob"` is true.'''],
+]
+
+[[code]]
+id = "recursive-unique"
+after = "Duplicates go right"
+title = "Reject duplicates"
+kind = "function"
+prompt = '''
+`InsertUnique` should work like the recursive insert, but a value that is already in the tree must not be added again. It returns the root of the subtree it was given.
+
+The starter sends duplicates to the right. Change it.
+'''
+given = '''
+struct TNode {
+  int value;
+  TNode* left = nullptr;
+  TNode* right = nullptr;
+  TNode(int value) : value(value) {}
+};
+
+void Show(const TNode* node) {
+  if (node == nullptr) {
+    return;
+  }
+  Show(node->left);
+  std::cout << node->value << " ";
+  Show(node->right);
+}
+
+void Free(TNode* node) {
+  if (node == nullptr) {
+    return;
+  }
+  Free(node->left);
+  Free(node->right);
+  delete node;
+}
+'''
+starter = '''
+TNode* InsertUnique(TNode* node, int value) {
+  if (node == nullptr) {
+    return new TNode(value);
+  }
+  if (value < node->value) {
+    node->left = InsertUnique(node->left, value);
+  } else {
+    node->right = InsertUnique(node->right, value);
+  }
+  return node;
+}
+'''
+solution = '''
+TNode* InsertUnique(TNode* node, int value) {
+  if (node == nullptr) {
+    return new TNode(value);
+  }
+  if (value < node->value) {
+    node->left = InsertUnique(node->left, value);
+  } else if (node->value < value) {
+    node->right = InsertUnique(node->right, value);
+  }
+  return node;
+}
+'''
+hint = '''There are three cases at a node, not two. In one of them you do nothing but return the node.'''
+takeaway = '''A duplicate policy is one extra case in the walk, and nothing is allocated until an empty slot is reached.'''
+leaks = true
+[[code.tests]]
+run = '''TNode* root = nullptr;
+for (int v : {5, 2, 8}) { root = InsertUnique(root, v); }
+Show(root);
+Free(root);'''
+expect = "2 5 8"
+[[code.tests]]
+run = '''TNode* root = nullptr;
+for (int v : {5, 5, 2, 8, 2, 8}) { root = InsertUnique(root, v); }
+Show(root);
+Free(root);'''
+expect = "2 5 8"
+[[code.tests]]
+run = '''TNode* root = nullptr;
+for (int v : {7, 7, 7}) { root = InsertUnique(root, v); }
+Show(root);
+Free(root);'''
+expect = "7"
+
+[[code]]
+id = "is-chain"
+after = "Insertion order and shape"
+title = "Is it degenerate?"
+kind = "function"
+prompt = '''
+Return `true` if the tree is a chain: no node has two children. An empty tree counts as a chain.
+
+One loop that walks down from `root` is enough.
+'''
+given = '''
+struct TNode {
+  int value;
+  TNode* left = nullptr;
+  TNode* right = nullptr;
+  TNode(int value) : value(value) {}
+};
+
+TNode* Insert(TNode* node, int value) {
+  if (node == nullptr) {
+    return new TNode(value);
+  }
+  if (value < node->value) {
+    node->left = Insert(node->left, value);
+  } else {
+    node->right = Insert(node->right, value);
+  }
+  return node;
+}
+
+void Check(const std::vector<int>& values, bool (*test)(const TNode*)) {
+  TNode* root = nullptr;
+  for (int v : values) {
+    root = Insert(root, v);
+  }
+  std::cout << (test(root) ? "chain" : "branches");
+  std::vector<TNode*> pending = {root};
+  while (!pending.empty()) {
+    TNode* n = pending.back();
+    pending.pop_back();
+    if (n != nullptr) {
+      pending.push_back(n->left);
+      pending.push_back(n->right);
+      delete n;
+    }
+  }
+}
+'''
+starter = '''
+bool IsChain(const TNode* root) {
+  // your code here
+  return false;
+}
+'''
+solution = '''
+bool IsChain(const TNode* root) {
+  const TNode* current = root;
+  while (current != nullptr) {
+    if (current->left != nullptr && current->right != nullptr) {
+      return false;
+    }
+    current = current->left != nullptr ? current->left : current->right;
+  }
+  return true;
+}
+'''
+hint = '''At each node, two children means the answer is no. Otherwise move to whichever child exists.'''
+takeaway = '''In a chain there is only ever one way down, which is why searching it is no better than searching a list.'''
+[[code.tests]]
+run = '''Check({1, 2, 3, 4}, IsChain);'''
+expect = "chain"
+[[code.tests]]
+run = '''Check({9, 1, 8, 2}, IsChain);'''
+expect = "chain"
+[[code.tests]]
+run = '''Check({5, 3, 8}, IsChain);'''
+expect = "branches"
+[[code.tests]]
+run = '''Check({1, 2, 5, 4, 6}, IsChain);  // branches near the bottom'''
+expect = "branches"
+[[code.tests]]
+run = '''Check({}, IsChain);'''
+expect = "chain"
+
+[[mcq]]
+id = "r-same-tree"
+recall = true
+ask = '''Which pair of insertion orders builds exactly the same BST?'''
+right = ['''20, 10, 30, 5 and 20, 30, 10, 5''', '''Both make 20 the root with 10 on the left and 30 on the right, and 5 then goes under 10. The order of values in different subtrees does not matter.''']
+wrong = [
+  ['''20, 10, 30, 5 and 10, 20, 30, 5''', '''The first value becomes the root, so different first values give different trees.'''],
+  ['''20, 10, 5, 30 and 20, 5, 10, 30''', '''10 and 5 are on the same path. Whichever arrives first sits above the other.'''],
+  ['''10, 20, 30, 5 and 10, 30, 20, 5''', '''In the first, 30 hangs right of 20. In the second, 20 hangs left of 30.'''],
+]
+
+[[mcq]]
+id = "r-one-link"
+recall = true
+ask = '''A BST already holds ten nodes. You run `root = Insert(root, 7);` with the recursive `Insert`, which assigns a returned pointer at every level. How many existing pointers end up holding a **different** address?'''
+right = ['''1''', '''Only the empty slot where the new node belongs changes. Every other assignment stores the address that was already there.''']
+wrong = [
+  ['''0''', '''Then nothing would lead to the new node. One `nullptr` has to become its address.'''],
+  ['''One for each level it passes''', '''Each level does assign, but a call on a non-empty subtree returns the same root it was given.'''],
+  ['''2, counting `root` itself''', '''`root` changes only when the tree was empty. Here it gets its own address back.'''],
+]
+
+[[mcq]]
+id = "r-only-root"
+recall = true
+ask = '''A tree of three nodes has this destructor. What is the result?'''
+code = '''
+struct Node {
+  int value;
+  Node* left = nullptr;
+  Node* right = nullptr;
+};
+
+struct Tree {
+  Node* root = nullptr;
+  ~Tree() { delete root; }
+};
+
+int main() {
+  Tree t;
+  t.root = new Node{2};
+  t.root->left = new Node{1};
+  t.root->right = new Node{3};
+}
+'''
+verify = "leak"
+right = ['''Two nodes are leaked''', '''`delete root;` frees one node. The two addresses it held are lost with it, so those children can never be freed.''']
+wrong = [
+  ['''All three are freed''', '''`delete` does not follow pointer members. You have to visit each node and delete it yourself.'''],
+  ['''A child is freed twice''', '''The children are never deleted at all, so nothing can be freed twice.'''],
+  ['''Freed memory is read''', '''Nothing touches the node after it is deleted. The problem is what was not deleted.'''],
+]
+
+[[mcq]]
+id = "r-first-insert"
+recall = true
+ask = '''You delete the `root_ == nullptr` special case from the iterative `Insert`, leaving the walk and the attach step. What goes wrong?'''
+code = '''
+TNode* current = root_;
+TNode* parent = nullptr;
+while (current != nullptr) {
+  parent = current;
+  current = value < current->value ? current->left : current->right;
+}
+if (value < parent->value) {
+  parent->left = new_node;
+} else {
+  parent->right = new_node;
+}
+'''
+lang = "text"
+right = ['''The first insert dereferences a null `parent`''', '''In an empty tree the loop never runs, so `parent` is still `nullptr` when `parent->value` is read. Later inserts would be fine, but there is never a first one.''']
+wrong = [
+  ['''The first value is silently dropped''', '''There is no check that skips the attach step. It runs, and it reads through a null pointer.'''],
+  ['''The loop never ends on an empty tree''', '''`current` starts as `nullptr`, so the condition is false immediately and the loop body is skipped.'''],
+  ['''Nothing, since `root_` gets set by the loop''', '''The loop only moves the local pointers. No line in it assigns to `root_`.'''],
+]

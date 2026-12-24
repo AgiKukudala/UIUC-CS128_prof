@@ -1,0 +1,408 @@
+[[mcq]]
+id = "default-gone"
+after = "Writing constructors"
+ask = '''Which line in `main` fails to compile?'''
+code = '''
+class Die {
+ public:
+  explicit Die(int sides) : sides_(sides) {}
+  int Sides() const { return sides_; }
+ private:
+  int sides_;
+};
+int main() {
+  Die a(6);
+  Die b{20};
+  Die c;
+  Die d = a;
+}
+'''
+verify = "error"
+error_line = 11
+right = ['''`Die c;`''', '''Declaring any constructor removes the free default constructor. `Die c;` asks to construct with no arguments, and nothing accepts that.''']
+wrong = [
+  ['''`Die b{20};`''', '''Braces call the constructor just as parentheses do.'''],
+  ['''`Die d = a;`''', '''This copies an existing `Die`. The compiler still supplies a copy constructor.'''],
+  ['''`Die a(6);`''', '''This passes one `int` to the constructor, which is exactly what it takes.'''],
+]
+
+[[mcq]]
+id = "vexing-parse"
+after = "Writing constructors"
+ask = '''`Timer` has a default constructor. What does the line `Timer t();` declare?'''
+right = ['''A function `t` that returns a `Timer`''', '''The compiler reads it as a function declaration. No object is made, and `t.Start()` would not compile.''']
+wrong = [
+  ['''A `Timer` object `t`, default-constructed''', '''That is what `Timer t;` or `Timer t{};` does. Empty parentheses change the meaning.'''],
+  ['''A `Timer` object `t` with members left unset''', '''No object exists at all, so there are no members.'''],
+  ['''A temporary `Timer` that is destroyed at once''', '''A temporary has no name. Here the name `t` is followed by a parameter list.'''],
+]
+
+[[mcq]]
+id = "explicit-conversion"
+after = "Writing constructors"
+ask = '''`Volume` has the constructor `explicit Volume(int level)`, and you have `void Play(Volume v);`. Which call is rejected?'''
+right = ['''`Play(7);`''', '''`explicit` stops an `int` from turning into a `Volume` on its own. You have to say that you want a `Volume`.''']
+wrong = [
+  ['''`Play(Volume(7));`''', '''This builds the `Volume` yourself, which is what `explicit` asks for.'''],
+  ['''`Play(Volume{7});`''', '''Braces also name the type, so the conversion is one you asked for.'''],
+  ['''`Volume v(7); Play(v);`''', '''`v` is already a `Volume`, so no conversion from `int` is needed at the call.'''],
+]
+
+[[mcq]]
+id = "declaration-order"
+after = "Initializer lists"
+ask = '''In this constructor, what is true about `end_`?'''
+code = '''
+class Span {
+ public:
+  Span(int start, int len) : start_(start), end_(start_ + len) {}
+ private:
+  int end_;
+  int start_;
+};
+'''
+verify = "none"
+right = ['''It is computed before `start_` has a value''', '''Members are initialized in the order they are declared in the class, so `end_` goes first and reads an unset `start_`. The order in the list does not matter.''']
+wrong = [
+  ['''It is `start + len`, since the list sets `start_` first''', '''The list's order does not control anything. Only the declaration order does.'''],
+  ['''It is 0 until the constructor body assigns it''', '''`int` members are not zeroed, and `end_` is initialized by the list, before the body.'''],
+  ['''The code does not compile, since the orders differ''', '''It compiles. With warnings on, clang only warns about the order.'''],
+]
+
+[[code]]
+id = "const-member-init"
+after = "Initializer lists"
+title = "Initialize a const member"
+kind = "function"
+starter_broken = true
+prompt = '''
+This class does not compile. Fix the constructor so that it does. The id must stay `const`.
+
+Also reject a negative id by throwing `std::invalid_argument`.
+'''
+starter = '''
+class Badge {
+ public:
+  explicit Badge(int id) { id_ = id; }
+  int Id() const { return id_; }
+
+ private:
+  const int id_;
+};
+'''
+solution = '''
+class Badge {
+ public:
+  explicit Badge(int id) : id_(id) {
+    if (id < 0) {
+      throw std::invalid_argument("negative id");
+    }
+  }
+  int Id() const { return id_; }
+
+ private:
+  const int id_;
+};
+'''
+hint = '''A `const` member cannot be assigned. Give it its value between the `:` and the `{`, then check in the body.'''
+takeaway = '''`const` and reference members get their value from the initializer list; the body is for checks.'''
+[[code.tests]]
+run = '''Badge b(42);
+std::cout << b.Id();'''
+expect = "42"
+[[code.tests]]
+run = '''Badge b(0);
+std::cout << b.Id();'''
+expect = "0"
+[[code.tests]]
+run = '''try { Badge b(-1); std::cout << "made"; }
+catch (const std::invalid_argument&) { std::cout << "rejected"; }'''
+expect = "rejected"
+
+[[mcq]]
+id = "which-default"
+after = "Default member initializers"
+ask = '''What does this print?'''
+code = '''
+class Cup {
+ public:
+  Cup() = default;
+  explicit Cup(int ml) : ml_(ml) {}
+  void Print() const { std::cout << ml_ << "/" << max_ << " "; }
+ private:
+  int ml_ = 100;
+  int max_ = 500;
+};
+int main() {
+  Cup a;
+  Cup b(250);
+  a.Print();
+  b.Print();
+}
+'''
+verify = "output"
+right = ['''`100/500 250/500`''', '''A member named in the initializer list takes that value. Every other member uses its default member initializer.''']
+wrong = [
+  ['''`100/500 100/500`''', '''The default does not overwrite the constructor's value. For `b`, the list wins for `ml_`.'''],
+  ['''`100/500 250/250`''', '''The argument goes only to the member named in the list, which is `ml_`.'''],
+  ['''`0/0 250/500`''', '''`= default` still applies the in-class values. Nothing here starts at 0.'''],
+]
+
+[[mcq]]
+id = "destroy-order"
+after = "Destructors in brief"
+ask = '''What does this print?'''
+code = '''
+class Note {
+ public:
+  explicit Note(char c) : c_(c) { std::cout << c_; }
+  ~Note() { std::cout << c_; }
+ private:
+  char c_;
+};
+int main() {
+  Note a('a');
+  {
+    Note b('b');
+  }
+  Note c('c');
+  std::cout << "-";
+}
+'''
+verify = "output"
+right = ['''`abbc-ca`''', '''`b` dies at its closing brace, before `c` exists. At the end of `main`, `c` and then `a` are destroyed, newest first.''']
+wrong = [
+  ['''`abc-cba`''', '''This keeps `b` alive to the end of `main`. Its lifetime ends with the inner block.'''],
+  ['''`abbc-ac`''', '''Locals are destroyed in the reverse of the order they were created, so `c` goes before `a`.'''],
+  ['''`abbcca-`''', '''`a` and `c` live until `main` ends, which is after the `-` is printed.'''],
+]
+
+[[mcq]]
+id = "unguarded-setter"
+after = "Designing an interface"
+ask = '''The width is meant to stay positive. What does this print?'''
+code = '''
+class Tile {
+ public:
+  explicit Tile(int w) : w_(w) {
+    if (w <= 0) {
+      throw std::invalid_argument("bad");
+    }
+  }
+  void Grow(int d) { w_ += d; }
+  int Width() const { return w_; }
+ private:
+  int w_;
+};
+int main() {
+  Tile t(2);
+  t.Grow(-5);
+  std::cout << t.Width();
+}
+'''
+verify = "output"
+right = ['''`-3`''', '''The constructor checks only the starting value. Every public function that changes the data has to keep the rule as well.''']
+wrong = [
+  ['''`2`''', '''Nothing in `Grow` rejects the change, so `w_` is updated.'''],
+  ['''`0`''', '''No code clamps the width at zero.'''],
+  ['''Nothing, since `Grow` throws''', '''The `throw` is in the constructor, which runs only when the object is created.'''],
+]
+
+[[mcq]]
+id = "best-interface"
+after = "Designing an interface"
+ask = '''A `Playlist` must never list the same song twice. Which public function fits that rule best?'''
+right = ['''`bool AddSong(const std::string& title);`''', '''The class sees every addition, so it can refuse a duplicate and report that it did.''']
+wrong = [
+  ['''`std::vector<std::string>& Songs();`''', '''A non-const reference lets any caller `push_back` a duplicate, going around the rule.'''],
+  ['''`void SetSongs(std::vector<std::string> s);`''', '''This accepts a whole list as it is and hands the rule back to the caller.'''],
+  ['''`void RemoveDuplicates();`''', '''The list can be invalid until someone remembers to call it.'''],
+]
+
+[[mcq]]
+id = "member-or-not"
+after = "Private and non-member helpers"
+ask = '''`Range` has public `Low()` and `High()`. You need `Width(range)`, which is `High() - Low()`. Where should it go?'''
+right = ['''A non-member function taking `const Range&`''', '''It needs nothing private. Keeping it outside leaves the class small, and it cannot break the class's data.''']
+wrong = [
+  ['''A private member function of `Range`''', '''Private functions are for implementation steps. Outside code, which needs the width, could not call it.'''],
+  ['''A public data member updated by each setter''', '''A stored copy can fall out of step with the bounds, and a public member can be overwritten.'''],
+  ['''A function in an unnamed namespace in the header''', '''An unnamed namespace is for helpers local to one `.cc` file. In a header, each including file gets its own copy.'''],
+]
+
+[[code]]
+id = "shared-check"
+after = "Private and non-member helpers"
+title = "One check, two doors"
+kind = "function"
+prompt = '''
+`Seat` numbers must be 1 to 30. Both the constructor and `Move` need that check, so write it once:
+
+- define the private helper `Check`, which throws `std::out_of_range` for a bad number,
+- call it from the constructor and from `Move`. A rejected `Move` must keep the old number.
+'''
+starter = '''
+class Seat {
+ public:
+  explicit Seat(int number) : number_(number) {}
+  void Move(int number) { number_ = number; }
+  int Number() const { return number_; }
+
+ private:
+  void Check(int number) const {
+  }
+
+  int number_;
+};
+'''
+solution = '''
+class Seat {
+ public:
+  explicit Seat(int number) : number_(number) { Check(number); }
+  void Move(int number) {
+    Check(number);
+    number_ = number;
+  }
+  int Number() const { return number_; }
+
+ private:
+  void Check(int number) const {
+    if (number < 1 || number > 30) {
+      throw std::out_of_range("bad seat");
+    }
+  }
+
+  int number_;
+};
+'''
+hint = '''In `Move`, call `Check` on the argument before you assign it.'''
+takeaway = '''Put a shared rule in one private helper and run it at every point where the value can enter.'''
+[[code.tests]]
+run = '''Seat s(1);
+s.Move(30);
+std::cout << s.Number();'''
+expect = "30"
+[[code.tests]]
+run = '''try { Seat s(0); std::cout << "made"; }
+catch (const std::out_of_range&) { std::cout << "rejected"; }'''
+expect = "rejected"
+[[code.tests]]
+run = '''Seat s(5);
+try { s.Move(31); } catch (const std::out_of_range&) { std::cout << "rejected "; }
+std::cout << s.Number();'''
+expect = "rejected 5"
+
+[[type]]
+id = "restore-default"
+after = "Default member initializers"
+ask = '''Complete the line so that the compiler generates the default constructor again.'''
+code = '''
+class Grid {
+ public:
+  explicit Grid(int n) : n_(n) {}
+  Grid() ____;
+  int N() const { return n_; }
+ private:
+  int n_ = 3;
+};
+int main() {
+  Grid g;
+  std::cout << g.N();
+}
+'''
+verify = "fill"
+prints = "3"
+answers = ["= default", "{}"]
+why = '''`= default` asks for the standard constructor, which applies the in-class value 3. An empty body does the same here.'''
+
+[[mcq]]
+id = "r-ctor-throws"
+recall = true
+ask = '''What does this print?'''
+code = '''
+class Age {
+ public:
+  explicit Age(int y) {
+    if (y < 0) {
+      throw std::invalid_argument("bad");
+    }
+    std::cout << "made ";
+  }
+  ~Age() { std::cout << "gone "; }
+};
+int main() {
+  try {
+    Age a(-1);
+  } catch (const std::invalid_argument&) {
+    std::cout << "caught";
+  }
+}
+'''
+verify = "output"
+right = ['''`caught`''', '''The constructor never finished, so there is no object. Its destructor is not run, and control goes to the handler.''']
+wrong = [
+  ['''`gone caught`''', '''A destructor runs only for an object whose constructor completed.'''],
+  ['''`made gone caught`''', '''The `throw` leaves the constructor at once, so `made` is never printed.'''],
+  ['''`made caught`''', '''Statements after a `throw` in the same block are skipped.'''],
+]
+
+[[mcq]]
+id = "r-body-assign"
+recall = true
+ask = '''`Log(const std::string& t) { title_ = t; }` compiles. How does it differ from `: title_(t) {}`?'''
+right = ['''`title_` is first built empty, then assigned''', '''Members are initialized before the body starts. The list builds the string from `t` directly, without the wasted first step.''']
+wrong = [
+  ['''`title_` is not built until the body assigns it''', '''Every member already exists when the body begins.'''],
+  ['''`title_` ends up referring to the caller's string''', '''Both forms copy the text. `title_` is a `std::string`, not a reference.'''],
+  ['''There is no difference in what happens''', '''The result matches, but the body version does a default construction first. For a `const` member it would not compile.'''],
+]
+
+[[mcq]]
+id = "r-scope-per-call"
+recall = true
+ask = '''What does this print?'''
+code = '''
+class Door {
+ public:
+  Door() { std::cout << "("; }
+  ~Door() { std::cout << ")"; }
+};
+void Visit() {
+  Door d;
+  std::cout << "x";
+}
+int main() {
+  Visit();
+  Visit();
+  std::cout << "y";
+}
+'''
+verify = "output"
+right = ['''`(x)(x)y`''', '''Each call makes a new local `Door`, and it is destroyed as that call returns, before the next statement in `main`.''']
+wrong = [
+  ['''`(x(xy))`''', '''A local does not wait for `main` to finish. Its lifetime ends with its own function.'''],
+  ['''`(x)xy`''', '''A local variable is not kept between calls, so the second call constructs again.'''],
+  ['''`(x(x))y`''', '''The first `Visit` has returned, destroying its `Door`, before the second starts.'''],
+]
+
+[[mcq]]
+id = "r-uninit-rule"
+recall = true
+ask = '''A constructor's list names only `name_`. `level_` is an `int` and `tag_` a `std::string`, neither with a default. What state are they in?'''
+right = ['''`tag_` is empty, `level_` is indeterminate''', '''A class-type member is default-constructed. A built-in member that nobody initializes holds no defined value.''']
+wrong = [
+  ['''`tag_` is empty, `level_` is 0''', '''Built-in members are not zeroed automatically.'''],
+  ['''Both are indeterminate''', '''`std::string` has its own default constructor, which makes it empty.'''],
+  ['''Neither exists until it is first assigned''', '''All members exist once the constructor body begins.'''],
+]
+
+[[mcq]]
+id = "breaking-change"
+after = "Public versus private"
+ask = '''Other files already use your class `Temp`. Which change forces some of them to be edited?'''
+right = ['''Renaming the public `GetCelsius` to `Celsius`''', '''Callers name public members directly, so every call to the old name stops compiling.''']
+wrong = [
+  ['''Storing Fahrenheit in the private member''', '''`GetCelsius` can convert before returning, so callers see no difference.'''],
+  ['''Renaming the private member `deg_` to `c_`''', '''Only the class's own functions can name it, and they are yours to update.'''],
+  ['''Adding a private helper that both getters use''', '''Outside code cannot see private functions, so nothing there depends on them.'''],
+]

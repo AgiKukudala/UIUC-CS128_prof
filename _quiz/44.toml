@@ -1,0 +1,466 @@
+[[mcq]]
+id = "fresh-node"
+after = "The node, briefly"
+ask = '''What does this print?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node* a = new Node(4);
+  Node* b = new Node(9);
+  std::cout << (a->next == b) << (b->next == nullptr) << a->value;
+  delete a;
+  delete b;
+}
+'''
+verify = "output"
+right = ['''`014`''', '''A new node points at nothing until some code links it. Creating `b` after `a` connects nothing, so the first test is false and the second true.''']
+wrong = [
+  ['''`114`''', '''Nodes are not linked by the order they are created. Only an assignment to `next` links them.'''],
+  ['''`004`''', '''`next` has the default initializer `nullptr`, so a new node's link is null, not garbage.'''],
+  ['''`019`''', '''`a->value` is the value given to the first node, 4.'''],
+]
+
+[[mcq]]
+id = "why-tail"
+after = "head_ and tail_"
+ask = '''A list class has `head_` but no `tail_`. What does adding a node at the back of a 10,000-node list now require?'''
+right = ['''Walking from `head_` to the last node''', '''Only `head_` is known, so the class must follow `next` until it reaches `nullptr`. `tail_` exists to skip that walk.''']
+wrong = [
+  ['''Shifting every node along by one''', '''Nodes never move. Shifting is what arrays do when inserting.'''],
+  ['''Copying the list into a bigger block''', '''Each node is its own allocation, so there is no block that can fill up.'''],
+  ['''Following `head_->next` just once''', '''That reaches the second node only. The last one is 9,999 links from the first.'''],
+]
+
+[[mcq]]
+id = "broken-invariant"
+after = "head_ and tail_"
+ask = '''Which state of a list is **not** valid?'''
+right = ['''`head_` is null but `tail_` is not''', '''Both are null for an empty list and both are non-null otherwise. Here `tail_` points at a node the list cannot reach.''']
+wrong = [
+  ['''`head_` and `tail_` are equal''', '''This is a normal one-node list: the single node is both first and last.'''],
+  ['''`head_` and `tail_` are both null''', '''This is exactly how an empty list is represented.'''],
+  ['''`tail_->next` is equal to `nullptr`''', '''The last node must end the chain this way.'''],
+]
+
+[[mcq]]
+id = "pushback-swapped"
+after = "PushBack"
+ask = '''The list is `4 -> 8`, and the last two lines add 6 in the wrong order. What is true afterwards?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node a(4), b(8), fresh(6);
+  a.next = &b;
+  Node* tail = &b;
+  tail = &fresh;
+  tail->next = &fresh;
+  std::cout << (fresh.next == &fresh) << (b.next == nullptr);
+}
+'''
+verify = "output"
+prints = "11"
+right = ['''The node 6 points to itself''', '''Once `tail` points at `fresh`, the second line writes into `fresh` itself. Node 8 still ends the chain, so walking from node 4 never reaches 6.''']
+wrong = [
+  ['''The list is `4 -> 8 -> 6`''', '''This needs `tail->next = &fresh;` first, while `tail` still names node 8.'''],
+  ['''Node 8 is leaked''', '''Node 4 still leads to node 8. It is the new node that is missing from the chain.'''],
+  ['''The list is `4 -> 6`''', '''Nothing changes node 4's `next`. Moving `tail` does not redirect any link.'''],
+]
+
+[[mcq]]
+id = "pushback-empty"
+after = "PushBack"
+ask = '''This version of `PushBack` has no empty-list case. What happens on the first call on an empty list?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node* head = nullptr;
+  Node* tail = nullptr;
+  Node* new_node = new Node(5);
+  tail->next = new_node;
+  tail = new_node;
+  std::cout << (head == nullptr);
+}
+'''
+verify = "sanitizer"
+right = ['''A null pointer is dereferenced''', '''`tail` is null in an empty list, so `tail->next` has no node to write into. The empty case must set both pointers instead.''']
+wrong = [
+  ['''The list works, but `head` stays null''', '''The program never gets that far. The write through `tail` happens first.'''],
+  ['''The new node is linked to itself''', '''That comes from moving `tail` before writing `next`. Here the write comes first, with `tail` still null.'''],
+  ['''The write is silently ignored''', '''C++ makes no such check. Writing through a null pointer is undefined behavior.'''],
+]
+
+[[mcq]]
+id = "pushfront-trace"
+after = "PushFront"
+ask = '''What does this print?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node b(2);
+  Node a(1);
+  a.next = &b;
+  Node* head = &a;
+  Node fresh(0);
+  head = &fresh;
+  fresh.next = head;
+  std::cout << head->value << head->next->value << head->next->next->value;
+}
+'''
+verify = "output"
+right = ['''`000`''', '''`head` moved first, so `fresh.next = head` stores the node's own address. Every `next` leads back to it, and nodes 1 and 2 are cut off.''']
+wrong = [
+  ['''`012`''', '''This is what happens if `fresh.next = head;` runs before `head` moves.'''],
+  ['''`001`''', '''`fresh.next` points at `fresh`, so following it any number of times stays there.'''],
+  ['''`010`''', '''Nothing ever stores the address of `a` in `fresh`, so the walk cannot visit 1.'''],
+]
+
+[[mcq]]
+id = "pushfront-tail"
+after = "PushFront"
+ask = '''This `PushFront` forgets to set `tail` on an empty list. What happens on the last call?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node* head = nullptr;
+  Node* tail = nullptr;
+  Node* first = new Node(1);
+  first->next = head;
+  head = first;          // PushFront(1)
+  Node* second = new Node(2);
+  tail->next = second;   // PushBack(2)
+}
+'''
+verify = "sanitizer"
+right = ['''It writes through a null `tail`''', '''The list is not empty, so `PushBack` trusts `tail`. It is still null because the front insert never set it.''']
+wrong = [
+  ['''It adds 2 in front of node 1''', '''`PushBack` writes only through `tail`. It has no way to fall back to adding at the front.'''],
+  ['''It works, as `tail` follows `head`''', '''The two pointers are independent. Assigning `head` never changes `tail`.'''],
+  ['''It links node 2 to itself''', '''A self-link needs `tail` to point at node 2 already. Here `tail` points at nothing.'''],
+]
+
+[[code]]
+id = "rotate-front"
+after = "PushFront"
+title = "Send the front to the back"
+kind = "function"
+prompt = '''
+Write `RotateFront`, which moves the first node of the list to the end **without** using `new` or `delete`. `head` and `tail` are passed by reference and must both be correct afterwards. Empty and one-node lists stay as they are.
+'''
+given = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+void Append(Node*& head, Node*& tail, int value) {
+  Node* n = new Node(value);
+  if (head == nullptr) {
+    head = n;
+  } else {
+    tail->next = n;
+  }
+  tail = n;
+}
+
+void PrintAndFree(Node* head, Node* tail) {
+  for (Node* c = head; c != nullptr; c = c->next) {
+    std::cout << c->value << " ";
+  }
+  if (tail != nullptr) {
+    std::cout << "| tail " << tail->value;
+  } else {
+    std::cout << "(empty)";
+  }
+  while (head != nullptr) {
+    Node* following = head->next;
+    delete head;
+    head = following;
+  }
+}
+'''
+starter = '''
+void RotateFront(Node*& head, Node*& tail) {
+  // your code here
+}
+'''
+solution = '''
+void RotateFront(Node*& head, Node*& tail) {
+  if (head == tail) {
+    return;
+  }
+  Node* old_head = head;
+  head = head->next;
+  tail->next = old_head;
+  tail = old_head;
+  tail->next = nullptr;
+}
+'''
+hint = '''Keep a pointer to the old first node, move `head` on, then link that node after `tail`. Its `next` still needs attention.'''
+takeaway = '''A node can move within a list by relinking alone, and the new last node must end in `nullptr`.'''
+leaks = true
+[[code.tests]]
+run = '''Node* h = nullptr;
+Node* t = nullptr;
+Append(h, t, 1);
+Append(h, t, 2);
+Append(h, t, 3);
+RotateFront(h, t);
+PrintAndFree(h, t);'''
+expect = "2 3 1 | tail 1"
+[[code.tests]]
+run = '''Node* h = nullptr;
+Node* t = nullptr;
+Append(h, t, 7);
+RotateFront(h, t);
+PrintAndFree(h, t);'''
+expect = "7 | tail 7"
+[[code.tests]]
+run = '''Node* h = nullptr;
+Node* t = nullptr;
+RotateFront(h, t);
+PrintAndFree(h, t);'''
+expect = "(empty)"
+
+[[mcq]]
+id = "popfront-one-node"
+after = "PopFront"
+ask = '''`PopFront` moves `head_` and deletes the old node, but never touches `tail_`. It runs on a one-node list. What goes wrong?'''
+right = ['''`tail_` points at freed memory''', '''`head_` becomes null but `tail_` still names the deleted node. Any later read or write through `tail_` touches freed memory.''']
+wrong = [
+  ['''The single node is leaked''', '''The node is deleted. The problem is a pointer that still refers to it.'''],
+  ['''`head_` points at freed memory''', '''`head_` was moved to the node's `next`, which is `nullptr`, before the delete.'''],
+  ['''Nothing, `delete` clears `tail_`''', '''`delete` frees the memory only. It does not change any pointer that refers to it.'''],
+]
+
+[[mcq]]
+id = "popfront-order"
+after = "PopFront"
+ask = '''What is wrong with this front removal?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int PopFront(Node*& head) {
+  Node* old_head = head;
+  head = head->next;
+  delete old_head;
+  return old_head->value;
+}
+
+int main() {
+  Node* head = new Node(7);
+  std::cout << PopFront(head);
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''The value is read after the delete''', '''`old_head` still holds the address, but the node there is gone. Copy the value into a local before deleting.''']
+wrong = [
+  ['''`head` is moved before the delete''', '''Moving first is fine: `old_head` still remembers which node to free.'''],
+  ['''`old_head` itself is never deleted''', '''`delete old_head` frees the node. The pointer variable is a local and needs no `delete`.'''],
+  ['''`head->next` is null for one node''', '''Storing a null into `head` is exactly right: the list becomes empty.'''],
+]
+
+[[type]]
+id = "link-before-move"
+after = "PopFront"
+ask = '''Complete the second line of a correct non-empty `PushFront`, using `new_node` and `head`.'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node old(2);
+  Node* head = &old;
+  Node first(1);
+  Node* new_node = &first;
+  new_node->next = head;
+  ____;
+  std::cout << head->value << head->next->value;
+}
+'''
+verify = "fill"
+prints = "12"
+answers = ["head = new_node"]
+why = '''The new node already points into the chain, so it is now safe to move the entry pointer to it.'''
+
+[[mcq]]
+id = "template-members"
+after = "Making it generic"
+ask = '''Which is the correct header for defining `PushFront` outside the class template?'''
+right = ['''
+template <typename T>
+void SinglyLinkedList<T>::PushFront(const T& value)
+''', '''The definition repeats the template header and names the class with its parameter, because `PushFront` belongs to `SinglyLinkedList<T>`.''']
+wrong = [
+  ['''
+template <typename T>
+void SinglyLinkedList::PushFront(const T& value)
+''', '''`SinglyLinkedList` alone is a template, not a class. The `<T>` is needed before `::`.'''],
+  ['''
+void SinglyLinkedList<T>::PushFront(const T& value)
+''', '''Without `template <typename T>`, the name `T` has not been declared.'''],
+  ['''
+template <typename T>
+void PushFront<T>::SinglyLinkedList(const T& value)
+''', '''The class name goes before `::` and the member name after it.'''],
+]
+
+[[code]]
+id = "drop-front"
+after = "Making it generic"
+title = "Drop the first n"
+kind = "function"
+prompt = '''
+Write `DropFront`, which deletes the first `n` nodes of the list, or all of them if there are fewer. `head` and `tail` must both be correct afterwards.
+'''
+given = '''
+template <typename T>
+struct Node {
+  T data;
+  Node<T>* next = nullptr;
+  Node(const T& data) : data(data) {}
+};
+
+template <typename T>
+void Append(Node<T>*& head, Node<T>*& tail, const T& value) {
+  Node<T>* n = new Node<T>(value);
+  if (head == nullptr) {
+    head = n;
+  } else {
+    tail->next = n;
+  }
+  tail = n;
+}
+
+template <typename T>
+void Show(const Node<T>* head, const Node<T>* tail) {
+  for (const Node<T>* c = head; c != nullptr; c = c->next) {
+    std::cout << c->data << " ";
+  }
+  std::cout << (tail == nullptr ? "| tail null" : "| tail set");
+}
+'''
+starter = '''
+template <typename T>
+void DropFront(Node<T>*& head, Node<T>*& tail, int n) {
+  // your code here
+}
+'''
+solution = '''
+template <typename T>
+void DropFront(Node<T>*& head, Node<T>*& tail, int n) {
+  for (int i = 0; i < n && head != nullptr; ++i) {
+    Node<T>* old_head = head;
+    head = head->next;
+    delete old_head;
+  }
+  if (head == nullptr) {
+    tail = nullptr;
+  }
+}
+'''
+hint = '''Repeat the single front removal, stopping early if the list runs out. Then think about what `tail` should be.'''
+takeaway = '''Whenever removal can empty a list, `tail` has to be reset together with `head`.'''
+leaks = true
+[[code.tests]]
+run = '''Node<int>* h = nullptr;
+Node<int>* t = nullptr;
+for (int i = 1; i <= 4; ++i) { Append(h, t, i); }
+DropFront(h, t, 2);
+Show(h, t);
+DropFront(h, t, 2);'''
+expect = "3 4 | tail set"
+[[code.tests]]
+run = '''Node<int>* h = nullptr;
+Node<int>* t = nullptr;
+Append(h, t, 1);
+DropFront(h, t, 5);
+Show(h, t);'''
+expect = "| tail null"
+[[code.tests]]
+run = '''Node<std::string>* h = nullptr;
+Node<std::string>* t = nullptr;
+Append(h, t, std::string("a"));
+DropFront(h, t, 0);
+Show(h, t);
+DropFront(h, t, 1);'''
+expect = "a | tail set"
+
+# ---- recall
+
+[[mcq]]
+id = "r-mixed-ops"
+recall = true
+ask = '''A singly linked list starts empty. What does it hold after `PushBack(3)`, `PushFront(1)`, `PushBack(5)`, `PushFront(2)`, then one `PopFront()`?'''
+right = ['''`1 -> 3 -> 5`''', '''The list grows to `3`, `1 3`, `1 3 5`, then `2 1 3 5`. `PopFront` removes the 2 from the front.''']
+wrong = [
+  ['''`2 -> 1 -> 3`''', '''This removes from the back. `PopFront` takes the first node.'''],
+  ['''`3 -> 5 -> 2`''', '''`PushFront` puts a value before everything already there, not after.'''],
+  ['''`2 -> 3 -> 5`''', '''The most recent front push was 2, so it sits ahead of 1 and is the one removed.'''],
+]
+
+[[mcq]]
+id = "r-no-popback"
+recall = true
+ask = '''A list has both `head_` and `tail_`. Why is removing the **last** node still slow?'''
+right = ['''The node before it must be found''', '''Its `next` has to become null and `tail_` has to move to it. Links only point forward, so it takes a walk from `head_`.''']
+wrong = [
+  ['''The last node must be found first''', '''`tail_` already points at the last node. It is the one before it that is unknown.'''],
+  ['''Every node has to be shifted down''', '''Nodes never shift. Removal only changes links.'''],
+  ['''`delete` is slower on the last node''', '''`delete` does not care where in a list a node sits.'''],
+]
+
+[[mcq]]
+id = "r-lost-head"
+recall = true
+ask = '''A buggy function sets `head_ = new_node;` without ever setting `new_node->next`. The list held 50 nodes. What is the result?'''
+right = ['''A one-node list and 50 leaked nodes''', '''The new node's `next` is still null, and the only route to the old chain was the old value of `head_`.''']
+wrong = [
+  ['''A 51-node list with the new node first''', '''Nothing joins the new node to the old chain unless its `next` is set.'''],
+  ['''A node that points back to itself''', '''Its `next` was never assigned, so it keeps its default `nullptr`.'''],
+  ['''The 50 nodes are freed automatically''', '''Losing the last pointer frees nothing. Memory from `new` stays until `delete`.'''],
+]
+
+[[mcq]]
+id = "r-constant-time"
+recall = true
+ask = '''Which set of operations on a singly linked list with `head_` and `tail_` all take constant time?'''
+right = ['''Add front, add back, remove front''', '''Each starts at a node the class already holds a pointer to and changes at most two links.''']
+wrong = [
+  ['''Add front, add back, remove back''', '''Removing the back needs the second-to-last node, which takes a walk.'''],
+  ['''Add back, remove front, find value''', '''Finding a value means checking nodes one at a time.'''],
+  ['''Add front, remove front, read index''', '''Reading index `k` follows `k` links.'''],
+]

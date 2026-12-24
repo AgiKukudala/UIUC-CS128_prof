@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Streams and input validation, continued · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="36">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-a-failed-stream-stays-stuck" data-marks="q:36.stuck-loop"><span>Why a failed stream stays stuck</span></a></li><li><a href="#clear-reset-the-flags" data-marks="q:36.clear-only"><span>clear(): reset the flags</span></a></li><li><a href="#ignore-discard-characters" data-marks="q:36.ignore-limit q:36.delim-consumed q:36.skip-line"><span>ignore(): discard characters</span></a></li><li><a href="#clear-first-then-ignore" data-marks="q:36.wrong-order q:36.recovery-order"><span>Clear first, then ignore</span></a></li><li><a href="#re-prompting-for-input" data-marks="q:36.range-error q:36.forever"><span>Re-prompting for input</span></a></li><li><a href="#choosing-what-to-skip" data-marks="q:36.choose-ignore c:36.next-int q:36.bare-ignore c:36.age-name"><span>Choosing what to skip</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:36.r-two-clears q:36.r-eof-clear q:36.r-getline-alternative q:36.r-loop-trace"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="36-1"><span>Line Checker</span></a></li><li><a href="#problem-2" data-pmark="36-2"><span>Numbers in the Noise</span></a></li><li><a href="#problem-3" data-pmark="36-3"><span>Waypoint Reader</span></a></li><li><a href="#problem-4" data-pmark="36-4"><span>Forgiving Calculator</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 7, lesson 37 of 76</p>
+      <h1>Streams and input validation, continued</h1>
+      <p class="lede">After a formatted read fails, call clear() to reset the stream's error flags and ignore() to skip the characters that caused the failure, so that reading can continue.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-a-failed-stream-stays-stuck">Why a failed stream stays stuck</h2>
+<p>The last lesson showed how to notice that a read failed: check <code>fail()</code> after the read. Noticing is half the job. Sometimes the right response is to throw an exception, but often it is not. A program that reads a thousand records should not discard all of them because record 412 has a typo, and a program that asks the user for a number should ask again instead of quitting.</p>
+<p>The obvious fix does not work. Here is a loop that tries to read an integer three times from the text <code>abc 7</code>, hoping to get past the bad <code>abc</code> to the 7:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;sstream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">istringstream</span><span class="w"> </span><span class="n">in</span><span class="p">(</span><span class="s">"abc 7"</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">attempt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">attempt</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">attempt</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">in</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">in</span><span class="p">.</span><span class="n">fail</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"attempt "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">attempt</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": failed</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"attempt "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">attempt</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": got "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>attempt 1: failed
+attempt 2: failed
+attempt 3: failed</pre></div>
+<p>The 7 is never read. Two separate things are wrong, and recovery means fixing both:</p>
+<ol>
+<li><strong>The stream is in the fail state.</strong> A stream whose <code>failbit</code> is set refuses every read, so attempts 2 and 3 never even looked at the text.</li>
+<li><strong>The bad characters are still in the stream.</strong> The failed read did not consume the <code>a</code>. Even a stream that accepted reads again would meet the same <code>abc</code>.</li>
+</ol>
+<p>The loop above stops after three tries only because it was written to. With a real <code>std::cin</code>, a loop that retries without fixing both problems spins forever, printing its prompt thousands of times a second.</p>
+<section class="deck" data-deck="36.stuck-loop" aria-label="Check yourself"></section>
+<h2 id="clear-reset-the-flags"><code>clear()</code>: reset the flags</h2>
+<p><code>clear()</code> sets the stream's state back to good, which fixes the first problem and only the first:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;sstream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">istringstream</span><span class="w"> </span><span class="n">in</span><span class="p">(</span><span class="s">"abc 7"</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">in</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"after first read: fail="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">in</span><span class="p">.</span><span class="n">fail</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">in</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"after clear: fail="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">in</span><span class="p">.</span><span class="n">fail</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">in</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"after retry: fail="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">in</span><span class="p">.</span><span class="n">fail</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">in</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">char</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="sc">'?'</span><span class="p">;</span>
+<span class="w">  </span><span class="n">in</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">next</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"next char: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>after first read: fail=1
+after clear: fail=0
+after retry: fail=1
+next char: a</pre></div>
+<p>After <code>clear()</code> the stream is willing to read again, but the retry fails at once for a new reason: the <code>a</code> is still there. The final lines show it, with a second <code>clear()</code> and a <code>char</code> read that returns the <code>a</code> the integer read refused.</p>
+<p>Use <code>clear()</code> for the failure caused by a format mismatch. If <code>bad()</code> is true, something deeper is broken, and wiping the flags would only hide it. If the failure was the end of the input, <code>clear()</code> resets <code>eofbit</code> too, but the stream still has no data, so a loop that retries after end-of-file spins forever. Test <code>eof()</code> first.</p>
+<section class="deck" data-deck="36.clear-only" aria-label="Check yourself"></section>
+<h2 id="ignore-discard-characters"><code>ignore()</code>: discard characters</h2>
+<p><code>ignore(count, delim)</code> removes characters from an input stream and throws them away. It stops as soon as one of two things happens:</p>
+<ul>
+<li>it has discarded <code>count</code> characters, or</li>
+<li>it has discarded the character <code>delim</code>. The delimiter is <strong>consumed</strong>, so the next read starts after it.</li>
+</ul>
+<p>With no arguments, <code>ignore()</code> discards exactly one character. If the input ends first, it stops there.</p>
+<p>This program shows each case. After every call, <code>peek()</code> reports the next character without removing it:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;sstream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">istringstream</span><span class="w"> </span><span class="n">in</span><span class="p">(</span><span class="s">"abc,def;ghi</span><span class="se">\n</span><span class="s">next"</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">in</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="sc">','</span><span class="p">);</span><span class="w">                      </span><span class="c1">// discards "abc,"</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">char</span><span class="o">&gt;</span><span class="p">(</span><span class="n">in</span><span class="p">.</span><span class="n">peek</span><span class="p">());</span>
+
+<span class="w">  </span><span class="n">in</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="sc">';'</span><span class="p">);</span><span class="w">                        </span><span class="c1">// count runs out first: discards "de"</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">char</span><span class="o">&gt;</span><span class="p">(</span><span class="n">in</span><span class="p">.</span><span class="n">peek</span><span class="p">());</span>
+
+<span class="w">  </span><span class="n">in</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="sc">'\n'</span><span class="p">);</span><span class="w">                     </span><span class="c1">// discards "f;ghi\n"</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">char</span><span class="o">&gt;</span><span class="p">(</span><span class="n">in</span><span class="p">.</span><span class="n">peek</span><span class="p">());</span>
+
+<span class="w">  </span><span class="n">in</span><span class="p">.</span><span class="n">ignore</span><span class="p">();</span><span class="w">                              </span><span class="c1">// discards one character</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">char</span><span class="o">&gt;</span><span class="p">(</span><span class="n">in</span><span class="p">.</span><span class="n">peek</span><span class="p">())</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>dfne</pre></div>
+<p>The four letters are the characters <code>peek()</code> saw: <code>d</code>, <code>f</code>, <code>n</code>, <code>e</code>. In the second call, the limit of 2 is reached before any <code>;</code> is, so the call stops early with the stream at <code>f</code>. That is why a count limit matters: it is a safety net, and also a way to skip a fixed number of characters.</p>
+<p>To skip an entire line of any length, you want "no limit". The standard way to write that is the largest count a stream can hold, from <code>&lt;limits&gt;</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">in</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">numeric_limits</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">streamsize</span><span class="o">&gt;::</span><span class="n">max</span><span class="p">(),</span><span class="w"> </span><span class="sc">'\n'</span><span class="p">);</span></code></pre></div>
+<p>It is long, but it is always written the same way. Read it as "throw away everything up to and including the next newline".</p>
+<section class="deck" data-deck="36.ignore-limit 36.delim-consumed 36.skip-line" aria-label="Check yourself"></section>
+<h2 id="clear-first-then-ignore">Clear first, then ignore</h2>
+<p>Put the two together and you can recover from a failed read. <strong>The order matters.</strong> <code>ignore()</code> is an input operation, so on a stream in the fail state it refuses to do anything, exactly as a read does:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;sstream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">istringstream</span><span class="w"> </span><span class="n">wrong</span><span class="p">(</span><span class="s">"abc</span><span class="se">\n</span><span class="s">12"</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">wrong</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">  </span><span class="n">wrong</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="sc">'\n'</span><span class="p">);</span><span class="w">   </span><span class="c1">// does nothing: the stream is still failed</span>
+<span class="w">  </span><span class="n">wrong</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+<span class="w">  </span><span class="n">wrong</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"ignore then clear: n="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" fail="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">wrong</span><span class="p">.</span><span class="n">fail</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">istringstream</span><span class="w"> </span><span class="n">right</span><span class="p">(</span><span class="s">"abc</span><span class="se">\n</span><span class="s">12"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">right</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">  </span><span class="n">right</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+<span class="w">  </span><span class="n">right</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="sc">'\n'</span><span class="p">);</span><span class="w">   </span><span class="c1">// now it can discard "abc\n"</span>
+<span class="w">  </span><span class="n">right</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"clear then ignore: n="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" fail="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">right</span><span class="p">.</span><span class="n">fail</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>ignore then clear: n=0 fail=1
+clear then ignore: n=12 fail=0</pre></div>
+<p>The recovery recipe has three steps and always in this order:</p>
+<ol>
+<li>Detect the failure with <code>fail()</code>.</li>
+<li><code>clear()</code> the flags.</li>
+<li><code>ignore(n, delim)</code> the characters that caused it.</li>
+</ol>
+<p>What <code>n</code> and <code>delim</code> should be depends on your data, and is the subject of the last section.</p>
+<section class="deck" data-deck="36.wrong-order" aria-label="Check yourself"></section>
+<h3 id="recovering-in-a-record-per-line-file">Recovering in a record-per-line file</h3>
+<p>Here is the recipe in a loop. Each line of the input is meant to be a pair of integers, <code>id value</code>. A bad line is skipped and counted, and reading carries on.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;limits&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;sstream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Sample</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">id</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Sample</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ReadSamples</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">istream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">is</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">skipped</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Sample</span><span class="o">&gt;</span><span class="w"> </span><span class="n">samples</span><span class="p">;</span>
+<span class="w">  </span><span class="n">skipped</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="nb">true</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="n">is</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">is</span><span class="p">.</span><span class="n">fail</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">is</span><span class="p">.</span><span class="n">eof</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">break</span><span class="p">;</span><span class="w">  </span><span class="c1">// the data ended; there is nothing to skip</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="o">++</span><span class="n">skipped</span><span class="p">;</span>
+<span class="w">      </span><span class="n">is</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">samples</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">Sample</span><span class="p">{</span><span class="n">id</span><span class="p">,</span><span class="w"> </span><span class="n">value</span><span class="p">});</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">is</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">numeric_limits</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">streamsize</span><span class="o">&gt;::</span><span class="n">max</span><span class="p">(),</span><span class="w"> </span><span class="sc">'\n'</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">samples</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">istringstream</span><span class="w"> </span><span class="n">in</span><span class="p">(</span><span class="s">"3 4</span><span class="se">\n</span><span class="s">x 5</span><span class="se">\n</span><span class="s">6 7 oops</span><span class="se">\n</span><span class="s">8 y</span><span class="se">\n</span><span class="s">9 10</span><span class="se">\n</span><span class="s">"</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">skipped</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Sample</span><span class="o">&gt;</span><span class="w"> </span><span class="n">samples</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">ReadSamples</span><span class="p">(</span><span class="n">in</span><span class="p">,</span><span class="w"> </span><span class="n">skipped</span><span class="p">);</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">samples</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">samples</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">id</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">","</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">samples</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">") "</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">skipped: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">skipped</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>(3,4) (6,7) (9,10) 
+skipped: 2</pre></div>
+<p>Follow the four lines of input. <code>3 4</code> reads fine. <code>x 5</code> fails on the <code>x</code>, so the line is counted, <code>clear()</code> resets the flags, and the <code>ignore</code> after the <code>if</code> discards the rest of the line. <code>6 7 oops</code> reads fine as <code>(6,7)</code>, and the same <code>ignore</code> then discards the leftover <code>oops</code>, which would otherwise have broken the next read. <code>8 y</code> fails on the <code>y</code>, the second value, and is skipped.</p>
+<p>Three details deserve attention:</p>
+<ul>
+<li><strong>Check <code>eof()</code> before recovering.</strong> A failed read at the end of the data is not an error to skip. The check ends the loop. Without it, <code>clear()</code> would let the loop run forever.</li>
+<li><strong>One <code>ignore</code> serves both outcomes.</strong> Whether the line was good or bad, the rest of it is of no interest, so the loop discards it the same way.</li>
+<li><strong>Nothing is stored from a bad line.</strong> The <code>x 5</code> line had a valid 5 on it, but a half-valid record is dropped whole.</li>
+</ul>
+<p>A truncated final record, such as a lone <code>5</code> at the very end, also looks like the end of the data in this loop. If that matters to your application, check whether the failed read had already stored a value before deciding it was a clean end.</p>
+<section class="deck" data-deck="36.recovery-order" aria-label="Check yourself"></section>
+<h2 id="re-prompting-for-input">Re-prompting for input</h2>
+<p>Interactive programs use the same recipe to ask again. This function keeps prompting until it gets a number in range, and gives up only if the input has ended. It takes the stream as a parameter, so a real program would pass <code>std::cin</code>; here it is tested on strings:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;limits&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;sstream&gt;</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">ReadInRange</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">istream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">is</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">lo</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">hi</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">result</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="nb">true</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Enter a number from "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">lo</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" to "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">hi</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">":</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="n">is</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">is</span><span class="p">.</span><span class="n">fail</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">is</span><span class="p">.</span><span class="n">eof</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span><span class="w">  </span><span class="c1">// no more input will ever arrive</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"That is not a number.</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">      </span><span class="n">is</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+<span class="w">      </span><span class="n">is</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">numeric_limits</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">streamsize</span><span class="o">&gt;::</span><span class="n">max</span><span class="p">(),</span><span class="w"> </span><span class="sc">'\n'</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">lo</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">hi</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" is out of range.</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">istringstream</span><span class="w"> </span><span class="n">typed</span><span class="p">(</span><span class="s">"abc</span><span class="se">\n</span><span class="s">-5</span><span class="se">\n</span><span class="s">250</span><span class="se">\n</span><span class="s">42</span><span class="se">\n</span><span class="s">"</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">ReadInRange</span><span class="p">(</span><span class="n">typed</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"chosen: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">istringstream</span><span class="w"> </span><span class="n">ended</span><span class="p">(</span><span class="s">"abc</span><span class="se">\n</span><span class="s">"</span><span class="p">);</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">ReadInRange</span><span class="p">(</span><span class="n">ended</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"input ended</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Enter a number from 1 to 100:
+That is not a number.
+Enter a number from 1 to 100:
+-5 is out of range.
+Enter a number from 1 to 100:
+250 is out of range.
+Enter a number from 1 to 100:
+chosen: 42
+Enter a number from 1 to 100:
+That is not a number.
+Enter a number from 1 to 100:
+input ended</pre></div>
+<p>Two kinds of invalid input appear here, and they are handled differently. <code>abc</code> is a <strong>format</strong> error: the stream fails, so it needs <code>clear()</code> and <code>ignore()</code>. <code>-5</code> and <code>250</code> are <strong>range</strong> errors: the read succeeded and the stream is perfectly healthy, so all the function does is ask again. Calling <code>clear()</code> after a range error would be harmless but pointless. Leaving it out after a format error is the bug.</p>
+<div class="admonition danger">
+<p class="admonition-title">Common mistake: forgetting the end of input</p>
+<p>The second call shows why the <code>eof()</code> test is not optional. Once the input is gone, every read fails, <code>clear()</code> makes the stream usable again, and the next read fails again immediately. A loop that handles format errors but never tests <code>eof()</code> runs forever as soon as someone presses Ctrl-D, or when a file runs out.</p>
+</div>
+<section class="deck" data-deck="36.range-error 36.forever" aria-label="Check yourself"></section>
+<h2 id="choosing-what-to-skip">Choosing what to skip</h2>
+<p><code>clear()</code> is always the same call. The argument to <code>ignore()</code> is where you decide, from the format of your data, how much to throw away.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Situation</th>
+<th>Call</th>
+<th>What it discards</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>One record per line</td>
+<td><code>ignore(max, '\n')</code></td>
+<td>the rest of this line</td>
+</tr>
+<tr>
+<td>Records separated by <code>;</code></td>
+<td><code>ignore(max, ';')</code></td>
+<td>the rest of this record</td>
+</tr>
+<tr>
+<td>A single stray character between values</td>
+<td><code>ignore()</code></td>
+<td>one character</td>
+</tr>
+<tr>
+<td>A field of known width</td>
+<td><code>ignore(8)</code></td>
+<td>exactly 8 characters (or fewer at the end)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Here <code>max</code> stands for <code>std::numeric_limits&lt;std::streamsize&gt;::max()</code>.</p>
+<p>Skipping is a choice with a cost: the characters you discard are gone. In the earlier example, a bad value on a line threw away the good value next to it. Decide whether that is acceptable for your program and, if you skip, report how many records were lost, as <code>ReadSamples</code> does with its counter. The other policy, throwing an exception as in the last lesson, is just as valid when a damaged record means the whole file cannot be trusted. Read the objective of the program before choosing between them.</p>
+<section class="deck" data-deck="36.choose-ignore" aria-label="Check yourself"></section><section class="exercise" id="ex-next-int" data-exercise="36.next-int" aria-label="Exercise"></section>
+<h3 id="discarding-the-leftover-newline">Discarding the leftover newline</h3>
+<p>The same tool fixes the hazard from earlier lessons. After <code>std::cin &gt;&gt; age</code> the newline that ended the number is still unread, so a following <code>std::getline</code> returns an empty line. Discard through the end of that line first:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;limits&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">age</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">numeric_limits</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">streamsize</span><span class="o">&gt;::</span><span class="n">max</span><span class="p">(),</span><span class="w"> </span><span class="sc">'\n'</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">line</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">getline</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="p">,</span><span class="w"> </span><span class="n">line</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"age="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" line=["</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">line</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"]</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-input"><div class="io-label">Input</div><pre>21
+hello world</pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>age=21 line=[hello world]</pre></div>
+<p>A bare <code>std::cin.ignore()</code> often works in a quick test, because it throws away exactly the newline. It breaks as soon as the user types a space or another character after the number, so the full "to the newline" form is the safe one.</p>
+<section class="deck" data-deck="36.bare-ignore" aria-label="Check yourself"></section><section class="exercise" id="ex-age-name" data-exercise="36.age-name" aria-label="Exercise"></section>
+<h3 id="an-alternative-one-line-at-a-time">An alternative: one line at a time</h3>
+<p>When your data is one record per line, you can avoid recovering the main stream at all. Read each line with <code>std::getline</code> and parse it with its own <code>std::istringstream</code>, as in the last lesson. A bad line can only break its own temporary stream, which is thrown away anyway, so <code>clear()</code> and <code>ignore()</code> are not needed. Use <code>clear()</code> and <code>ignore()</code> when you are reading straight from the stream, as in the examples above, or when the records are separated by something other than newlines.</p>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>After a failed read the stream stays failed: it refuses all reads until its flags are cleared, and the characters that caused the failure are still in it. Recovery has to fix both.</li>
+<li><code>clear()</code> resets the stream's error flags to good. It does not remove any characters. Use it for format failures, and test <code>eof()</code> first, because clearing at the end of the input leads to an endless loop.</li>
+<li><code>ignore(n, delim)</code> discards up to <code>n</code> characters and stops after discarding <code>delim</code>, which it consumes. <code>ignore()</code> with no arguments discards one character. Use <code>std::numeric_limits&lt;std::streamsize&gt;::max()</code> from <code>&lt;limits&gt;</code> for "no limit".</li>
+<li>Call <code>clear()</code> before <code>ignore()</code>. On a failed stream, <code>ignore()</code> does nothing.</li>
+<li>The recipe: check <code>fail()</code>, then check <code>eof()</code> (stop if true), then <code>clear()</code>, then <code>ignore(...)</code>, then continue.</li>
+<li>Pick <code>ignore</code>'s arguments from the data format: to the newline for one record per line, to the delimiter for delimited records, or a fixed count.</li>
+<li>Skipping loses data. Count what you skip, or throw an exception if damaged data should stop the program.</li>
+<li>A range error is not a stream failure: the stream is fine, so just ask again.</li>
+<li><code>std::cin &gt;&gt; n</code> followed by <code>ignore(max, '\n')</code> discards the leftover newline, so a following <code>std::getline</code> reads the next line.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="36.r-two-clears 36.r-eof-clear 36.r-getline-alternative 36.r-loop-trace"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="36-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Line Checker</h3>
+    <label class="solved"><input type="checkbox" data-solved="36-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A form-processing tool receives a count <code>K</code> on the first line, followed by <code>K</code> lines. Each of those lines is supposed to <strong>start</strong> with an integer, and anything after that integer on the line is notes that the tool must ignore. Some lines are damaged and do not start with an integer at all.</p>
+<p>Write a program that goes through the <code>K</code> lines and reports, for each one, either the integer the line starts with or that the line is not a number. A bad line must not affect the lines after it, and the notes after a good number must not be mistaken for the next line's number.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>Line 1: the integer <code>K</code>.</li>
+<li>Next <code>K</code> lines: each one holds a token that is either an integer or something else, optionally followed by more text.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>K</code> lines. For line number <code>i</code> (counting from 1 among the <code>K</code> lines):</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>line i: &lt;the integer&gt;</code></pre></div>
+<p>or, if the line does not start with an integer:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>line i: not a number</code></pre></div></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>3
+42
+abc
+7 apples</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>line 1: 42
+line 2: not a number
+line 3: 7</pre></div></div></div><div class="why"><p>Line 1 holds 42. Line 2, <code>abc</code>, makes the read fail, so the program resets the stream and throws that line away. Line 3 starts with 7, and <code>apples</code> is discarded along with the rest of the line.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>3
+5 6
+x y
+-12abc</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>line 1: 5
+line 2: not a number
+line 3: -12</pre></div></div></div><div class="why"><p>On line 1 only the 5 is wanted. If the <code>6</code> were left in the stream, line 2 would read it and report <code>6</code>. Line 2 fails on <code>x</code>. Line 3 starts with <code>-12</code>, which is a valid integer even though <code>abc</code> follows it.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= K &lt;= 1,000</code>.</li>
+<li>Every one of the <code>K</code> lines is non-empty and contains at least one non-whitespace character.</li>
+<li>A number, when there is one, fits in an <code>int</code>.</li>
+<li>Use <code>clear()</code> and <code>ignore()</code>; do not read the lines with <code>std::getline</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="36-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Read <code>K</code> first, then loop <code>K</code> times. Read an <code>int</code> each time. If the read failed, call <code>clear()</code>. In both cases, finish the iteration by discarding the rest of the line with <code>ignore</code> and <code>'\n'</code>; <code>std::numeric_limits&lt;std::streamsize&gt;::max()</code> from <code>&lt;limits&gt;</code> is the "no limit" count.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;limits&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">line</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">line</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">line</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="p">.</span><span class="n">fail</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"line "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">line</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": not a number</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"line "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">line</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">numeric_limits</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">streamsize</span><span class="o">&gt;::</span><span class="n">max</span><span class="p">(),</span><span class="w"> </span><span class="sc">'\n'</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The <code>clear()</code> has to come before the <code>ignore()</code>, because <code>ignore()</code> does nothing on a failed stream. The single <code>ignore</code> at the bottom of the loop serves both outcomes: it discards the bad text after a failure and the notes (or the leftover <code>6</code>) after a success. Reading <code>K</code> leaves its newline in the stream, but the first <code>&gt;&gt;</code> of the loop skips whitespace, so that newline does no harm.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="36-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Numbers in the Noise</h3>
+    <label class="solved"><input type="checkbox" data-solved="36-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A log scraper has to pull every whole number out of a block of text that is mostly noise: words, punctuation, and symbols mixed in with the numbers. Write a function that reads a stream to the end and returns every number it finds, in order.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ExtractInts</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">istream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">is</span><span class="p">);</span></code></pre></div>
+<p>A <strong>number</strong> is a maximal run of digits: <code>250</code> is one number, and in <code>a1b22</code> the numbers are <code>1</code> and <code>22</code>. Everything else is noise to be skipped.</p>
+<p>Do it with the stream's own operations: attempt a formatted <code>int</code> read, and when it fails because the next character is not part of a number, <code>clear()</code> the stream and <code>ignore()</code> that character before trying again.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>is</code>: a stream of text.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return a <code>std::vector&lt;int&gt;</code> with the numbers in the order they appear. If there are none, return an empty vector. The examples print the numbers separated by single spaces, or <code>none</code> if the vector is empty.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::istringstream text(&quot;order #17: 3 items, 250 total&quot;);
+ExtractInts(text);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>17 3 250</pre></div></div></div><div class="why"><p>The <code>#</code> and <code>:</code> and the words are skipped one character at a time. The digits <code>17</code>, <code>3</code>, and <code>250</code> are each read as a whole number.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::istringstream text(&quot;no digits here!&quot;);
+ExtractInts(text);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>none</pre></div></div></div><div class="why"><p>Every character is noise, so each attempted read fails, one character is skipped, and the loop continues until the end of the text. The function returns an empty vector and does not loop forever.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The text contains no <code>+</code> or <code>-</code> characters.</li>
+<li>Each run of digits has at most 9 digits.</li>
+<li>The text has at most 10,000 characters.</li>
+<li>The text may or may not end with a newline.</li>
+<li>Use <code>&gt;&gt;</code> for the numbers and <code>clear()</code> and <code>ignore()</code> for the noise.</li>
+</ul></div>
+  <div class="vs" data-vs="36-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Loop: try <code>is &gt;&gt; value</code>. If it succeeded, store the value. If it failed and <code>eof()</code> is true, the text is used up, so stop. Otherwise there is a non-digit in the way: <code>clear()</code>, then <code>ignore()</code> with no arguments to drop that one character, and go around again. After a failed read at a non-digit, nothing has been consumed, so each pass makes progress.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ExtractInts</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">istream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">is</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">numbers</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="nb">true</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="n">is</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">is</span><span class="p">.</span><span class="n">fail</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">is</span><span class="p">.</span><span class="n">eof</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">break</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="n">is</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+<span class="w">      </span><span class="n">is</span><span class="p">.</span><span class="n">ignore</span><span class="p">();</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">numbers</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">value</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">numbers</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>A failed read at a non-digit sets <code>failbit</code> but not <code>eofbit</code>, so <code>eof()</code> distinguishes "noise in the way" from "the text is finished". The recovery is <code>clear()</code> followed by <code>ignore()</code> with its default of one character, which advances past the offending character. The loop ends when a failed read has also reached the end of the text. A number at the very end of the text, with no newline after it, is still stored because the successful read comes first, and only the following read fails with <code>eof()</code>.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="36-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Waypoint Reader</h3>
+    <label class="solved"><input type="checkbox" data-solved="36-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A robot's route is stored as a list of waypoints in a text stream. Each waypoint is two integers followed by a semicolon, for example <code>3 4;</code>. Waypoints may be laid out with any whitespace between them, including line breaks, so the stream is <strong>not</strong> organized by lines.</p>
+<p>Some records are damaged: a number may be missing or replaced by letters, or there may be extra characters before the semicolon. Write a function that reads every well-formed waypoint, skips each damaged record, and counts how many it skipped.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Waypoint</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">y</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Waypoint</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ReadWaypoints</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">istream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">is</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">skipped</span><span class="p">);</span></code></pre></div>
+<p>A record is <strong>valid</strong> if it consists of an integer <code>x</code>, an integer <code>y</code>, and then a <code>;</code>, with any whitespace allowed between these three parts. A record that is not valid is skipped: discard everything up to and including the next <code>;</code>, and count it in <code>skipped</code>. Set <code>skipped</code> to 0 before you start.</p>
+<p>Define the <code>Waypoint</code> struct in your solution exactly as shown.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>is</code>: a stream of records.</li>
+<li><code>skipped</code>: an <code>int</code> that your function sets to the number of damaged records.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return the valid waypoints in the order they appear. The examples print each waypoint as <code>(x,y)</code> separated by single spaces on one line, then <code>skipped:</code> and the count on the next line.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::istringstream text(&quot;3 4; 5 6;\n7 8;&quot;);
+int skipped = 0;
+ReadWaypoints(text, skipped);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>(3,4) (5,6) (7,8)
+skipped: 0</pre></div></div></div><div class="why"><p>All three records are an integer, an integer, and a semicolon, so they are all valid. The line break is just whitespace.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::istringstream text(&quot;1 2; x 3; 4 5 6; 7 8;&quot;);
+int skipped = 0;
+ReadWaypoints(text, skipped);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>(1,2) (7,8)
+skipped: 2</pre></div></div></div><div class="why"><p><code>x 3;</code> fails on the <code>x</code>, so everything through its semicolon is discarded. In <code>4 5 6;</code>, the character after the two numbers is <code>6</code>, not <code>;</code>, so that record is invalid too, and the rest of it up to the semicolon is discarded. The records <code>1 2;</code> and <code>7 8;</code> are valid.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Every record, damaged or not, ends with a <code>;</code>, and the stream contains no other <code>;</code> characters. (Damaged records still have their terminating semicolon.)</li>
+<li>Numbers that appear in records fit in an <code>int</code>.</li>
+<li>At most 1,000 records.</li>
+<li>The text may end with whitespace after the last <code>;</code>.</li>
+<li>Use <code>clear()</code> and <code>ignore(n, delim)</code>; do not read the text with <code>std::getline</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="36-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Read <code>x</code>, <code>y</code>, and a <code>char</code> separator in one chain of <code>&gt;&gt;</code>. Three things can go wrong: a read fails (then check <code>eof()</code> to tell a clean end of the data from a damaged record), or all three reads succeed but the character is not <code>;</code>. In the damaged cases, call <code>ignore</code> with <code>;</code> as the delimiter. Remember that <code>ignore</code> only works after <code>clear()</code> if the stream failed.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;limits&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Waypoint</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">y</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Waypoint</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ReadWaypoints</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">istream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">is</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">skipped</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Waypoint</span><span class="o">&gt;</span><span class="w"> </span><span class="n">waypoints</span><span class="p">;</span>
+<span class="w">  </span><span class="n">skipped</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="nb">true</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">char</span><span class="w"> </span><span class="n">separator</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="sc">'\0'</span><span class="p">;</span>
+<span class="w">    </span><span class="n">is</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">separator</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">is</span><span class="p">.</span><span class="n">fail</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">is</span><span class="p">.</span><span class="n">eof</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">break</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="o">++</span><span class="n">skipped</span><span class="p">;</span>
+<span class="w">      </span><span class="n">is</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+<span class="w">      </span><span class="n">is</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">numeric_limits</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">streamsize</span><span class="o">&gt;::</span><span class="n">max</span><span class="p">(),</span><span class="w"> </span><span class="sc">';'</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">separator</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="sc">';'</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">++</span><span class="n">skipped</span><span class="p">;</span>
+<span class="w">      </span><span class="n">is</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">numeric_limits</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">streamsize</span><span class="o">&gt;::</span><span class="n">max</span><span class="p">(),</span><span class="w"> </span><span class="sc">';'</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">waypoints</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">Waypoint</span><span class="p">{</span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="n">y</span><span class="p">});</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">waypoints</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>There are two kinds of damage, and they are handled differently. If a read fails, the stream is in the fail state, so <code>clear()</code> must come first and then <code>ignore</code> skips to the semicolon. If all three reads succeed but the separator is the wrong character, the stream is healthy and only the <code>ignore</code> is needed. The <code>eof()</code> test ends the loop when the data is simply used up; because every record ends with a semicolon, a failure at the end of the stream can only mean there are no more records.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="36-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Forgiving Calculator</h3>
+    <label class="solved"><input type="checkbox" data-solved="36-4"><span>Solved</span></label></header>
+  <div class="prose"><p>Write a small command interpreter that keeps a running total and reads commands from standard input, one per line. The total starts at 0. The commands are:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>add N</code></td>
+<td>add the integer <code>N</code> to the total</td>
+</tr>
+<tr>
+<td><code>sub N</code></td>
+<td>subtract <code>N</code> from the total</td>
+</tr>
+<tr>
+<td><code>set N</code></td>
+<td>replace the total with <code>N</code></td>
+</tr>
+<tr>
+<td><code>show</code></td>
+<td>print <code>total =</code> and the total</td>
+</tr>
+<tr>
+<td><code>quit</code></td>
+<td>stop immediately, ignoring the rest of the input</td>
+</tr>
+</tbody>
+</table></div>
+<p>The interpreter must be forgiving of bad input and must never get stuck:</p>
+<ul>
+<li>If the word at the start of a line is not one of the commands above, print <code>unknown command:</code> followed by that word.</li>
+<li>If <code>add</code>, <code>sub</code>, or <code>set</code> is followed by something that is not a valid <code>int</code> (letters, or a number too large for an <code>int</code>), print <code>bad number for</code> followed by the command word, and leave the total unchanged.</li>
+<li>After every command except <code>quit</code>, whether it worked or not, discard the rest of that line. Extra text after a valid command is ignored, and a bad line must not damage the line after it.</li>
+<li>If the input ends without a <code>quit</code>, stop at the end of the input.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>Any number of lines, each starting with a command word (a word is a run of non-whitespace characters).</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>One output line for each <code>show</code>, each unknown command, and each bad number, in the order they happen. Commands that work silently print nothing.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>add 5
+add 7
+show
+sub 2
+show</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>total = 12
+total = 10</pre></div></div></div><div class="why"><p>The total goes 5, 12, then <code>show</code> prints it, then 10, and the second <code>show</code> prints that. <code>add</code>, <code>sub</code>, and the successful updates print nothing.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>set 40
+add x
+mul 3
+add 2 extra
+show
+add 99999999999
+quit
+show</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>bad number for add
+unknown command: mul
+total = 42
+bad number for add</pre></div></div></div><div class="why"><p><code>set 40</code> makes the total 40. <code>add x</code> fails to read a number, so the program reports it, resets the stream, and discards the line. <code>mul</code> is not a command. <code>add 2 extra</code> adds 2 (the total is now 42) and the leftover <code>extra</code> is discarded. <code>show</code> prints 42. The number 99999999999 is too large for an <code>int</code>, so that read fails as well. <code>quit</code> stops the program, so the last <code>show</code> never runs.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>At most 1,000 lines.</li>
+<li>Every <code>add</code>, <code>sub</code>, and <code>set</code> line has a second token on the same line. That token may not be a valid <code>int</code>.</li>
+<li>Valid numbers are in the range of an <code>int</code>. Keep the total in a <code>long long</code>.</li>
+<li>Command words are case-sensitive and contain no whitespace.</li>
+<li>The program must exit with status 0.</li>
+</ul></div>
+  <div class="vs" data-vs="36-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Read the command word with <code>&gt;&gt;</code> into a <code>std::string</code>; a word read only fails at the end of the input, so <code>while (std::cin &gt;&gt; word)</code> is a good outer loop. For the three number commands, read the number and test the stream. If it failed, print the message and call <code>clear()</code>. Finish every pass of the loop (except <code>quit</code>) with <code>ignore</code> up to <code>'\n'</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;limits&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">long</span><span class="w"> </span><span class="kt">long</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">word</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">word</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">word</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"quit"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">break</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">word</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"show"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"total = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">word</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"add"</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">word</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"sub"</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">word</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"set"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="kt">int</span><span class="w"> </span><span class="n">number</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">number</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">word</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"add"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">          </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">number</span><span class="p">;</span>
+<span class="w">        </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">word</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"sub"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">          </span><span class="n">total</span><span class="w"> </span><span class="o">-=</span><span class="w"> </span><span class="n">number</span><span class="p">;</span>
+<span class="w">        </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">          </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">number</span><span class="p">;</span>
+<span class="w">        </span><span class="p">}</span>
+<span class="w">      </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"bad number for "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">word</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">        </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"unknown command: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">word</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="p">.</span><span class="n">ignore</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">numeric_limits</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">streamsize</span><span class="o">&gt;::</span><span class="n">max</span><span class="p">(),</span><span class="w"> </span><span class="sc">'\n'</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The outer loop reads the command word, which ends the program cleanly at the end of the input. Reading a number is the only step that can put the stream into the fail state, and there <code>clear()</code> runs before the <code>ignore</code> at the bottom of the loop, so that <code>ignore</code> can do its work. A single <code>ignore</code> at the bottom serves every path: it drops the bad token after a failed number, the leftover <code>extra</code> after a good one, the arguments of an unknown command, and anything after <code>show</code>. <code>quit</code> leaves the loop before that <code>ignore</code>, since nothing further is read. The total is a <code>long long</code> so that up to 1,000 additions of large <code>int</code> values cannot overflow.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="36-streams-and-input-validation.html"><span>Previous</span><strong>Streams and input validation</strong></a><a class="next" href="38-functions-and-the-stack.html"><span>Next lesson</span><strong>Functions and the stack</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/36.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

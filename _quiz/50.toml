@@ -1,0 +1,367 @@
+[[mcq]]
+id = "which-step-fails"
+after = "Where the linker error comes from"
+ask = '''You compile each `.cc` file with `-c` and then link. Which step fails?'''
+lang = "text"
+code = '''
+// max.hpp
+template <typename T>
+T Max(T a, T b);
+
+// max.cc   (includes max.hpp)
+template <typename T>
+T Max(T a, T b) { return a < b ? b : a; }
+
+// main.cc  (includes max.hpp)
+int main() { return Max(2, 9); }
+'''
+right = ['''Linking `main.o` with `max.o`''', '''`main.cc` compiles against the declaration and leaves a call to `Max<int>` for the linker. No object file ever generated it.''']
+wrong = [
+  ['''Compiling `main.cc`''', '''A declaration is enough to check the call. The compiler trusts that the definition will turn up at link time.'''],
+  ['''Compiling `max.cc`''', '''The template is valid C++ by itself. With nothing using it here, the file simply produces no `Max` code.'''],
+  ['''None, the program builds''', '''This works for an ordinary function split this way, but a template generates no code where nothing uses it.'''],
+]
+
+[[mcq]]
+id = "explicit-instantiation"
+after = "Where the linker error comes from"
+ask = '''The template body is in `twice.cc`, ending with the line shown. `main` calls `Twice(4)` and `Twice(2.5)`. What does the linker report as missing?'''
+lang = "text"
+code = '''
+// twice.cc
+template <typename T>
+T Twice(T x) { return x + x; }
+
+template int Twice<int>(int);
+'''
+right = ['''Only `Twice<double>`''', '''The last line forces the `int` version into `twice.o`. Nothing produces the `double` version, because `twice.cc` never asked for it.''']
+wrong = [
+  ['''Only `Twice<int>`''', '''`Twice<int>` is exactly the one that the explicit instantiation line creates in `twice.o`.'''],
+  ['''Both versions''', '''An explicit instantiation really does generate code, so calls to the `int` version link.'''],
+  ['''Nothing is missing''', '''Forcing one type does not provide the others. Each type is a separate function.'''],
+]
+
+[[mcq]]
+id = "two-includes"
+after = "Definitions go in headers"
+ask = '''`util.hpp` is included by both `a.cc` and `b.cc`, and both are linked into one program. What goes wrong?'''
+code = '''
+#ifndef UTIL_HPP_
+#define UTIL_HPP_
+
+template <typename T>
+T Triple(T x) { return x * 3; }
+
+int Negate(int x) { return -x; }
+
+#endif
+'''
+verify = "compiles"
+right = ['''`Negate` is defined twice''', '''Each translation unit gets its own definition of the ordinary function, and the linker rejects the duplicate. Template instantiations are exempt.''']
+wrong = [
+  ['''`Triple` is defined twice''', '''Both files may instantiate the same template. The linker is allowed to keep one copy and drop the other.'''],
+  ['''Both functions are defined twice''', '''Templates have a special exemption, so only the ordinary function causes trouble.'''],
+  ['''Nothing, thanks to the guard''', '''An include guard works within one translation unit. `a.cc` and `b.cc` are compiled separately and each sees the header once.'''],
+]
+
+[[mcq]]
+id = "which-fix"
+after = "Definitions go in headers"
+ask = '''`Peak`'s body is in `peak.cc` and the build ends in an undefined symbol. Which change fixes it for **any** type a caller might use?'''
+right = ['''Move the whole definition into `peak.hpp`''', '''Each file that includes the header then sees the body and can instantiate it for whatever types it uses.''']
+wrong = [
+  ['''Add `template int Peak<int>(int, int);` to `peak.cc`''', '''This explicit instantiation produces the `int` version only. A call with `double` would still fail to link.'''],
+  ['''Add an include guard around the code in `peak.cc`''', '''A guard stops repeated inclusion. It does not cause any instantiation or show the body to other files.'''],
+  ['''Compile `peak.cc` before the files that call it''', '''Each source file is compiled alone, so the order makes no difference to what any of them can see.'''],
+]
+
+[[mcq]]
+id = "cast-too-late"
+after = "Multiple type parameters"
+ask = '''What does this print?'''
+code = '''
+template <typename R, typename T>
+R Share(T total, T people) {
+  return static_cast<R>(total / people);
+}
+
+int main() {
+  std::cout << Share<double>(7, 2);
+}
+'''
+verify = "output"
+right = ['''`3`''', '''`T` is `int`, so `total / people` is integer division and gives 3. Only that finished result is converted to `double`.''']
+wrong = [
+  ['''`3.5`''', '''This needs the cast on `total` before dividing. `R` changes the result's type, not how `T` values divide.'''],
+  ['''`4`''', '''Integer division drops the fraction. Nothing rounds 3.5 up.'''],
+  ['''`3.0`''', '''The value is a `double`, but `std::cout` prints a whole `double` without a decimal point.'''],
+]
+
+[[mcq]]
+id = "one-explicit"
+after = "What can be deduced"
+ask = '''What does this print?'''
+code = '''
+template <typename A, typename B>
+void Halves(A a, B b) {
+  std::cout << a / 2 << " " << b / 2;
+}
+
+int main() {
+  Halves<double>(5, 5);
+}
+'''
+verify = "output"
+right = ['''`2.5 2`''', '''Explicit arguments fill from the left, so only `A` is `double`. `B` is deduced from the second argument as `int`.''']
+wrong = [
+  ['''`2.5 2.5`''', '''One explicit argument does not set both parameters. `B` is still deduced, and `5` is an `int`.'''],
+  ['''`2 2.5`''', '''The list is matched to the template header left to right, so `<double>` goes to `A`, not `B`.'''],
+  ['''`2 2`''', '''The explicit argument overrides what `5` would deduce, so `a` is a `double`.'''],
+]
+
+[[mcq]]
+id = "header-order"
+after = "What can be deduced"
+ask = '''Which call in the blank prints `3.5`?'''
+code = '''
+template <typename In, typename Out>
+Out Halve(In value) {
+  return static_cast<Out>(value) / 2;
+}
+
+int main() {
+  std::cout << ____;
+}
+'''
+verify = "fill"
+prints = "3.5"
+right = ['''`Halve<int, double>(7)`''', '''`In` is first in the header and `Out` second. `Out` appears only in the return type, so both must be listed to reach it.''']
+wrong = [
+  ['''`Halve<double>(7)`''', '''A single argument fills `In`, the first parameter. `Out` is left unknown, so this does not compile.'''],
+  ['''`Halve<double, int>(7)`''', '''This sets `Out` to `int`, so the division is integer division and prints 3.'''],
+  ['''`Halve(7)`''', '''No function parameter mentions `Out`, and the compiler never deduces it from where the result goes.'''],
+]
+
+[[type]]
+id = "name-the-type"
+after = "What can be deduced"
+ask = '''Fill in the call so that this prints `0.25`.'''
+code = '''
+template <typename T>
+T One() {
+  return 1;
+}
+
+int main() {
+  std::cout << ____ / 4;
+}
+'''
+verify = "fill"
+prints = "0.25"
+answers = ["One<double>()", "One<float>()"]
+why = '''`One` has no parameters, so there is nothing to deduce `T` from and you must name it. With a floating-point `T`, dividing by 4 keeps the fraction.'''
+
+[[code]]
+id = "flip-pair"
+after = "What can be deduced"
+title = "Flip a pair"
+kind = "function"
+prompt = '''
+Write a function template `Flip` that takes a `std::pair` and returns a new pair with the two parts swapped. The two parts may have different types, and the caller's pair must not change.
+'''
+given = '''
+template <typename A, typename B>
+void Print(const std::pair<A, B>& p) {
+  std::cout << p.first << " " << p.second;
+}
+'''
+starter = '''
+// Flip returns the wrong thing: fix its return type and body.
+template <typename A, typename B>
+std::pair<A, B> Flip(const std::pair<A, B>& p) {
+  return p;
+}
+'''
+solution = '''
+template <typename A, typename B>
+std::pair<B, A> Flip(const std::pair<A, B>& p) {
+  return {p.second, p.first};
+}
+'''
+hint = '''The result's first part has the type of the input's second part. Say that in the return type.'''
+takeaway = '''Type parameters can be rearranged in the return type, and both are still deduced from the argument.'''
+[[code.tests]]
+run = '''std::pair<std::string, int> p = {"ann", 31};
+Print(Flip(p));'''
+expect = "31 ann"
+[[code.tests]]
+run = '''std::pair<char, double> p = {'x', 2.5};
+Print(Flip(p));'''
+expect = "2.5 x"
+[[code.tests]]
+run = '''std::pair<int, int> p = {1, 2};
+Flip(p);
+Print(p);  // unchanged'''
+expect = "1 2"
+
+[[mcq]]
+id = "map-value-type"
+after = "Parameters that must agree"
+ask = '''Which call does **not** compile?'''
+code = '''
+template <typename K, typename V>
+bool Is(const std::map<K, V>& m, const K& key, const V& value) {
+  return m.count(key) > 0 && m.at(key) == value;
+}
+
+int main() {
+  std::map<int, double> price = {{1, 2.0}};
+  std::cout << Is(price, 1, 2.0);
+  std::cout << Is(price, 1, 2);
+  std::cout << Is<int, double>(price, 1, 2);
+  std::cout << Is(price, 1, price.at(1));
+}
+'''
+verify = "error"
+error_line = 9
+right = ['''`Is(price, 1, 2)`''', '''The map says `V = double`, but the last argument says `V = int`. Deduction needs one answer and does not convert.''']
+wrong = [
+  ['''`Is(price, 1, 2.0)`''', '''The map gives `K = int` and `V = double`, and the other two arguments have exactly those types.'''],
+  ['''`Is<int, double>(price, 1, 2)`''', '''Both types are named, so nothing is deduced. The `int` 2 converts to a temporary `double`.'''],
+  ['''`Is(price, 1, price.at(1))`''', '''`price.at(1)` is a `double`, the same as the map's value type, so `V` is deduced consistently.'''],
+]
+
+[[mcq]]
+id = "tie-goes-plain"
+after = "Overloading with templates"
+ask = '''What does this print?'''
+code = '''
+template <typename T>
+void Tag(T) { std::cout << "T "; }
+
+void Tag(double) { std::cout << "D "; }
+
+int main() {
+  Tag(2);
+  Tag(2.0);
+  Tag('a');
+}
+'''
+verify = "output"
+right = ['''`T D T`''', '''For `2` and `'a'` the template matches exactly, which beats converting to `double`. For `2.0` both are exact, so the plain function wins.''']
+wrong = [
+  ['''`D D D`''', '''A plain function does not win just because a conversion is possible. It wins only when the matches are equally good.'''],
+  ['''`T T T`''', '''The template could make a `double` version, but on an exact tie the non-template is chosen.'''],
+  ['''`D D T`''', '''`Tag(2)` would need `int` converted to `double` for the plain function, so the exact template wins.'''],
+]
+
+[[code]]
+id = "bool-overload"
+after = "Overloading with templates"
+title = "Special-case bool"
+kind = "function"
+prompt = '''
+`Show` turns any printable value into text, but a `bool` comes out as `1` or `0`. Without editing the template, add something so that a `bool` becomes `yes` or `no`. Other types must behave as before.
+'''
+given = '''
+template <typename T>
+std::string Show(const T& value) {
+  std::ostringstream out;
+  out << value;
+  return out.str();
+}
+'''
+starter = '''
+// add your code here
+'''
+solution = '''
+std::string Show(bool value) {
+  return value ? "yes" : "no";
+}
+'''
+hint = '''An ordinary function may share its name with a template. Think about who wins an exact tie.'''
+takeaway = '''A plain overload replaces the generic behavior for one type, because it beats the template on an exact tie.'''
+[[code.tests]]
+run = '''std::cout << Show(true) << " " << Show(false);'''
+expect = "yes no"
+[[code.tests]]
+run = '''std::cout << Show(1) << " " << Show(0);'''
+expect = "1 0"
+[[code.tests]]
+run = '''std::cout << Show(2.5) << " " << Show(std::string("ok"));'''
+expect = "2.5 ok"
+[[code.tests]]
+run = '''int age = 20;
+std::cout << Show(age > 18);'''
+expect = "yes"
+
+# ---- recall
+
+[[mcq]]
+id = "r-symbol-name"
+recall = true
+ask = '''A build ends with `undefined symbol: int Count<char>(...)`, although every `.cc` file compiled. Where should you look first?'''
+right = ['''For a template body sitting in a `.cc` file''', '''The `<char>` shows a template instantiation. Its users saw only a declaration, so no file generated it.''']
+wrong = [
+  ['''For a missing `#include` in the calling file''', '''Without any declaration, the call would fail while compiling that file, before linking.'''],
+  ['''For a missing include guard in the header''', '''A missing guard can cause redefinition errors while compiling. It does not remove a definition.'''],
+  ['''For a syntax error inside the template body''', '''A syntax error stops a compile step, and here every compile step succeeded.'''],
+]
+
+[[mcq]]
+id = "r-object-contents"
+recall = true
+ask = '''`shapes.cc` defines a function template and an ordinary function, and calls neither. Which of them end up as code in `shapes.o`?'''
+right = ['''Only the ordinary function''', '''An ordinary function is compiled as it stands, since another file may call it. A template has no types yet, so there is nothing to generate.''']
+wrong = [
+  ['''Only the function template''', '''This is backwards. The template is the one that needs a use before any code exists.'''],
+  ['''Both of them''', '''A template is a recipe. Without a concrete type the compiler cannot produce machine code from it.'''],
+  ['''Neither of them''', '''Unused ordinary functions are still compiled, because the linker may need them for another file.'''],
+]
+
+[[mcq]]
+id = "r-two-params"
+recall = true
+ask = '''How many different instantiations of `Join` does this program need?'''
+code = '''
+template <typename A, typename B>
+void Join(A a, B b) {
+  std::cout << a << b;
+}
+
+int main() {
+  Join(1, 'x');
+  Join('x', 1);
+  Join(7, 'y');
+  Join<int, int>(1, 'z');
+}
+'''
+verify = "compiles"
+right = ['''3''', '''The combinations are `<int, char>`, `<char, int>` and `<int, int>`. Order matters, and the third call reuses the first.''']
+wrong = [
+  ['''4''', '''This counts calls. `Join(7, 'y')` has the same types as `Join(1, 'x')`, so no new function is made.'''],
+  ['''2''', '''The last call names `<int, int>`, so it does not reuse `<int, char>` even though a `char` literal is passed.'''],
+  ['''1''', '''Every distinct combination of `A` and `B` is its own generated function.'''],
+]
+
+[[mcq]]
+id = "r-template-or-plain"
+recall = true
+ask = '''What does this print?'''
+code = '''
+template <typename T>
+int Kind(T) { return 1; }
+
+int Kind(int) { return 2; }
+
+int main() {
+  std::cout << Kind(3) << Kind<int>(3) << Kind(3L);
+}
+'''
+verify = "output"
+right = ['''`211`''', '''`Kind(3)` ties, so the plain function wins. Writing `<int>` asks for the template, and `3L` is a `long`, which only the template matches exactly.''']
+wrong = [
+  ['''`222`''', '''Angle brackets name the template, and a `long` is better served by an exact template match than by a conversion.'''],
+  ['''`212`''', '''`3L` is a `long`. The template takes it exactly, so no conversion to `int` is used.'''],
+  ['''`111`''', '''When both match exactly, as with `Kind(3)`, the non-template is preferred.'''],
+]

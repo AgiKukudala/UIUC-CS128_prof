@@ -1,0 +1,951 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Graph representations · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="68">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#one-graph-several-layouts" data-marks=""><span>One graph, several layouts</span></a></li><li><a href="#what-a-graph-class-must-do" data-marks="q:68.contract-calls"><span>What a graph class must do</span></a></li><li><a href="#adjacency-matrix" data-marks="q:68.read-column q:68.no-mirror q:68.renumber c:68.is-symmetric"><span>Adjacency matrix</span></a></li><li><a href="#adjacency-list" data-marks="q:68.bracket-lookup q:68.half-remove"><span>Adjacency list</span></a></li><li><a href="#edge-list" data-marks="q:68.isolated-lost"><span>Edge list</span></a></li><li><a href="#edge-labels" data-marks="q:68.zero-weight"><span>Edge labels</span></a></li><li><a href="#choosing-a-layout" data-marks="q:68.memory-sparse q:68.which-layout q:68.indegree-list q:68.ones-count"><span>Choosing a layout</span></a></li><li><a href="#converting-between-layouts" data-marks="q:68.once-only c:68.reverse-arrows"><span>Converting between layouts</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:68.r-list-entries q:68.r-remove-middle q:68.r-list-to-e q:68.r-at-const"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="68-1"><span>Count the Friendships</span></a></li><li><a href="#problem-2" data-pmark="68-2"><span>List to Matrix</span></a></li><li><a href="#problem-3" data-pmark="68-3"><span>Road Map with an Adjacency List</span></a></li><li><a href="#problem-4" data-pmark="68-4"><span>Follower Report</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 13, lesson 64 of 76</p>
+      <h1>Graph representations</h1>
+      <p class="lede">A graph can be stored as an adjacency matrix, an adjacency list, or an edge list; each makes different operations cheap, and you can convert between them.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="one-graph-several-layouts">One graph, several layouts</h2>
+<p>Last lesson described graphs on paper: vertices, edges, neighbors, degree. C++ has no built-in graph type, so before you can write any code you have to decide how to store one. That decision matters, because every graph question you will ask is answered by looking at the stored data, and different layouts make different questions cheap:</p>
+<ul>
+<li>Is there an edge from <code>a</code> to <code>b</code>?</li>
+<li>Who are the neighbors of <code>v</code>?</li>
+<li>How much memory does the graph need?</li>
+<li>How painful is it to add or remove a vertex?</li>
+</ul>
+<p>This lesson compares three common layouts: the <strong>adjacency matrix</strong>, the <strong>adjacency list</strong>, and the <strong>edge list</strong>. All three describe the same graph, so you can convert between them without losing anything. We will use this graph throughout, with vertices A to E and five edges:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  A --- B
+  |     |
+  C --- D --- E</code></pre></div>
+<h2 id="what-a-graph-class-must-do">What a graph class must do</h2>
+<p>Whatever the layout, a graph class offers the same operations. Each takes vertices by their <strong>label</strong> (here, a <code>std::string</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AddVertex(v)</code></td>
+<td>Adds a vertex with no edges. Throws <code>std::invalid_argument</code> if <code>v</code> already exists.</td>
+</tr>
+<tr>
+<td><code>RemoveVertex(v)</code></td>
+<td>Removes <code>v</code> and every edge that touches it. Throws if <code>v</code> does not exist.</td>
+</tr>
+<tr>
+<td><code>AddEdge(from, to)</code></td>
+<td>Adds an edge. Does nothing if it already exists. Throws if either vertex is missing.</td>
+</tr>
+<tr>
+<td><code>RemoveEdge(from, to)</code></td>
+<td>Removes the edge. Throws if it or either vertex is missing.</td>
+</tr>
+<tr>
+<td><code>GetNeighbors(v)</code></td>
+<td>Returns the vertices adjacent to <code>v</code>. Throws if <code>v</code> does not exist.</td>
+</tr>
+<tr>
+<td><code>VertexExists(v)</code></td>
+<td>Is there a vertex with this label?</td>
+</tr>
+<tr>
+<td><code>EdgeExists(from, to)</code></td>
+<td>Is there an edge from <code>from</code> to <code>to</code>?</td>
+</tr>
+</tbody>
+</table></div>
+<p>A graph can be directed or undirected, so the constructor takes a <code>directed</code> flag. For an undirected graph, <code>AddEdge(a, b)</code> must make <code>b</code> a neighbor of <code>a</code> and <code>a</code> a neighbor of <code>b</code>. The classes below implement most of these operations; <code>RemoveEdge</code> is the same idea as <code>AddEdge</code> run backwards, and later sections cover edge labels (weights).</p>
+<section class="deck" data-deck="68.contract-calls" aria-label="Check yourself"></section>
+<h2 id="adjacency-matrix">Adjacency matrix</h2>
+<p>An <strong>adjacency matrix</strong> is a square grid with one row and one column per vertex. The cell in row <code>i</code>, column <code>j</code> is 1 if there is an edge from vertex <code>i</code> to vertex <code>j</code>, and 0 if there is not. For our graph:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>    A B C D E
+  A 0 1 1 0 0
+  B 1 0 0 1 0
+  C 1 0 0 1 0
+  D 0 1 1 0 1
+  E 0 0 0 1 0</code></pre></div>
+<p>Some facts that fall out of the layout:</p>
+<ul>
+<li>Looking up one edge is one cell: row A, column D holds 0, so there is no edge from A to D.</li>
+<li>The neighbors of a vertex are the 1s in its row. The row for D has 1s in the columns B, C, and E.</li>
+<li>An undirected graph gives a <strong>symmetric</strong> matrix, because each edge fills two cells (A to B and B to A). A simple graph has zeros on the diagonal.</li>
+<li>The matrix has V × V cells no matter how many edges exist.</li>
+</ul>
+<p>Rows and columns are numbered, but our vertices have names. The class therefore keeps <code>labels_</code> (index to name) and <code>index_of_</code> (name to index), and <code>cells_</code> is a <code>std::vector&lt;std::vector&lt;int&gt;&gt;</code>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">GraphAdjMatrix</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">GraphAdjMatrix</span><span class="p">(</span><span class="kt">bool</span><span class="w"> </span><span class="n">directed</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">directed_</span><span class="p">(</span><span class="n">directed</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">VertexExists</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">index_of_</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">AddVertex</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">VertexExists</span><span class="p">(</span><span class="n">label</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"vertex already exists"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">index_of_</span><span class="p">[</span><span class="n">label</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">labels_</span><span class="p">.</span><span class="n">size</span><span class="p">();</span>
+<span class="w">    </span><span class="n">labels_</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">label</span><span class="p">);</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">row</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">cells_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">row</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span><span class="w">  </span><span class="c1">// a new column at the end of every existing row</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">cells_</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">labels_</span><span class="p">.</span><span class="n">size</span><span class="p">(),</span><span class="w"> </span><span class="mi">0</span><span class="p">));</span><span class="w">  </span><span class="c1">// and a new row</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">AddEdge</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">from</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Index</span><span class="p">(</span><span class="n">from</span><span class="p">);</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Index</span><span class="p">(</span><span class="n">to</span><span class="p">);</span>
+<span class="w">    </span><span class="n">cells_</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="n">j</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">directed_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">cells_</span><span class="p">[</span><span class="n">j</span><span class="p">][</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w">  </span><span class="c1">// an undirected edge fills two cells</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">EdgeExists</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">from</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">cells_</span><span class="p">[</span><span class="n">Index</span><span class="p">(</span><span class="n">from</span><span class="p">)][</span><span class="n">Index</span><span class="p">(</span><span class="n">to</span><span class="p">)]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">GetNeighbors</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">row</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">cells_</span><span class="p">[</span><span class="n">Index</span><span class="p">(</span><span class="n">label</span><span class="p">)];</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">neighbors</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">row</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">j</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">row</span><span class="p">[</span><span class="n">j</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">neighbors</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">labels_</span><span class="p">[</span><span class="n">j</span><span class="p">]);</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">neighbors</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">RemoveVertex</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">gone</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Index</span><span class="p">(</span><span class="n">label</span><span class="p">);</span>
+<span class="w">    </span><span class="n">cells_</span><span class="p">.</span><span class="n">erase</span><span class="p">(</span><span class="n">cells_</span><span class="p">.</span><span class="n">begin</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">gone</span><span class="p">);</span><span class="w">  </span><span class="c1">// remove its row</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">row</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">cells_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">row</span><span class="p">.</span><span class="n">erase</span><span class="p">(</span><span class="n">row</span><span class="p">.</span><span class="n">begin</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">gone</span><span class="p">);</span><span class="w">      </span><span class="c1">// remove its column</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">labels_</span><span class="p">.</span><span class="n">erase</span><span class="p">(</span><span class="n">labels_</span><span class="p">.</span><span class="n">begin</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">gone</span><span class="p">);</span>
+<span class="w">    </span><span class="n">index_of_</span><span class="p">.</span><span class="n">erase</span><span class="p">(</span><span class="n">label</span><span class="p">);</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">gone</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">labels_</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">index_of_</span><span class="p">[</span><span class="n">labels_</span><span class="p">[</span><span class="n">i</span><span class="p">]]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">i</span><span class="p">;</span><span class="w">          </span><span class="c1">// later vertices moved up one place</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Print</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">labels_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">label</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">cells_</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">labels_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">      </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">cell</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">cells_</span><span class="p">[</span><span class="n">i</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">cell</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">Index</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="w"> </span><span class="n">found</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">index_of_</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">label</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">found</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">index_of_</span><span class="p">.</span><span class="n">end</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"no such vertex: "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">label</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">found</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">directed_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">labels_</span><span class="p">;</span><span class="w">              </span><span class="c1">// labels_[i] names row and column i</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="o">&gt;</span><span class="w"> </span><span class="n">index_of_</span><span class="p">;</span><span class="w">  </span><span class="c1">// the reverse lookup</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">cells_</span><span class="p">;</span><span class="w">          </span><span class="c1">// cells_[i][j] is 1 for an edge i -&gt; j</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">GraphAdjMatrix</span><span class="w"> </span><span class="n">g</span><span class="p">(</span><span class="nb">false</span><span class="p">);</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"B"</span><span class="p">,</span><span class="w"> </span><span class="s">"C"</span><span class="p">,</span><span class="w"> </span><span class="s">"D"</span><span class="p">,</span><span class="w"> </span><span class="s">"E"</span><span class="p">})</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">g</span><span class="p">.</span><span class="n">AddVertex</span><span class="p">(</span><span class="n">name</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">AddEdge</span><span class="p">(</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"B"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">AddEdge</span><span class="p">(</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"C"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">AddEdge</span><span class="p">(</span><span class="s">"B"</span><span class="p">,</span><span class="w"> </span><span class="s">"D"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">AddEdge</span><span class="p">(</span><span class="s">"C"</span><span class="p">,</span><span class="w"> </span><span class="s">"D"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">AddEdge</span><span class="p">(</span><span class="s">"D"</span><span class="p">,</span><span class="w"> </span><span class="s">"E"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">Print</span><span class="p">();</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">boolalpha</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"A-B edge? "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">EdgeExists</span><span class="p">(</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"B"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"A-D edge? "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">EdgeExists</span><span class="p">(</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"D"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"neighbors of D:"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">GetNeighbors</span><span class="p">(</span><span class="s">"D"</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">RemoveVertex</span><span class="p">(</span><span class="s">"B"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">Print</span><span class="p">();</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>  A B C D E
+A 0 1 1 0 0
+B 1 0 0 1 0
+C 1 0 0 1 0
+D 0 1 1 0 1
+E 0 0 0 1 0
+A-B edge? true
+A-D edge? false
+neighbors of D: B C E
+  A C D E
+A 0 1 0 0
+C 1 0 1 0
+D 0 1 0 1
+E 0 0 1 0</pre></div>
+<p><code>AddVertex</code> has to touch every row: each existing row gets a new column, and a new row is added at the bottom. <code>AddEdge</code> sets one cell (two for an undirected graph), and <code>GetNeighbors</code> scans a whole row, which takes time proportional to V even if the vertex has one neighbor. <code>RemoveVertex</code> is the most expensive operation. It erases a row and a column, and every vertex after it moves up one index, so <code>index_of_</code> has to be rewritten. After removing B, C went from index 2 to index 1, and the printed matrix shows it.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: forgetting the mirror cell</p>
+<p>In an undirected graph, <code>cells_[i][j] = 1;</code> alone is not enough. Without the second assignment <code>cells_[j][i] = 1;</code>, <code>GetNeighbors("B")</code> would report A but <code>GetNeighbors("A")</code> would not report B, and the graph would behave as if it were directed.</p>
+</div>
+<section class="deck" data-deck="68.read-column 68.no-mirror 68.renumber" aria-label="Check yourself"></section><section class="exercise" id="ex-is-symmetric" data-exercise="68.is-symmetric" aria-label="Exercise"></section>
+<h2 id="adjacency-list">Adjacency list</h2>
+<p>An <strong>adjacency list</strong> stores, for each vertex, only the neighbors it actually has. In C++ that is a <code>std::map</code> from a vertex label to a container of neighbors. The course version uses a linked list for each vertex; we use a <code>std::set&lt;std::string&gt;</code>, which keeps neighbors sorted and ignores a duplicate insert. Any container of neighbors works. For our graph:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  A: B C
+  B: A D
+  C: A D
+  D: B C E
+  E: D</code></pre></div>
+<p>Each undirected edge appears twice, once in each endpoint's list, so the lists hold 2E entries in total. A vertex with no edges still gets an entry with an empty list. Adding a vertex is cheap, because it only creates one map entry, and the matrix's whole-grid rebuild is gone.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;set&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">GraphAdjList</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">GraphAdjList</span><span class="p">(</span><span class="kt">bool</span><span class="w"> </span><span class="n">directed</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">directed_</span><span class="p">(</span><span class="n">directed</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">VertexExists</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">adj_</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">AddVertex</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">VertexExists</span><span class="p">(</span><span class="n">label</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"vertex already exists"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">adj_</span><span class="p">[</span><span class="n">label</span><span class="p">];</span><span class="w">  </span><span class="c1">// creates the entry with an empty set of neighbors</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">AddEdge</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">from</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">RequireVertex</span><span class="p">(</span><span class="n">from</span><span class="p">);</span>
+<span class="w">    </span><span class="n">RequireVertex</span><span class="p">(</span><span class="n">to</span><span class="p">);</span>
+<span class="w">    </span><span class="n">adj_</span><span class="p">[</span><span class="n">from</span><span class="p">].</span><span class="n">insert</span><span class="p">(</span><span class="n">to</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">directed_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">adj_</span><span class="p">[</span><span class="n">to</span><span class="p">].</span><span class="n">insert</span><span class="p">(</span><span class="n">from</span><span class="p">);</span><span class="w">  </span><span class="c1">// an undirected edge is stored twice</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">EdgeExists</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">from</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">RequireVertex</span><span class="p">(</span><span class="n">from</span><span class="p">);</span>
+<span class="w">    </span><span class="n">RequireVertex</span><span class="p">(</span><span class="n">to</span><span class="p">);</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">adj_</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">from</span><span class="p">).</span><span class="n">count</span><span class="p">(</span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">GetNeighbors</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">RequireVertex</span><span class="p">(</span><span class="n">label</span><span class="p">);</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">neighbors</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">adj_</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">label</span><span class="p">);</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">(</span><span class="n">neighbors</span><span class="p">.</span><span class="n">begin</span><span class="p">(),</span><span class="w"> </span><span class="n">neighbors</span><span class="p">.</span><span class="n">end</span><span class="p">());</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">RemoveVertex</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">RequireVertex</span><span class="p">(</span><span class="n">label</span><span class="p">);</span>
+<span class="w">    </span><span class="n">adj_</span><span class="p">.</span><span class="n">erase</span><span class="p">(</span><span class="n">label</span><span class="p">);</span><span class="w">            </span><span class="c1">// its own list of neighbors</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">adj_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">entry</span><span class="p">.</span><span class="n">second</span><span class="p">.</span><span class="n">erase</span><span class="p">(</span><span class="n">label</span><span class="p">);</span><span class="w">  </span><span class="c1">// and every mention of it in the others</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Print</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">adj_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">":"</span><span class="p">;</span>
+<span class="w">      </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">neighbor</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">second</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">neighbor</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">RequireVertex</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">VertexExists</span><span class="p">(</span><span class="n">label</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"no such vertex: "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">label</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">directed_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">adj_</span><span class="p">;</span><span class="w">  </span><span class="c1">// vertex -&gt; its neighbors</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">GraphAdjList</span><span class="w"> </span><span class="n">g</span><span class="p">(</span><span class="nb">false</span><span class="p">);</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"B"</span><span class="p">,</span><span class="w"> </span><span class="s">"C"</span><span class="p">,</span><span class="w"> </span><span class="s">"D"</span><span class="p">,</span><span class="w"> </span><span class="s">"E"</span><span class="p">})</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">g</span><span class="p">.</span><span class="n">AddVertex</span><span class="p">(</span><span class="n">name</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">AddEdge</span><span class="p">(</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"B"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">AddEdge</span><span class="p">(</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"C"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">AddEdge</span><span class="p">(</span><span class="s">"B"</span><span class="p">,</span><span class="w"> </span><span class="s">"D"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">AddEdge</span><span class="p">(</span><span class="s">"C"</span><span class="p">,</span><span class="w"> </span><span class="s">"D"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">AddEdge</span><span class="p">(</span><span class="s">"D"</span><span class="p">,</span><span class="w"> </span><span class="s">"E"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">Print</span><span class="p">();</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">boolalpha</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"A-B edge? "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">EdgeExists</span><span class="p">(</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"B"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"A-D edge? "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">EdgeExists</span><span class="p">(</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"D"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">RemoveVertex</span><span class="p">(</span><span class="s">"B"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">.</span><span class="n">Print</span><span class="p">();</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">g</span><span class="p">.</span><span class="n">AddEdge</span><span class="p">(</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"Z"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"error: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>A: B C
+B: A D
+C: A D
+D: B C E
+E: D
+A-B edge? true
+A-D edge? false
+A: C
+C: A D
+D: C E
+E: D
+error: no such vertex: Z</pre></div>
+<p><code>GetNeighbors</code> returns what is already stored, so its cost depends on how many neighbors the vertex has and not on V. <code>EdgeExists</code> finds the vertex's entry and then searches that vertex's neighbors for the other endpoint. With a <code>std::set</code> that search is fast; with a linked list or a vector it means walking the whole list. <code>RemoveVertex</code> has to erase the vertex's own entry and also its name from every other list, which is why the loop visits every entry. Each undirected edge is stored twice, so each one must also be removed from both sides.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: using <code>operator[]</code> to look things up</p>
+<p><code>adj_[label]</code> on a map <strong>creates</strong> an entry if the key is missing. We use that on purpose in <code>AddVertex</code>. But <code>adj_[from].count(to)</code> inside <code>EdgeExists</code> would silently add a vertex <code>from</code> to the graph whenever the caller made a typo. Use <code>.at()</code>, which throws, or <code>.find()</code> and <code>.count()</code>, for lookups. Inside a <code>const</code> member function, <code>operator[]</code> does not even compile.</p>
+</div>
+<p>The two classes above give identical answers for the same operations. They differ in the order of <code>GetNeighbors</code>: the matrix returns neighbors in the order the vertices were added, and the list returns them sorted by label. In a graph, neither order carries meaning. We added the vertices alphabetically, so both classes print the same neighbor order here.</p>
+<section class="deck" data-deck="68.bracket-lookup 68.half-remove" aria-label="Check yourself"></section>
+<h2 id="edge-list">Edge list</h2>
+<p>An <strong>edge list</strong> is the simplest layout: a plain <code>std::vector</code> of the edges, each a pair of vertices.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  (A, B)  (A, C)  (B, D)  (C, D)  (D, E)</code></pre></div>
+<p>It uses memory proportional to E and is trivial to append to. But there is no structure to exploit: asking whether an edge exists, or for the neighbors of a vertex, means scanning the whole vector. A vertex with no edges does not appear at all, so a graph with isolated vertices needs a separate list of vertices. An edge list is a poor way to query a graph, but it is the natural form for <strong>input</strong> (a file of "a b" lines) and <strong>output</strong>, and it is convenient for algorithms that work on all edges at once.</p>
+<p>An undirected edge is normally stored once in an edge list, not twice. That is a difference from the other two layouts, and it matters when you convert.</p>
+<section class="deck" data-deck="68.isolated-lost" aria-label="Check yourself"></section>
+<h2 id="edge-labels">Edge labels</h2>
+<p>So far an edge was either present or absent. A weighted graph attaches a number to each edge, and each layout adapts differently:</p>
+<ul>
+<li>In a <strong>matrix</strong> the cell holds the weight. A plain <code>int</code> cannot say "no edge" if 0 is a legal weight, so use <code>std::optional&lt;int&gt;</code>: a value that either holds an <code>int</code> or holds nothing. <code>has_value()</code> asks whether it holds one, and <code>*cell</code> reads it.</li>
+<li>In a <strong>list</strong> each neighbor is stored together with its weight. A <code>std::map</code> from neighbor to weight does this and still answers "is there an edge?" with <code>count</code>.</li>
+<li>In an <strong>edge list</strong> each entry becomes a triple, such as <code>(from, to, weight)</code>.</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;optional&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">// Matrix: vertices are numbered 0 = NYC, 1 = CHI, 2 = LA.</span>
+<span class="w">  </span><span class="c1">// An empty optional means "no edge"; a stored value is the weight.</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">optional</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;&gt;</span><span class="w"> </span><span class="n">matrix</span><span class="p">(</span>
+<span class="w">      </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">optional</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;</span><span class="p">(</span><span class="mi">3</span><span class="p">));</span>
+<span class="w">  </span><span class="n">matrix</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">790</span><span class="p">;</span>
+<span class="w">  </span><span class="n">matrix</span><span class="p">[</span><span class="mi">1</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">790</span><span class="p">;</span>
+<span class="w">  </span><span class="n">matrix</span><span class="p">[</span><span class="mi">1</span><span class="p">][</span><span class="mi">2</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2015</span><span class="p">;</span>
+<span class="w">  </span><span class="n">matrix</span><span class="p">[</span><span class="mi">2</span><span class="p">][</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2015</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// List: each vertex maps to its neighbors, and each neighbor to a weight.</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">list</span><span class="p">;</span>
+<span class="w">  </span><span class="n">list</span><span class="p">[</span><span class="s">"NYC"</span><span class="p">][</span><span class="s">"CHI"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">790</span><span class="p">;</span>
+<span class="w">  </span><span class="n">list</span><span class="p">[</span><span class="s">"CHI"</span><span class="p">][</span><span class="s">"NYC"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">790</span><span class="p">;</span>
+<span class="w">  </span><span class="n">list</span><span class="p">[</span><span class="s">"CHI"</span><span class="p">][</span><span class="s">"LA"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2015</span><span class="p">;</span>
+<span class="w">  </span><span class="n">list</span><span class="p">[</span><span class="s">"LA"</span><span class="p">][</span><span class="s">"CHI"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2015</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"matrix CHI-LA: edge="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">matrix</span><span class="p">[</span><span class="mi">1</span><span class="p">][</span><span class="mi">2</span><span class="p">].</span><span class="n">has_value</span><span class="p">()</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" weight="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">matrix</span><span class="p">[</span><span class="mi">1</span><span class="p">][</span><span class="mi">2</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"matrix NYC-LA: edge="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">matrix</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">2</span><span class="p">].</span><span class="n">has_value</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"list CHI-LA: weight="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">list</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="s">"CHI"</span><span class="p">).</span><span class="n">at</span><span class="p">(</span><span class="s">"LA"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"list NYC-LA: edge="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">list</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="s">"NYC"</span><span class="p">).</span><span class="n">count</span><span class="p">(</span><span class="s">"LA"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>matrix CHI-LA: edge=1 weight=2015
+matrix NYC-LA: edge=0
+list CHI-LA: weight=2015
+list NYC-LA: edge=0</pre></div>
+<p>The <code>list.at("NYC").count("LA")</code> lookup is the safe form. Writing <code>list["NYC"]["LA"]</code> to test for an edge would create one, with weight 0.</p>
+<section class="deck" data-deck="68.zero-weight" aria-label="Check yourself"></section>
+<h2 id="choosing-a-layout">Choosing a layout</h2>
+<p>Let V be the number of vertices, E the number of edges, and <code>d</code> the number of neighbors of the vertex in question.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th>Adjacency matrix</th>
+<th>Adjacency list</th>
+<th>Edge list</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Memory</td>
+<td>V × V cells, always</td>
+<td>V entries plus E (directed) or 2E (undirected) neighbor entries</td>
+<td>E pairs</td>
+</tr>
+<tr>
+<td>Is there an edge a to b?</td>
+<td>Read one cell</td>
+<td>Find a's entry, then search its neighbors (fast with a set, up to <code>d</code> steps with a list or vector)</td>
+<td>Scan all E edges</td>
+</tr>
+<tr>
+<td>Neighbors of v</td>
+<td>Scan a row: V cells</td>
+<td>Read v's entry: <code>d</code> neighbors</td>
+<td>Scan all E edges</td>
+</tr>
+<tr>
+<td>Add an edge</td>
+<td>Set one or two cells</td>
+<td>Insert into one or two neighbor sets</td>
+<td>Append one pair</td>
+</tr>
+<tr>
+<td>Add a vertex</td>
+<td>Add a row and a column to the grid</td>
+<td>Create one empty entry</td>
+<td>Nothing to store</td>
+</tr>
+<tr>
+<td>Remove a vertex</td>
+<td>Erase a row and a column, renumber</td>
+<td>Erase its entry and its name from the other entries</td>
+<td>Scan and filter</td>
+</tr>
+</tbody>
+</table></div>
+<p>The matrix pays for its fast edge lookup with memory. A simple undirected graph can have at most V(V - 1) / 2 edges, but the matrix reserves V × V cells, so most of them are wasted when the graph is <strong>sparse</strong>, meaning it has few edges compared with the possible number. Picture a network of 10,000 users with about 50 friends each. That is 250,000 friendships. The list stores about 500,000 neighbor entries, while the matrix stores 100,000,000 cells, which at 4 bytes per <code>int</code> is roughly 400 MB. For a <strong>dense</strong> graph, where most pairs are connected, the list has no memory advantage and the matrix's constant-time lookup wins.</p>
+<p>A rule of thumb: use an adjacency list for graphs that are sparse or that change often, since it stores only real edges and makes vertex changes cheap. Use a matrix when the graph is dense, small, or when "is there an edge from a to b?" dominates the work. Most graph algorithms spend their time asking for the neighbors of a vertex, which costs <code>d</code> with a list and V with a matrix, so the list is the usual default.</p>
+<section class="deck" data-deck="68.memory-sparse 68.which-layout" aria-label="Check yourself"></section>
+<h3 id="counting-edges-and-degrees-from-a-layout">Counting edges and degrees from a layout</h3>
+<p>How you read E out of a layout depends on the layout and on whether the graph is directed.</p>
+<ul>
+<li><strong>Matrix, directed:</strong> E is the number of 1s. The out-degree of vertex <code>i</code> is the sum of row <code>i</code>, and the in-degree is the sum of column <code>i</code>.</li>
+<li><strong>Matrix, undirected:</strong> every edge fills two cells, so the number of 1s is 2E. Count the 1s and halve it, or count only the cells above the diagonal. The degree of <code>i</code> is the sum of row <code>i</code>.</li>
+<li><strong>List:</strong> the sizes of the lists add up to E for a directed graph and 2E for an undirected graph. The out-degree of a vertex is the size of its list. The in-degree has to be found by counting how many lists contain the vertex.</li>
+</ul>
+<section class="deck" data-deck="68.indegree-list 68.ones-count" aria-label="Check yourself"></section>
+<h2 id="converting-between-layouts">Converting between layouts</h2>
+<p>Because every layout holds the same information, converting is mechanical: read the source through its own structure and write the target through its own. The functions below use plain containers and take the vertex labels in matrix order. (An edge list needs a <code>directed</code> flag as well, so that an undirected edge is stored once, not twice.)</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;set&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">using</span><span class="w"> </span><span class="n">Matrix</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;</span><span class="p">;</span>
+<span class="k">using</span><span class="w"> </span><span class="n">AdjList</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;</span><span class="p">;</span>
+<span class="k">using</span><span class="w"> </span><span class="n">EdgeList</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;</span><span class="p">;</span>
+
+<span class="c1">// labels[i] is the name of row i and column i of the matrix.</span>
+
+<span class="n">AdjList</span><span class="w"> </span><span class="nf">EdgeListToList</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">labels</span><span class="p">,</span>
+<span class="w">                       </span><span class="k">const</span><span class="w"> </span><span class="n">EdgeList</span><span class="o">&amp;</span><span class="w"> </span><span class="n">edges</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">directed</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">AdjList</span><span class="w"> </span><span class="n">list</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">labels</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">list</span><span class="p">[</span><span class="n">label</span><span class="p">];</span><span class="w">  </span><span class="c1">// every vertex gets an entry, even one with no edges</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">edge</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">edges</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">list</span><span class="p">[</span><span class="n">edge</span><span class="p">.</span><span class="n">first</span><span class="p">].</span><span class="n">insert</span><span class="p">(</span><span class="n">edge</span><span class="p">.</span><span class="n">second</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">directed</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">list</span><span class="p">[</span><span class="n">edge</span><span class="p">.</span><span class="n">second</span><span class="p">].</span><span class="n">insert</span><span class="p">(</span><span class="n">edge</span><span class="p">.</span><span class="n">first</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">list</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">Matrix</span><span class="w"> </span><span class="nf">ListToMatrix</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">labels</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">AdjList</span><span class="o">&amp;</span><span class="w"> </span><span class="n">list</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="o">&gt;</span><span class="w"> </span><span class="n">index_of</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">labels</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">index_of</span><span class="p">[</span><span class="n">labels</span><span class="p">[</span><span class="n">i</span><span class="p">]]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">i</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Matrix</span><span class="w"> </span><span class="n">matrix</span><span class="p">(</span><span class="n">labels</span><span class="p">.</span><span class="n">size</span><span class="p">(),</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">labels</span><span class="p">.</span><span class="n">size</span><span class="p">(),</span><span class="w"> </span><span class="mi">0</span><span class="p">));</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">list</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">neighbor</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">second</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">matrix</span><span class="p">[</span><span class="n">index_of</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="p">)][</span><span class="n">index_of</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">neighbor</span><span class="p">)]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">matrix</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">AdjList</span><span class="w"> </span><span class="nf">MatrixToList</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">labels</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">Matrix</span><span class="o">&amp;</span><span class="w"> </span><span class="n">matrix</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">AdjList</span><span class="w"> </span><span class="n">list</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">labels</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">list</span><span class="p">[</span><span class="n">labels</span><span class="p">[</span><span class="n">i</span><span class="p">]];</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">labels</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">j</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">matrix</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="n">j</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">list</span><span class="p">[</span><span class="n">labels</span><span class="p">[</span><span class="n">i</span><span class="p">]].</span><span class="n">insert</span><span class="p">(</span><span class="n">labels</span><span class="p">[</span><span class="n">j</span><span class="p">]);</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">list</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">EdgeList</span><span class="w"> </span><span class="nf">ListToEdgeList</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">AdjList</span><span class="o">&amp;</span><span class="w"> </span><span class="n">list</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">directed</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">EdgeList</span><span class="w"> </span><span class="n">edges</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">list</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">neighbor</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">second</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="c1">// An undirected edge appears under both endpoints; keep it once.</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">directed</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">neighbor</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">edges</span><span class="p">.</span><span class="n">push_back</span><span class="p">({</span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="p">,</span><span class="w"> </span><span class="n">neighbor</span><span class="p">});</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">edges</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">labels</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"B"</span><span class="p">,</span><span class="w"> </span><span class="s">"C"</span><span class="p">,</span><span class="w"> </span><span class="s">"D"</span><span class="p">,</span><span class="w"> </span><span class="s">"E"</span><span class="p">};</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">EdgeList</span><span class="w"> </span><span class="n">edges</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{{</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"B"</span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="s">"A"</span><span class="p">,</span><span class="w"> </span><span class="s">"C"</span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="s">"B"</span><span class="p">,</span><span class="w"> </span><span class="s">"D"</span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="s">"C"</span><span class="p">,</span><span class="w"> </span><span class="s">"D"</span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="s">"D"</span><span class="p">,</span><span class="w"> </span><span class="s">"E"</span><span class="p">}};</span>
+
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">AdjList</span><span class="w"> </span><span class="n">list</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">EdgeListToList</span><span class="p">(</span><span class="n">labels</span><span class="p">,</span><span class="w"> </span><span class="n">edges</span><span class="p">,</span><span class="w"> </span><span class="nb">false</span><span class="p">);</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">Matrix</span><span class="w"> </span><span class="n">matrix</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">ListToMatrix</span><span class="p">(</span><span class="n">labels</span><span class="p">,</span><span class="w"> </span><span class="n">list</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"matrix:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">ones</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">row</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">matrix</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">row</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">j</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">j</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">""</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">" "</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">row</span><span class="p">[</span><span class="n">j</span><span class="p">];</span>
+<span class="w">      </span><span class="n">ones</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">row</span><span class="p">[</span><span class="n">j</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"ones in matrix: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">ones</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" (edges: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">edges</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">AdjList</span><span class="w"> </span><span class="n">back</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">MatrixToList</span><span class="p">(</span><span class="n">labels</span><span class="p">,</span><span class="w"> </span><span class="n">matrix</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"round trip equal: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">back</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">list</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">"yes"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"no"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"edge list:"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">edge</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">ListToEdgeList</span><span class="p">(</span><span class="n">back</span><span class="p">,</span><span class="w"> </span><span class="nb">false</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">edge</span><span class="p">.</span><span class="n">first</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"-"</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">edge</span><span class="p">.</span><span class="n">second</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>matrix:
+0 1 1 0 0
+1 0 0 1 0
+1 0 0 1 0
+0 1 1 0 1
+0 0 0 1 0
+ones in matrix: 10 (edges: 5)
+round trip equal: yes
+edge list: A-B A-C B-D C-D D-E</pre></div>
+<p>Three details are worth noticing. First, the matrix has 10 ones for 5 edges, because each undirected edge fills two cells. Second, going from a list or matrix to an edge list, <code>entry.first &lt; neighbor</code> keeps only one of the two copies of each undirected edge, and a directed graph keeps all of them. Third, <code>ListToMatrix</code> builds a <code>label -&gt; index</code> map first, so each neighbor is placed with a lookup instead of a search through <code>labels</code>, and the matrix and the list convert back and forth without loss, which the "round trip equal" line confirms.</p>
+<section class="deck" data-deck="68.once-only" aria-label="Check yourself"></section><section class="exercise" id="ex-reverse-arrows" data-exercise="68.reverse-arrows" aria-label="Exercise"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>A graph can be stored in more than one layout. The choice decides how much memory the graph uses and which operations are cheap.</li>
+<li>An <strong>adjacency matrix</strong> is a V × V grid. Cell <code>[i][j]</code> says whether there is an edge from <code>i</code> to <code>j</code>. Edge lookup is one cell; neighbors need a row scan; memory is V × V regardless of E. An undirected graph gives a symmetric matrix with 2E ones.</li>
+<li>An <strong>adjacency list</strong> maps each vertex to its neighbors, for example <code>std::map&lt;std::string, std::set&lt;std::string&gt;&gt;</code>. Memory is V + E (or V + 2E), and neighbors are stored directly. Edge lookup means searching one vertex's neighbors.</li>
+<li>An <strong>edge list</strong> is a <code>std::vector</code> of pairs. It is compact and good for input and output, but every query scans all the edges.</li>
+<li>An undirected edge is stored in two places (two cells, or two lists) in a matrix or a list, and once in an edge list. Forgetting one side is a common bug.</li>
+<li>Adding a vertex is cheap in a list and costly in a matrix, which needs a new row and a new column. Removing a vertex from a matrix also renumbers later vertices.</li>
+<li>Use <code>.at()</code>, <code>.find()</code>, or <code>.count()</code> for lookups in a map. <code>operator[]</code> inserts a missing key.</li>
+<li>Weights go in the matrix cells as <code>std::optional&lt;int&gt;</code>, in the list as a neighbor-to-weight map, and as a third field in an edge list.</li>
+<li>Sparse graphs favor the list; dense graphs or heavy edge lookup favor the matrix. Conversions are mechanical and let you check one layout against another.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="68.r-list-entries 68.r-remove-middle 68.r-list-to-e 68.r-at-const"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="68-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Count the Friendships</h3>
+    <label class="solved"><input type="checkbox" data-solved="68-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A social app stores who is friends with whom as an <strong>adjacency matrix</strong>. Row <code>i</code> and column <code>i</code> stand for user <code>i</code>, and <code>matrix[i][j]</code> is <code>1</code> if users <code>i</code> and <code>j</code> are friends and <code>0</code> if they are not. Friendship is mutual, so the matrix is symmetric (<code>matrix[i][j] == matrix[j][i]</code>), and nobody is their own friend, so the diagonal is all zeros.</p>
+<p>Write a function that returns how many friendships (edges) the graph has.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">CountEdges</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">matrix</span><span class="p">);</span></code></pre></div></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>matrix</code>: a square <code>n</code> by <code>n</code> grid of 0s and 1s describing an undirected simple graph. It may be empty (<code>n == 0</code>).</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return the number of edges as an <code>int</code>. Each friendship appears twice in the matrix, once in each direction, but counts as one edge.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::vector&lt;int&gt;&gt; matrix = {
+    {0, 1, 1, 0, 0},
+    {1, 0, 0, 1, 0},
+    {1, 0, 0, 1, 0},
+    {0, 1, 1, 0, 1},
+    {0, 0, 0, 1, 0}};
+CountEdges(matrix);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>5</pre></div></div></div><div class="why"><p>The grid contains ten 1s, but each edge fills two cells (one on each side of the diagonal). Counting only the cells above the diagonal gives 2 + 1 + 1 + 1 + 0 = 5.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::vector&lt;int&gt;&gt; empty;
+std::vector&lt;std::vector&lt;int&gt;&gt; triangle = {{0, 1, 1}, {1, 0, 1}, {1, 1, 0}};
+CountEdges(empty);
+CountEdges(triangle);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0
+3</pre></div></div></div><div class="why"><p>A graph with no vertices has no edges. In the triangle every pair of the three users is connected, which gives 3 edges and six 1s in the grid.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= n &lt;= 500</code></li>
+<li>Every cell is <code>0</code> or <code>1</code>.</li>
+<li>The matrix is symmetric and its diagonal is all zeros.</li>
+</ul></div>
+  <div class="vs" data-vs="68-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>You do not have to count every <code>1</code> and halve the total. Visit each pair of vertices once by looping <code>j</code> only over the columns to the right of the diagonal (<code>j &gt; i</code>).</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CountEdges</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">matrix</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">edges</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">matrix</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">matrix</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">j</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">matrix</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="n">j</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="o">++</span><span class="n">edges</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">edges</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>An undirected edge is stored twice in a matrix, so the cells above the diagonal and the cells below it hold the same information. Looping with <code>j</code> starting at <code>i + 1</code> looks at each unordered pair of vertices exactly once and never touches the diagonal. Summing every cell and dividing by 2 also works for a valid matrix, but the triangle loop does not depend on the symmetry being correct.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="68-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>List to Matrix</h3>
+    <label class="solved"><input type="checkbox" data-solved="68-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A graph is stored as an <strong>adjacency list</strong>: a <code>std::map</code> from each vertex name to the <code>std::set</code> of names it has an edge to. Another part of the program needs the same graph as an <strong>adjacency matrix</strong>. Write the conversion.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">ListToMatrix</span><span class="p">(</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">list</span><span class="p">);</span></code></pre></div>
+<p>Number the vertices <code>0, 1, 2, ...</code> in the order a <code>std::map</code> iterates them, which is alphabetical order of the names. The result is an <code>n</code> by <code>n</code> grid, where <code>n</code> is the number of vertices: <code>result[i][j]</code> is <code>1</code> if vertex <code>i</code> has an edge to vertex <code>j</code>, and <code>0</code> otherwise. The list may describe a directed or an undirected graph. Convert exactly what is stored, with no mirroring. (A list for an undirected graph already holds each edge under both endpoints.)</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>list</code>: every vertex is a key, including vertices with no edges, whose set is empty. Every name that appears inside a set is also a key of the map.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return the matrix. The examples print one row per line, with the cells separated by single spaces, or <code>(empty)</code> when the matrix has no rows.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::map&lt;std::string, std::set&lt;std::string&gt;&gt; list;
+list[&quot;Ana&quot;] = {&quot;Ben&quot;, &quot;Cal&quot;};
+list[&quot;Ben&quot;] = {&quot;Ana&quot;};
+list[&quot;Cal&quot;] = {&quot;Ana&quot;};
+list[&quot;Dee&quot;];
+ListToMatrix(list);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0 1 1 0
+1 0 0 0
+1 0 0 0
+0 0 0 0</pre></div></div></div><div class="why"><p>In alphabetical order the vertices are Ana (0), Ben (1), Cal (2), and Dee (3). Ana's row has 1s in the columns for Ben and Cal. Dee has no edges, so her row, and her column, are all zeros, but she still takes up a row.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::map&lt;std::string, std::set&lt;std::string&gt;&gt; list;
+list[&quot;Home&quot;] = {&quot;About&quot;};
+list[&quot;About&quot;];
+list[&quot;Blog&quot;] = {&quot;Home&quot;, &quot;About&quot;};
+ListToMatrix(list);
+std::map&lt;std::string, std::set&lt;std::string&gt;&gt; empty;
+ListToMatrix(empty);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0 0 0
+1 0 1
+1 0 0
+(empty)</pre></div></div></div><div class="why"><p>This graph is directed. Alphabetically the vertices are About (0), Blog (1), and Home (2). Blog points to Home and About, so its row has 1s in columns 2 and 0. Home points to About, so its row has a 1 in column 0. About points to nothing. Because the graph is directed, the matrix is not symmetric. An empty map gives an empty matrix.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= n &lt;= 300</code> vertices.</li>
+<li>Names are non-empty strings, unique as map keys.</li>
+<li>Every neighbor name is also a key in the map, and no vertex lists itself.</li>
+</ul></div>
+  <div class="vs" data-vs="68-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Before filling any cells, walk the map once and record each name's index in a second <code>std::map&lt;std::string, std::size_t&gt;</code>. Then walk the map again: for each neighbor of each vertex, set one cell, using the index map to find its row and column. Create the matrix with all zeros first. Remember to use <code>.at()</code> and not <code>operator[]</code> for the index lookups.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;set&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">ListToMatrix</span><span class="p">(</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">list</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="o">&gt;</span><span class="w"> </span><span class="n">index_of</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">list</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">index_of</span><span class="p">[</span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">next</span><span class="p">;</span>
+<span class="w">    </span><span class="o">++</span><span class="n">next</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">matrix</span><span class="p">(</span><span class="n">list</span><span class="p">.</span><span class="n">size</span><span class="p">(),</span>
+<span class="w">                                       </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">list</span><span class="p">.</span><span class="n">size</span><span class="p">(),</span><span class="w"> </span><span class="mi">0</span><span class="p">));</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">list</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">neighbor</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">second</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">matrix</span><span class="p">[</span><span class="n">index_of</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="p">)][</span><span class="n">index_of</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">neighbor</span><span class="p">)]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">matrix</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>A matrix is addressed by number and the list by name, so the first loop builds the translation table. Iterating a <code>std::map</code> is in sorted key order, so the indexes come out alphabetical. The second loop sets one cell per stored list entry, which costs E steps once the V by V grid exists. Nothing is mirrored: an undirected list already has both A to B and B to A, and a directed list has only the direction it has, so the same code gives a symmetric matrix in the first case and a non-symmetric one in the second.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="68-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Road Map with an Adjacency List</h3>
+    <label class="solved"><input type="checkbox" data-solved="68-3"><span>Solved</span></label></header>
+  <div class="prose"><p>Build a small road-map class on top of an <strong>adjacency list</strong>. Cities are identified by name, and every road is <strong>two-way</strong> (an undirected edge). The class stores a <code>std::map</code> from each city to the <code>std::set</code> of cities it has a direct road to.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">RoadMap</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">AddCity</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">city</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">AddRoad</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">RemoveCity</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">city</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="nf">HasRoad</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">Neighbors</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">city</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">RoadCount</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">roads_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Behavior:</p>
+<ul>
+<li><code>AddCity</code> adds a city with no roads. If the city already exists, throw <code>std::invalid_argument("city already exists")</code>.</li>
+<li><code>AddRoad</code> adds a two-way road between <code>a</code> and <code>b</code>. If either city does not exist, throw <code>std::invalid_argument("no such city")</code> <strong>before changing anything</strong>. Adding a road that already exists (in either order) changes nothing.</li>
+<li><code>RemoveCity</code> removes the city <strong>and every road to it</strong>. If the city does not exist, throw <code>std::invalid_argument("no such city")</code>.</li>
+<li><code>HasRoad</code> returns <code>true</code> if there is a road between <code>a</code> and <code>b</code>. If either city does not exist it returns <code>false</code>, and it must <strong>not</strong> add anything to the map.</li>
+<li><code>Neighbors</code> returns the cities directly connected to <code>city</code>, in alphabetical order. If the city does not exist, throw <code>std::invalid_argument("no such city")</code>.</li>
+<li><code>RoadCount</code> returns the number of roads. A road between two cities counts once.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>Calls to the member functions above, with city names as <code>std::string</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The functions return the values described above, or throw the exceptions described above. The examples print what <code>RoadCount</code>, <code>Neighbors</code>, and <code>HasRoad</code> return (<code>true</code> or <code>false</code>, and <code>(none)</code> for an empty neighbor list), and print <code>error: &lt;message&gt;</code> when an exception is thrown.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>RoadMap network;
+network.AddCity(&quot;Alton&quot;);
+network.AddCity(&quot;Brent&quot;);
+network.AddCity(&quot;Cole&quot;);
+network.AddCity(&quot;Dunn&quot;);
+network.AddRoad(&quot;Alton&quot;, &quot;Brent&quot;);
+network.AddRoad(&quot;Brent&quot;, &quot;Cole&quot;);
+network.AddRoad(&quot;Cole&quot;, &quot;Alton&quot;);
+network.AddRoad(&quot;Brent&quot;, &quot;Alton&quot;);
+// prints: RoadCount, Neighbors(&quot;Brent&quot;), HasRoad(&quot;Alton&quot;, &quot;Dunn&quot;), HasRoad(&quot;Cole&quot;, &quot;Brent&quot;)</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>roads: 3
+Brent: Alton Cole
+Alton-Dunn: false
+Cole-Brent: true</pre></div></div></div><div class="why"><p>The first three roads form a triangle among Alton, Brent, and Cole. The fourth call repeats the Alton-Brent road with the cities in the other order, so the count stays at 3. Brent's neighbors are Alton and Cole, in alphabetical order. Dunn has no roads. <code>HasRoad("Cole", "Brent")</code> is <code>true</code> even though the road was added as Brent to Cole, because roads are two-way.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>RoadMap network;
+network.AddCity(&quot;A&quot;);
+network.AddCity(&quot;B&quot;);
+network.AddCity(&quot;C&quot;);
+network.AddRoad(&quot;A&quot;, &quot;B&quot;);
+network.AddRoad(&quot;B&quot;, &quot;C&quot;);
+network.RemoveCity(&quot;B&quot;);
+// prints: RoadCount, Neighbors(&quot;A&quot;), Neighbors(&quot;C&quot;)
+network.HasRoad(&quot;Z&quot;, &quot;A&quot;);
+network.Neighbors(&quot;Z&quot;);
+network.AddCity(&quot;A&quot;);
+network.AddRoad(&quot;A&quot;, &quot;Q&quot;);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>roads: 0
+A: (none)
+C: (none)
+Z-A: false
+error: no such city
+error: city already exists
+error: no such city</pre></div></div></div><div class="why"><p>Removing B removes the roads A-B and B-C, so no roads are left and neither A nor C lists B as a neighbor. <code>HasRoad("Z", "A")</code> is <code>false</code> and does not create a city called Z, which is why <code>Neighbors("Z")</code> on the next line still throws <code>no such city</code>. Adding "A" again throws <code>city already exists</code>, and a road to the missing city "Q" throws <code>no such city</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>At most 1,000 cities, and names are non-empty.</li>
+<li>No call tries to add a road from a city to itself.</li>
+<li>Failed calls must leave the map exactly as it was.</li>
+<li>Do not use <code>operator[]</code> on <code>roads_</code> anywhere a lookup is meant to leave the map unchanged.</li>
+</ul></div>
+  <div class="vs" data-vs="68-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>A road is stored in two places: <code>b</code> in <code>a</code>'s set and <code>a</code> in <code>b</code>'s set. Whenever you remove a city, remove its own entry and also its name from every other city's set. For <code>HasRoad</code>, use <code>find</code> on the map rather than <code>operator[]</code>. <code>RoadCount</code> is the total size of all the sets divided by 2.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;set&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">RoadMap</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">AddCity</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">city</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">roads_</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">city</span><span class="p">)</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"city already exists"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">roads_</span><span class="p">[</span><span class="n">city</span><span class="p">];</span><span class="w">  </span><span class="c1">// creates an empty set of neighbors</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">AddRoad</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">RequireCity</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">    </span><span class="n">RequireCity</span><span class="p">(</span><span class="n">b</span><span class="p">);</span>
+<span class="w">    </span><span class="n">roads_</span><span class="p">[</span><span class="n">a</span><span class="p">].</span><span class="n">insert</span><span class="p">(</span><span class="n">b</span><span class="p">);</span>
+<span class="w">    </span><span class="n">roads_</span><span class="p">[</span><span class="n">b</span><span class="p">].</span><span class="n">insert</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">RemoveCity</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">city</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">RequireCity</span><span class="p">(</span><span class="n">city</span><span class="p">);</span>
+<span class="w">    </span><span class="n">roads_</span><span class="p">.</span><span class="n">erase</span><span class="p">(</span><span class="n">city</span><span class="p">);</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">roads_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">entry</span><span class="p">.</span><span class="n">second</span><span class="p">.</span><span class="n">erase</span><span class="p">(</span><span class="n">city</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">HasRoad</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="w"> </span><span class="n">found</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">roads_</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">found</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">roads_</span><span class="p">.</span><span class="n">end</span><span class="p">()</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">found</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">Neighbors</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">city</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">RequireCity</span><span class="p">(</span><span class="n">city</span><span class="p">);</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">neighbors</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">roads_</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">city</span><span class="p">);</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">(</span><span class="n">neighbors</span><span class="p">.</span><span class="n">begin</span><span class="p">(),</span><span class="w"> </span><span class="n">neighbors</span><span class="p">.</span><span class="n">end</span><span class="p">());</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">RoadCount</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">entries</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">roads_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">entries</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">second</span><span class="p">.</span><span class="n">size</span><span class="p">();</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">entries</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">RequireCity</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">city</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">roads_</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">city</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"no such city"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">roads_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Both endpoints are checked before <code>AddRoad</code> writes anything, so a failed call changes nothing. Each road is stored twice, which is why <code>RoadCount</code> halves the total and why <code>RemoveCity</code> has to scrub the removed name out of every other set, not only erase its own entry. A set also makes repeated roads harmless: inserting an existing neighbor is a no-op. <code>HasRoad</code> uses <code>find</code>, so asking about a missing city never creates one.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="68-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Follower Report</h3>
+    <label class="solved"><input type="checkbox" data-solved="68-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A social app records who follows whom. Following is <strong>directed</strong>: user <code>a</code> following user <code>b</code> does not mean <code>b</code> follows <code>a</code>. The data arrives as an <strong>edge list</strong>, one line per "follow" event, and may repeat an event.</p>
+<p>Write a program that reads the edge list and, for every user, reports:</p>
+<ul>
+<li><code>follows</code>: how many different users this user follows (out-degree),</li>
+<li><code>followers</code>: how many different users follow this user (in-degree),</li>
+<li><code>mutual</code>: how many users this user follows <strong>and</strong> is followed by.</li>
+</ul>
+<p>Finish with the number of <strong>reciprocal pairs</strong>: unordered pairs of users who follow each other.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>Line 1: two integers <code>n</code> and <code>m</code>. Users are numbered <code>0</code> to <code>n - 1</code>, and <code>m</code> is the number of event lines that follow.</li>
+<li>The next <code>m</code> lines: two integers <code>a b</code>, meaning "user <code>a</code> follows user <code>b</code>".</li>
+</ul>
+<p>An event may appear more than once. Repeats count as a single follow.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>For each user <code>i</code> from <code>0</code> to <code>n - 1</code>, one line:</p>
+<p><code>i: follows=F followers=R mutual=M</code></p>
+<p>and then a final line:</p>
+<p><code>reciprocal pairs: P</code></p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>4 6
+0 1
+1 0
+1 2
+2 3
+3 1
+0 1</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0: follows=1 followers=1 mutual=1
+1: follows=2 followers=2 mutual=1
+2: follows=1 followers=1 mutual=0
+3: follows=1 followers=1 mutual=0
+reciprocal pairs: 1</pre></div></div></div><div class="why"><p>The distinct follows are 0 to 1, 1 to 0, 1 to 2, 2 to 3, and 3 to 1; the second <code>0 1</code> line repeats an existing one. User 1 follows 0 and 2 and is followed by 0 and 3. Of those, only 0 is on both lists, so 1 has one mutual. User 0 and user 1 follow each other, which is the only reciprocal pair, so the answer is 1: the pair is counted once even though both users report it.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>3 6
+0 1
+1 0
+0 2
+2 0
+1 2
+2 1</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0: follows=2 followers=2 mutual=2
+1: follows=2 followers=2 mutual=2
+2: follows=2 followers=2 mutual=2
+reciprocal pairs: 3</pre></div></div></div><div class="why"><p>Every user follows both of the others and is followed by both, so each user has two mutuals. The three users form three pairs (0 and 1, 0 and 2, 1 and 2), not six. The sum of the <code>mutual</code> values is 6, and each pair is counted from both of its ends, so the number of pairs is 6 / 2 = 3.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= n &lt;= 500</code></li>
+<li><code>0 &lt;= m &lt;= 100,000</code></li>
+<li><code>0 &lt;= a, b &lt; n</code>, and <code>a != b</code> on every line.</li>
+<li>The same line may appear more than once.</li>
+</ul></div>
+  <div class="vs" data-vs="68-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>An <code>n</code> by <code>n</code> adjacency matrix suits this problem: set <code>follows[a][b] = 1</code> for each event, and setting a cell twice is the same as setting it once, so repeats take care of themselves. The out-degree of <code>i</code> is the sum of row <code>i</code>, the in-degree is the sum of column <code>i</code>, and <code>i</code> and <code>j</code> are mutual when both <code>follows[i][j]</code> and <code>follows[j][i]</code> are 1. Count each pair twice while summing the mutuals, then halve it.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">m</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">m</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// follows[a][b] == 1 means user a follows user b.</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">follows</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">));</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">event</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">event</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">m</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">event</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">    </span><span class="n">follows</span><span class="p">[</span><span class="n">a</span><span class="p">][</span><span class="n">b</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w">  </span><span class="c1">// a repeated event writes the same 1 again</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">mutual_total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">out_degree</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">in_degree</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">mutual</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">j</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">out_degree</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">follows</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="n">j</span><span class="p">];</span><span class="w">  </span><span class="c1">// row i: who i follows</span>
+<span class="w">      </span><span class="n">in_degree</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">follows</span><span class="p">[</span><span class="n">j</span><span class="p">][</span><span class="n">i</span><span class="p">];</span><span class="w">   </span><span class="c1">// column i: who follows i</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">follows</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="n">j</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">follows</span><span class="p">[</span><span class="n">j</span><span class="p">][</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="o">++</span><span class="n">mutual</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">mutual_total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">mutual</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": follows="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">out_degree</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" followers="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">in_degree</span>
+<span class="w">              </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" mutual="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">mutual</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"reciprocal pairs: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">mutual_total</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The matrix turns the edge list into a form where both degrees are simple sums: a row for out-degree and a column for in-degree. Using a matrix also removes duplicate events with no extra code. A mutual relationship is a pair of cells that are mirror images of each other, so the check <code>follows[i][j] == 1 &amp;&amp; follows[j][i] == 1</code> finds it from either user's side. That is why every reciprocal pair shows up in two users' <code>mutual</code> counts, and the pair total is the sum of the <code>mutual</code> counts divided by 2. With n at most 500 the matrix is 250,000 cells, which is small.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="63-introduction-to-graphs.html"><span>Previous</span><strong>Introduction to graphs</strong></a><a class="next" href="65-abstraction-of-traversal.html"><span>Next lesson</span><strong>Abstraction of traversal</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/68.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

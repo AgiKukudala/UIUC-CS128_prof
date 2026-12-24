@@ -1,0 +1,746 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Arrays under the hood · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="42">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-look-inside-arrays" data-marks=""><span>Why look inside arrays</span></a></li><li><a href="#contiguous-memory" data-marks="q:42.double-address"><span>Contiguous memory</span></a></li><li><a href="#subscripting-is-pointer-arithmetic" data-marks="q:42.star-plus q:42.pointer-difference q:42.offset-form"><span>Subscripting is pointer arithmetic</span></a></li><li><a href="#what-constant-time-access-buys" data-marks="q:42.binary-probes q:42.unsorted-binary"><span>What constant-time access buys</span></a></li><li><a href="#growing-a-resizable-array" data-marks="q:42.growth-trace q:42.stale-after-grow"><span>Growing a resizable array</span></a></li><li><a href="#shifting-for-insertion-and-removal" data-marks="q:42.wrong-direction c:42.rotate-right c:42.grow-block"><span>Shifting for insertion and removal</span></a></li><li><a href="#chains-of-indices" data-marks="q:42.trace-chain q:42.splice-order c:42.value-at-position"><span>Chains of indices</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:42.r-cheapest-op q:42.r-grow-by-ten q:42.r-past-end q:42.r-drop-head q:42.r-grow-chain"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="42-1"><span>Largest in a Range</span></a></li><li><a href="#problem-2" data-pmark="42-2"><span>Insert Into a Sorted Array</span></a></li><li><a href="#problem-3" data-pmark="42-3"><span>Insert Into a Sorted Chain</span></a></li><li><a href="#problem-4" data-pmark="42-4"><span>Remove Every Match From a Chain</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 11, lesson 53 of 76</p>
+      <h1>Arrays under the hood</h1>
+      <p class="lede">Arrays store elements contiguously, which makes indexing constant time but insertion and removal linear; this lesson explains why and shows an index chain that avoids shifting.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-look-inside-arrays">Why look inside arrays</h2>
+<p>You have used <code>std::vector</code> for weeks, and it behaves in a lopsided way. <code>values[400000]</code> returns instantly. <code>values.insert(values.begin(), x)</code> on that same vector has to move all 400,000 elements before it can store <code>x</code>. Both operations are simple to write, yet one costs almost nothing and the other costs a lot, and the difference has nothing to do with how clever the code is.</p>
+<p>Both behaviors come from one fact about how arrays sit in memory. This lesson opens the box: how elements are laid out, how <code>values[i]</code> turns an index into an address, what that makes cheap and what it makes expensive, how a resizable array grows, and how storing a <em>next index</em> in each element lets you rearrange a sequence without moving anything. That last idea leads directly to linked lists.</p>
+<h2 id="contiguous-memory">Contiguous memory</h2>
+<p>An array (including the block of memory inside a <code>std::vector</code>, or one you get from <code>new int[n]</code>) is one <strong>contiguous</strong> block: the elements sit right next to each other, in index order, with no gaps. If the first <code>int</code> is at address <code>0x1000</code> and an <code>int</code> takes 4 bytes, the rest follow at fixed distances:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  address:   0x1000   0x1004   0x1008   0x100c   0x1010   0x1014
+           +--------+--------+--------+--------+--------+--------+
+  value    |   10   |   25   |    7   |   42   |    3   |   18   |
+           +--------+--------+--------+--------+--------+--------+
+  index         0        1        2        3        4        5</code></pre></div>
+<p>The distance between neighbors is always <code>sizeof</code> the element type. The program below measures it for three kinds of arrays: one on the stack, one on the free store, and the storage inside a vector.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="c1">// Number of bytes from one address to another.</span>
+<span class="n">std</span><span class="o">::</span><span class="kt">ptrdiff_t</span><span class="w"> </span><span class="nf">ByteGap</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">from</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">reinterpret_cast</span><span class="o">&lt;</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="o">*&gt;</span><span class="p">(</span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="k">reinterpret_cast</span><span class="o">&lt;</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="o">*&gt;</span><span class="p">(</span><span class="n">from</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">on_stack</span><span class="p">[</span><span class="mi">6</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="mi">25</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">,</span><span class="w"> </span><span class="mi">42</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">18</span><span class="p">};</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">on_heap</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">6</span><span class="p">]{</span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="mi">25</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">,</span><span class="w"> </span><span class="mi">42</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">18</span><span class="p">};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">in_vector</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="mi">25</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">,</span><span class="w"> </span><span class="mi">42</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">18</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"stack:  "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">ByteGap</span><span class="p">(</span><span class="o">&amp;</span><span class="n">on_stack</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span><span class="w"> </span><span class="o">&amp;</span><span class="n">on_stack</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"heap:   "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">ByteGap</span><span class="p">(</span><span class="o">&amp;</span><span class="n">on_heap</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span><span class="w"> </span><span class="o">&amp;</span><span class="n">on_heap</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"vector: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">ByteGap</span><span class="p">(</span><span class="o">&amp;</span><span class="n">in_vector</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span><span class="w"> </span><span class="o">&amp;</span><span class="n">in_vector</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">on_heap</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>stack:  4
+heap:   4
+vector: 4</pre></div>
+<p>On any machine where an <code>int</code> is 4 bytes, which is nearly all of them, each gap is 4 bytes. Change the element type to <code>double</code> and every gap becomes 8. The layout is the same wherever the block lives. The names are the only thing that differs.</p>
+<section class="deck" data-deck="42.double-address" aria-label="Check yourself"></section>
+<h2 id="subscripting-is-pointer-arithmetic">Subscripting is pointer arithmetic</h2>
+<p>The name of an array stands for the address of its first element, the <strong>base address</strong>. To find element <code>i</code>, start at the base and skip <code>i</code> elements. Because each element takes <code>sizeof(element)</code> bytes, that means moving forward <code>i * sizeof(element)</code> bytes. C++ does this for you with <strong>pointer arithmetic</strong>: adding an integer <code>i</code> to a pointer moves it forward by <code>i</code> <em>elements</em>, and the compiler multiplies by the element size itself.</p>
+<p>So <code>arr[i]</code> is defined as <code>*(arr + i)</code>: add <code>i</code> to the base address, then dereference the result. These two expressions are the same operation.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="n">std</span><span class="o">::</span><span class="kt">ptrdiff_t</span><span class="w"> </span><span class="nf">ByteGap</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">from</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">reinterpret_cast</span><span class="o">&lt;</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="o">*&gt;</span><span class="p">(</span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="k">reinterpret_cast</span><span class="o">&lt;</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="o">*&gt;</span><span class="p">(</span><span class="n">from</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">arr</span><span class="p">[]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="mi">25</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">,</span><span class="w"> </span><span class="mi">42</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">18</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">boolalpha</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">arr</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">3</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">arr</span><span class="p">[</span><span class="mi">3</span><span class="p">])</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">          </span><span class="c1">// same address</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">arr</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="p">(</span><span class="n">arr</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">   </span><span class="c1">// same element</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">ByteGap</span><span class="p">(</span><span class="n">arr</span><span class="p">,</span><span class="w"> </span><span class="n">arr</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">         </span><span class="c1">// 3 elements = 12 bytes</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="o">&amp;</span><span class="n">arr</span><span class="p">[</span><span class="mi">5</span><span class="p">]</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="o">&amp;</span><span class="n">arr</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">           </span><span class="c1">// subtraction counts elements</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">arr</span><span class="p">;</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">arr</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">6</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">p</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">       </span><span class="c1">// walk a pointer</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>true
+42 42
+12
+4
+105</pre></div>
+<p>Adding 3 to <code>arr</code> moved 12 bytes because an <code>int</code> is 4 bytes wide. Subtracting two pointers into the same array gives the number of <em>elements</em> between them. The loop at the end walks a pointer from the first element until it equals <code>arr + 6</code>, the <strong>one-past-the-end</strong> address. You may form and compare that address, but you must never dereference it, because there is no element there. This is how many loops over a range are written; later in the course you will see it as the <code>begin()</code> and <code>end()</code> of a container.</p>
+<p>This also explains two things you already know. Indices start at 0 because the index is an <em>offset</em>: element 0 is zero elements away from the base. And nothing checks the index. <code>arr[9]</code> is just <code>*(arr + 9)</code>, an address that is computed and then read, whether or not it belongs to your array. That is undefined behavior.</p>
+<p>The formula is the reason arrays have <strong>constant time</strong> access: the work to reach element <code>i</code> is one multiplication, one addition, and one memory read, and it does not depend on how many elements the array holds. An array of ten elements and an array of ten million elements answer <code>arr[i]</code> in the same number of steps.</p>
+<section class="deck" data-deck="42.star-plus 42.pointer-difference 42.offset-form" aria-label="Check yourself"></section>
+<h2 id="what-constant-time-access-buys">What constant-time access buys</h2>
+<p>Constant-time access makes three things cheap.</p>
+<p><strong>Reading or writing any element by index.</strong> You do not walk past the earlier elements to reach <code>arr[500000]</code>; you compute where it is.</p>
+<p><strong>Appending when there is room.</strong> If an array has a free slot at the end, adding an element is one write to <code>data[size]</code> and one increment of <code>size</code>. Nothing else moves.</p>
+<p><strong>Binary search on a sorted array.</strong> To find a value in unsorted data you must test the elements one by one, which takes time proportional to the number of elements, or <strong>linear time</strong>. If the array is sorted, you can jump to the middle, compare, and discard half the range at once, then repeat on the half that remains. The jump to the middle is only possible because indexing is constant time.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="c1">// Returns the index of target in a[0..n), or -1. Counts every element examined.</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">LinearSearch</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">target</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">examined</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">examined</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">++</span><span class="n">examined</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">target</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="n">i</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="c1">// Same contract, but a must be sorted in ascending order.</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">BinarySearch</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">target</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">examined</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">examined</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">low</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">high</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">low</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="n">high</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">mid</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">low</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="p">(</span><span class="n">high</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">low</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="w">    </span><span class="o">++</span><span class="n">examined</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="p">[</span><span class="n">mid</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">target</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="n">mid</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="p">[</span><span class="n">mid</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">target</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">low</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">mid</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">high</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">mid</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="p">[</span><span class="mi">20</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">,</span><span class="w"> </span><span class="mi">14</span><span class="p">,</span><span class="w"> </span><span class="mi">21</span><span class="p">,</span><span class="w"> </span><span class="mi">29</span><span class="p">,</span><span class="w"> </span><span class="mi">34</span><span class="p">,</span><span class="w"> </span><span class="mi">41</span><span class="p">,</span><span class="w"> </span><span class="mi">47</span><span class="p">,</span><span class="w"> </span><span class="mi">52</span><span class="p">,</span><span class="w"> </span><span class="mi">60</span><span class="p">,</span>
+<span class="w">               </span><span class="mi">66</span><span class="p">,</span><span class="w"> </span><span class="mi">71</span><span class="p">,</span><span class="w"> </span><span class="mi">78</span><span class="p">,</span><span class="w"> </span><span class="mi">85</span><span class="p">,</span><span class="w"> </span><span class="mi">90</span><span class="p">,</span><span class="w"> </span><span class="mi">96</span><span class="p">,</span><span class="w"> </span><span class="mi">103</span><span class="p">,</span><span class="w"> </span><span class="mi">111</span><span class="p">,</span><span class="w"> </span><span class="mi">120</span><span class="p">,</span><span class="w"> </span><span class="mi">134</span><span class="p">};</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">targets</span><span class="p">[]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">85</span><span class="p">,</span><span class="w"> </span><span class="mi">134</span><span class="p">,</span><span class="w"> </span><span class="mi">50</span><span class="p">};</span>
+
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">target</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">targets</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">linear</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">binary</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">where</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">LinearSearch</span><span class="p">(</span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="mi">20</span><span class="p">,</span><span class="w"> </span><span class="n">target</span><span class="p">,</span><span class="w"> </span><span class="n">linear</span><span class="p">);</span>
+<span class="w">    </span><span class="n">BinarySearch</span><span class="p">(</span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="mi">20</span><span class="p">,</span><span class="w"> </span><span class="n">target</span><span class="p">,</span><span class="w"> </span><span class="n">binary</span><span class="p">);</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"target "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">target</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" at index "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">where</span>
+<span class="w">              </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": linear "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">linear</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", binary "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">binary</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>target 3 at index 0: linear 1, binary 4
+target 85 at index 13: linear 14, binary 5
+target 134 at index 19: linear 20, binary 5
+target 50 at index -1: linear 20, binary 5</pre></div>
+<p>The linear count depends on where the target is, and for a missing value it examines everything. The binary count stays small. Each step halves the range, so even a sorted array of one million elements needs at most about 20 steps, because 2^20 is just over a million. The first row shows the price: if the target happens to be the first element, a linear scan wins by luck. Binary search is a better bet on average and far better in the worst case.</p>
+<section class="deck" data-deck="42.binary-probes 42.unsorted-binary" aria-label="Check yourself"></section>
+<h2 id="growing-a-resizable-array">Growing a resizable array</h2>
+<p>An array's size is fixed, yet <code>std::vector</code> grows when you call <code>push_back</code>. The trick is to separate two numbers: the <strong>size</strong>, how many elements are in use, and the <strong>capacity</strong>, how many slots the block has. Appending with room to spare is the cheap write described above. When size equals capacity, the array is full and must grow:</p>
+<ol>
+<li>Allocate a new, larger block.</li>
+<li>Copy the existing elements into it.</li>
+<li>Free the old block.</li>
+<li>Point at the new block and update the capacity.</li>
+</ol>
+<p>The block cannot simply be extended in place, because the memory right after it may already belong to something else. Here is a minimal version for <code>int</code>. It deletes its copy operations to keep the example short; you know how to write them from the copy-semantics lessons.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">DynArray</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">DynArray</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">kStartCapacity</span><span class="p">]),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span><span class="w"> </span><span class="n">capacity_</span><span class="p">(</span><span class="n">kStartCapacity</span><span class="p">),</span><span class="w"> </span><span class="n">copied_</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">DynArray</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="n">DynArray</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">DynArray</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">DynArray</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">DynArray</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">PushBack</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">size_</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">capacity_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">Grow</span><span class="p">();</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">data_</span><span class="p">[</span><span class="n">size_</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">    </span><span class="o">++</span><span class="n">size_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Get</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">data_</span><span class="p">[</span><span class="n">index</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Capacity</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">capacity_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Copied</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">copied_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span><span class="w">   </span><span class="c1">// elements copied by all growths so far</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="k">constexpr</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kStartCapacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Grow</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">new_capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">capacity_</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">bigger</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">new_capacity</span><span class="p">];</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">bigger</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">bigger</span><span class="p">;</span>
+<span class="w">    </span><span class="n">capacity_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">new_capacity</span><span class="p">;</span>
+<span class="w">    </span><span class="n">copied_</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">capacity_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">copied_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">DynArray</span><span class="w"> </span><span class="n">numbers</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">old_capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">numbers</span><span class="p">.</span><span class="n">Capacity</span><span class="p">();</span>
+<span class="w">    </span><span class="n">numbers</span><span class="p">.</span><span class="n">PushBack</span><span class="p">(</span><span class="n">i</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">10</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">numbers</span><span class="p">.</span><span class="n">Capacity</span><span class="p">()</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">old_capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"push "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": capacity "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">old_capacity</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" -&gt; "</span>
+<span class="w">                </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">numbers</span><span class="p">.</span><span class="n">Capacity</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">numbers</span><span class="p">.</span><span class="n">Copied</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" copied so far</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"size "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">numbers</span><span class="p">.</span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", capacity "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">numbers</span><span class="p">.</span><span class="n">Capacity</span><span class="p">()</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", element 9 = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">numbers</span><span class="p">.</span><span class="n">Get</span><span class="p">(</span><span class="mi">9</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>push 3: capacity 2 -&gt; 4, 2 copied so far
+push 5: capacity 4 -&gt; 8, 6 copied so far
+push 9: capacity 8 -&gt; 16, 14 copied so far
+size 10, capacity 16, element 9 = 100</pre></div>
+<p>Only three of the ten pushes triggered a growth, and each copied every element then in the array. The growth step is a factor of 2, not a fixed +1, and that choice matters. The function below counts how many element copies 1000 pushes would need under each policy, starting from capacity 1:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">long</span><span class="w"> </span><span class="nf">CopiesNeeded</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">pushes</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">doubling</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">long</span><span class="w"> </span><span class="n">copies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">pushes</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">size</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">copies</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">size</span><span class="p">;</span>
+<span class="w">      </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">doubling</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="o">++</span><span class="n">size</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">copies</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"grow by one: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CopiesNeeded</span><span class="p">(</span><span class="mi">1000</span><span class="p">,</span><span class="w"> </span><span class="nb">false</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"doubling:    "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CopiesNeeded</span><span class="p">(</span><span class="mi">1000</span><span class="p">,</span><span class="w"> </span><span class="nb">true</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>grow by one: 499500
+doubling:    1023</pre></div>
+<p>Growing by one copies the whole array on every push, roughly <code>n * n / 2</code> copies in total. Doubling copies 1 + 2 + 4 + ... + 512, which is less than twice the final size. Spread over all the pushes, that is under two extra copies per push, so the average cost of <code>push_back</code> is constant even though a single unlucky push is linear. This is called <strong>amortized</strong> constant time. The price of doubling is wasted space: up to half the block can be empty slots. <code>std::vector</code> works exactly this way, and <code>reserve</code> lets you pick the capacity up front to skip the early growths.</p>
+<section class="deck" data-deck="42.growth-trace 42.stale-after-grow" aria-label="Check yourself"></section>
+<h2 id="shifting-for-insertion-and-removal">Shifting for insertion and removal</h2>
+<p>Contiguity has a cost. There can be no gaps, so to insert a value in the middle you must first make a gap by sliding the later elements one slot to the right. Removing leaves a hole that the later elements must slide left to close.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  insert 20 at index 3        (size 5, capacity 6)
+
+  before:   4    9   16   25   36    _
+  index     0    1    2    3    4    5
+
+  step 1:   4    9   16   25   36   36      copy index 4 to index 5
+  step 2:   4    9   16   25   25   36      copy index 3 to index 4
+  step 3:   4    9   16   20   25   36      store 20 at index 3</code></pre></div>
+<p>The loop runs from the <strong>back</strong> toward the insertion point. Each element is copied into a slot that has already been vacated, so nothing is overwritten before it has been moved. Removal is the mirror image: copy forward from the front of the shifted region.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="c1">// Inserts value at index, shifting later elements right. Needs room for size + 1</span>
+<span class="c1">// elements. Returns how many elements were moved.</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">InsertAt</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">moved</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">index</span><span class="p">;</span><span class="w"> </span><span class="o">--</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">];</span>
+<span class="w">    </span><span class="o">++</span><span class="n">moved</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">data</span><span class="p">[</span><span class="n">index</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">moved</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="c1">// Removes the element at index, shifting later elements left. Returns how many</span>
+<span class="c1">// elements were moved.</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">RemoveAt</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">moved</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">index</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">];</span>
+<span class="w">    </span><span class="o">++</span><span class="n">moved</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">moved</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Print</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">MovesForInsert</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">data</span><span class="p">(</span><span class="k">static_cast</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="o">&gt;</span><span class="p">(</span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">InsertAt</span><span class="p">(</span><span class="n">data</span><span class="p">.</span><span class="n">data</span><span class="p">(),</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">data</span><span class="p">[</span><span class="mi">6</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">9</span><span class="p">,</span><span class="w"> </span><span class="mi">16</span><span class="p">,</span><span class="w"> </span><span class="mi">25</span><span class="p">,</span><span class="w"> </span><span class="mi">36</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">};</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">moved</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">InsertAt</span><span class="p">(</span><span class="n">data</span><span class="p">,</span><span class="w"> </span><span class="n">size</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">20</span><span class="p">);</span>
+<span class="w">  </span><span class="o">++</span><span class="n">size</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">data</span><span class="p">,</span><span class="w"> </span><span class="n">size</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"insert moved "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">moved</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">moved</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">RemoveAt</span><span class="p">(</span><span class="n">data</span><span class="p">,</span><span class="w"> </span><span class="n">size</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">);</span>
+<span class="w">  </span><span class="o">--</span><span class="n">size</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">data</span><span class="p">,</span><span class="w"> </span><span class="n">size</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"remove moved "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">moved</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="mi">1000</span><span class="p">,</span><span class="w"> </span><span class="mi">100000</span><span class="p">})</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"n = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": front "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">MovesForInsert</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span>
+<span class="w">              </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", middle "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">MovesForInsert</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="p">)</span>
+<span class="w">              </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", back "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">MovesForInsert</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>4 9 16 20 25 36 
+insert moved 2
+9 16 20 25 36 
+remove moved 5
+n = 10: front 10, middle 5, back 0
+n = 1000: front 1000, middle 500, back 0
+n = 100000: front 100000, middle 50000, back 0</pre></div>
+<p>The number of elements moved is the number of elements <em>after</em> the insertion point. At the back it is 0, in the middle it grows with <code>n</code>, and at the front it is all <code>n</code> of them. That is <strong>linear time</strong>: double the array and the worst case doubles. Removing from the back is just decreasing <code>size</code>, so that is constant, and removing from the front moves everything.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: shifting in the wrong direction</p>
+<p>If you shift right starting from the <em>front</em> of the region, each copy overwrites the element the next copy needs. Every element ends up as a copy of the first one:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">data</span><span class="p">[</span><span class="mi">6</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">9</span><span class="p">,</span><span class="w"> </span><span class="mi">16</span><span class="p">,</span><span class="w"> </span><span class="mi">25</span><span class="p">,</span><span class="w"> </span><span class="mi">36</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">};</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">   </span><span class="c1">// WRONG: front to back</span>
+<span class="w">    </span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">data</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">20</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">data</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>4 9 16 20 25 25 </pre></div>
+<p>The 36 is gone and 25 appears twice. Shifting right means looping downward; shifting left means looping upward.</p>
+</div>
+<section class="deck" data-deck="42.wrong-direction" aria-label="Check yourself"></section><section class="exercise" id="ex-rotate-right" data-exercise="42.rotate-right" aria-label="Exercise"></section><section class="exercise" id="ex-grow-block" data-exercise="42.grow-block" aria-label="Exercise"></section>
+<h2 id="chains-of-indices">Chains of indices</h2>
+<p>Everything expensive above comes from one requirement: physical order must equal logical order. Suppose instead that each element stored the index of the element that <em>follows</em> it. Then the order is carried by the data, and elements could sit in any slot.</p>
+<p>Here is a playlist. Each slot holds a track title and a <code>next</code> field. A separate variable <code>head</code> holds the slot of the first track, and <code>-1</code> marks the end of the chain.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Track</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">title</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">next</span><span class="p">;</span><span class="w">   </span><span class="c1">// slot of the next track in play order, or -1 at the end</span>
+<span class="p">};</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  slot:       0          1         2          3          4          5
+          +---------+---------+---------+---------+---------+---------+
+  title   |  Dusk   | (free)  | Opener  | Bridge  | Finale  | (free)  |
+  next    |    3    |         |    0    |    4    |   -1    |         |
+          +---------+---------+---------+---------+---------+---------+
+  head = 2</code></pre></div>
+<p>To find the play order, trace the chain. Start at <code>head</code>, which is slot 2: <strong>Opener</strong>. Its <code>next</code> is 0, so go to slot 0: <strong>Dusk</strong>. Its <code>next</code> is 3: <strong>Bridge</strong>. Its <code>next</code> is 4: <strong>Finale</strong>. Its <code>next</code> is -1, so stop. The order is Opener, Dusk, Bridge, Finale, which is not the order of the slots. Slots 1 and 5 are not in the chain at all; a <code>std::set&lt;int&gt;</code> of free slots tracks them.</p>
+<p>Insertion becomes a few assignments. To add a track after "Dusk", claim a free slot, fill it, and splice it into the chain. No other track moves, and the cost does not depend on how many tracks there are:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;set&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Track</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">title</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">next</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">PrintOrder</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Track</span><span class="o">*</span><span class="w"> </span><span class="n">tracks</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">head</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">slot</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span><span class="w"> </span><span class="n">slot</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span><span class="w"> </span><span class="n">slot</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">tracks</span><span class="p">[</span><span class="n">slot</span><span class="p">].</span><span class="n">next</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">slot</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">head</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" -&gt; "</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">tracks</span><span class="p">[</span><span class="n">slot</span><span class="p">].</span><span class="n">title</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="c1">// Stores title in the smallest free slot and links it in right after slot `after`.</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">InsertAfter</span><span class="p">(</span><span class="n">Track</span><span class="o">*</span><span class="w"> </span><span class="n">tracks</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">free_slots</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">after</span><span class="p">,</span>
+<span class="w">                 </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">title</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">slot</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">free_slots</span><span class="p">.</span><span class="n">begin</span><span class="p">();</span>
+<span class="w">  </span><span class="n">free_slots</span><span class="p">.</span><span class="n">erase</span><span class="p">(</span><span class="n">free_slots</span><span class="p">.</span><span class="n">begin</span><span class="p">());</span>
+<span class="w">  </span><span class="n">tracks</span><span class="p">[</span><span class="n">slot</span><span class="p">].</span><span class="n">title</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">title</span><span class="p">;</span>
+<span class="w">  </span><span class="n">tracks</span><span class="p">[</span><span class="n">slot</span><span class="p">].</span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">tracks</span><span class="p">[</span><span class="n">after</span><span class="p">].</span><span class="n">next</span><span class="p">;</span><span class="w">   </span><span class="c1">// new track points at the old successor</span>
+<span class="w">  </span><span class="n">tracks</span><span class="p">[</span><span class="n">after</span><span class="p">].</span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">slot</span><span class="p">;</span><span class="w">                </span><span class="c1">// predecessor points at the new track</span>
+<span class="p">}</span>
+
+<span class="c1">// Unlinks the track in `slot` and returns the slot to the free set.</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">Remove</span><span class="p">(</span><span class="n">Track</span><span class="o">*</span><span class="w"> </span><span class="n">tracks</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">free_slots</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">slot</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">head</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">slot</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">head</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">tracks</span><span class="p">[</span><span class="n">slot</span><span class="p">].</span><span class="n">next</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">prev</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">    </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">tracks</span><span class="p">[</span><span class="n">prev</span><span class="p">].</span><span class="n">next</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">slot</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">prev</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">tracks</span><span class="p">[</span><span class="n">prev</span><span class="p">].</span><span class="n">next</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">tracks</span><span class="p">[</span><span class="n">prev</span><span class="p">].</span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">tracks</span><span class="p">[</span><span class="n">slot</span><span class="p">].</span><span class="n">next</span><span class="p">;</span><span class="w">   </span><span class="c1">// skip over the removed track</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">tracks</span><span class="p">[</span><span class="n">slot</span><span class="p">].</span><span class="n">title</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">""</span><span class="p">;</span>
+<span class="w">  </span><span class="n">tracks</span><span class="p">[</span><span class="n">slot</span><span class="p">].</span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span>
+<span class="w">  </span><span class="n">free_slots</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="n">slot</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Track</span><span class="w"> </span><span class="n">tracks</span><span class="p">[</span><span class="mi">6</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{{</span><span class="s">"Dusk"</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">},</span><span class="w">   </span><span class="p">{</span><span class="s">""</span><span class="p">,</span><span class="w"> </span><span class="mi">-1</span><span class="p">},</span><span class="w">      </span><span class="p">{</span><span class="s">"Opener"</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">},</span>
+<span class="w">                     </span><span class="p">{</span><span class="s">"Bridge"</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="s">"Finale"</span><span class="p">,</span><span class="w"> </span><span class="mi">-1</span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="s">""</span><span class="p">,</span><span class="w"> </span><span class="mi">-1</span><span class="p">}};</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">head</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">free_slots</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">PrintOrder</span><span class="p">(</span><span class="n">tracks</span><span class="p">,</span><span class="w"> </span><span class="n">head</span><span class="p">);</span>
+<span class="w">  </span><span class="n">InsertAfter</span><span class="p">(</span><span class="n">tracks</span><span class="p">,</span><span class="w"> </span><span class="n">free_slots</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="s">"Interlude"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">PrintOrder</span><span class="p">(</span><span class="n">tracks</span><span class="p">,</span><span class="w"> </span><span class="n">head</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Remove</span><span class="p">(</span><span class="n">tracks</span><span class="p">,</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="n">free_slots</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">);</span>
+<span class="w">  </span><span class="n">PrintOrder</span><span class="p">(</span><span class="n">tracks</span><span class="p">,</span><span class="w"> </span><span class="n">head</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Remove</span><span class="p">(</span><span class="n">tracks</span><span class="p">,</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="n">free_slots</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span>
+<span class="w">  </span><span class="n">PrintOrder</span><span class="p">(</span><span class="n">tracks</span><span class="p">,</span><span class="w"> </span><span class="n">head</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"free slots:"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">slot</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">free_slots</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">slot</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Opener -&gt; Dusk -&gt; Bridge -&gt; Finale
+Opener -&gt; Dusk -&gt; Interlude -&gt; Bridge -&gt; Finale
+Opener -&gt; Dusk -&gt; Interlude -&gt; Finale
+Dusk -&gt; Interlude -&gt; Finale
+free slots: 2 3 5</pre></div>
+<p>"Interlude" went into slot 1 but plays third: the insertion changed two <code>next</code> values, the new slot's and "Dusk"'s. Removing "Bridge" changed one, the <code>next</code> of the track before it. Removing the first track changed only <code>head</code>. When the whole array is full, you grow it exactly as in <code>DynArray</code>: allocate a bigger block, copy the slots to the <em>same</em> indices (so every <code>next</code> stays correct), and add the new slots to the free set.</p>
+<p>The chain gives up what contiguity provided:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Contiguous array</th>
+<th>Index chain</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Read the element at position <code>k</code></td>
+<td>Constant</td>
+<td>Linear: follow <code>k</code> links from <code>head</code></td>
+</tr>
+<tr>
+<td>Insert at the front</td>
+<td>Linear: shift everything</td>
+<td>Constant</td>
+</tr>
+<tr>
+<td>Insert right after a known element</td>
+<td>Linear: shift the rest</td>
+<td>Constant</td>
+</tr>
+<tr>
+<td>Remove the front</td>
+<td>Linear: shift everything</td>
+<td>Constant</td>
+</tr>
+<tr>
+<td>Remove an arbitrary element</td>
+<td>Linear: shift the rest</td>
+<td>Linear to find its predecessor, then constant</td>
+</tr>
+<tr>
+<td>Search for a value</td>
+<td>Linear (binary search if sorted)</td>
+<td>Linear, always</td>
+</tr>
+</tbody>
+</table></div>
+<p>There is no more binary search, since you cannot jump to the middle of a chain. The idea of letting each element say where the next one is does not depend on the elements living in an array. Replace each <code>next</code> index with the address of the next element's own block of memory, and the array of slots disappears: that is a linked list, which is where the course goes next.</p>
+<section class="deck" data-deck="42.trace-chain 42.splice-order" aria-label="Check yourself"></section><section class="exercise" id="ex-value-at-position" data-exercise="42.value-at-position" aria-label="Exercise"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>An array is one <strong>contiguous</strong> block: elements are adjacent, in order, with no gaps. The distance between neighbors is <code>sizeof</code> the element type.</li>
+<li><code>arr[i]</code> means <code>*(arr + i)</code>. Adding <code>i</code> to a pointer moves it <code>i</code> elements; the compiler scales by the element size. Subtracting two pointers into one array counts elements. The address one past the last element may be formed but not dereferenced.</li>
+<li>The computation does not depend on the array's length, so indexing is <strong>constant time</strong>. Nothing checks the index, so an out-of-range index is undefined behavior.</li>
+<li>Constant-time access makes indexing, appending with room, and <strong>binary search</strong> on sorted data cheap.</li>
+<li>A resizable array tracks <strong>size</strong> and <strong>capacity</strong>. When full, it allocates a bigger block, copies, and frees the old one. Doubling the capacity makes <code>push_back</code> constant time on average (<strong>amortized</strong>); growing by one makes the total copying quadratic.</li>
+<li>Inserting or removing in the middle shifts the later elements, which is <strong>linear time</strong>. Shift right starting from the back and left starting from the front, or elements are overwritten before they are moved.</li>
+<li>An <strong>index chain</strong> stores a <code>next</code> index in each element and a <code>head</code> index for the start. To trace it, follow <code>next</code> values from <code>head</code> until <code>-1</code>. Inserting or removing changes a few indices and moves nothing, but reading position <code>k</code> now takes <code>k</code> steps.</li>
+<li>Replacing indices with addresses of separately allocated elements gives a linked list.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="42.r-cheapest-op 42.r-grow-by-ten 42.r-past-end 42.r-drop-head 42.r-grow-chain"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="42-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Largest in a Range</h3>
+    <label class="solved"><input type="checkbox" data-solved="42-1"><span>Solved</span></label></header>
+  <div class="prose"><p>Many array routines describe a stretch of elements with two pointers: <code>first</code> points at the first element, and <code>last</code> points one position <strong>past</strong> the final element. This is a <strong>half-open range</strong>: it contains <code>first</code>, <code>first + 1</code>, and so on, up to but not including <code>last</code>. A range with <code>first == last</code> is empty.</p>
+<p>Write a function that finds the largest element in such a range by walking a pointer through it, and returns a <strong>pointer to that element</strong> so the caller can learn both its value and its position.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">FindMax</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">first</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">last</span><span class="p">);</span></code></pre></div>
+<ul>
+<li>If several elements tie for the largest value, return a pointer to the earliest one.</li>
+<li>If the range is empty, return <code>last</code>.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>first</code>: a pointer to the first element of the range.</li>
+<li><code>last</code>: a pointer one past the last element of the range. It points into the same array as <code>first</code>, or at the position just past the array's end, and <code>first &lt;= last</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return a <code>const int*</code>: the address of the largest element, or <code>last</code> for an empty range. The examples print the value found and its index in the array (computed as the pointer returned minus the array's base address), and the second example also prints whether an empty range returned <code>last</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int a[6] = {10, 25, 7, 42, 3, 18};
+const int* best = FindMax(a, a + 6);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>value = 42, index = 3</pre></div></div></div><div class="why"><p>The range covers all six elements, 42 is the largest, and it sits at index 3. The pointer <code>a + 6</code> is one past the end of the array, which is how the end of a range is written.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int b[5] = {8, 3, 8, 1, 8};
+const int* best = FindMax(b + 1, b + 5);
+const int* none = FindMax(b + 2, b + 2);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>value = 8, index = 2
+empty range returns last: true</pre></div></div></div><div class="why"><p>The first call looks at <code>{3, 8, 1, 8}</code>, which starts at <code>b[1]</code>. The largest value is 8, first reached at <code>b[2]</code>, so that earlier 8 is returned and the one at <code>b[4]</code> is not. The second call is an empty range, so it returns its <code>last</code> pointer.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>first</code> and <code>last</code> are valid pointers into the same array (or one past its end), with <code>first &lt;= last</code>.</li>
+<li>The range contains at most 1,000,000 elements.</li>
+<li><code>-1,000,000 &lt;= *p &lt;= 1,000,000</code> for every element in the range.</li>
+<li>Never dereference <code>last</code>; it is one past the end of the range.</li>
+</ul></div>
+  <div class="vs" data-vs="42-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Keep a pointer <code>best</code> to the largest element so far and a second pointer <code>p</code> that moves forward. The loop ends when <code>p</code> equals <code>last</code>, and no index variable is needed. Check for the empty range before you read anything.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">FindMax</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">first</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">last</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">first</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">last</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">last</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">best</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">first</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">last</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">p</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="o">*</span><span class="n">best</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">best</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">best</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The empty check comes first because <code>*first</code> would be a read of the one-past-the-end position when <code>first == last</code>. After that, <code>best</code> starts at the first element and <code>p</code> visits the rest. The comparison uses a strict <code>&gt;</code>, so an equal value later in the range never replaces the earlier one. The loop stops when <code>p</code> reaches <code>last</code> without ever dereferencing it.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="42-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Insert Into a Sorted Array</h3>
+    <label class="solved"><input type="checkbox" data-solved="42-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A scoreboard keeps its scores in an array, sorted from lowest to highest. The array has room for more scores than it currently holds, so the number of scores in use is tracked separately. Write a function that inserts a new score and keeps the array sorted, by shifting later scores one slot to the right, and that reports how much shifting it had to do.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">InsertSorted</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">capacity</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">);</span></code></pre></div>
+<ul>
+<li><code>data[0]</code> to <code>data[size - 1]</code> are the scores in use, in non-decreasing order. The slots from <code>size</code> up to <code>capacity - 1</code> are free.</li>
+<li>Insert <code>value</code> so that the first <code>size + 1</code> elements are in non-decreasing order. If equal values are already present, put the new one after them.</li>
+<li>Return the number of existing elements that had to move one slot to the right.</li>
+<li>If the array is full (<code>size == capacity</code>), throw <code>std::length_error</code> with the message <code>"full"</code> and do not modify the array.</li>
+</ul>
+<p>The function does not change <code>size</code>; the caller adds 1 after a successful call. You may not use <code>std::sort</code>, <code>std::copy_backward</code>, or any other library routine to do the shifting or sorting.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>data</code>: a pointer to the first element of an array with room for <code>capacity</code> elements.</li>
+<li><code>size</code>: the number of elements in use.</li>
+<li><code>capacity</code>: the number of elements the array can hold.</li>
+<li><code>value</code>: the score to insert.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return an <code>int</code>: the number of elements moved. The examples print the returned count, then the first <code>size + 1</code> elements after the call. When the function throws, the example prints the exception, then the original elements.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int data[8] = {4, 8, 15, 16, 23};
+int moved = InsertSorted(data, 5, 8, 12);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>moved = 3
+4 8 12 15 16 23</pre></div></div></div><div class="why"><p>12 belongs between 8 and 15. The three elements after that spot (15, 16, 23) each move one slot to the right, and 12 is stored in the gap.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int data[3] = {1, 2, 3};
+int moved = InsertSorted(data, 3, 3, 0);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>std::length_error: full
+1 2 3</pre></div></div></div><div class="why"><p>All three slots are in use, so there is nowhere to put the new score. The function throws before touching the array.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= size &lt;= capacity &lt;= 100,000</code></li>
+<li>The first <code>size</code> elements are sorted in non-decreasing order.</li>
+<li><code>-1,000,000 &lt;= data[i], value &lt;= 1,000,000</code></li>
+<li>Never read or write at an index <code>&gt;= capacity</code> or <code>&lt; 0</code>.</li>
+<li>Check for a full array before changing anything.</li>
+</ul></div>
+  <div class="vs" data-vs="42-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Start at the first free slot and work backward. While the element before the current slot is larger than <code>value</code>, copy it into the current slot and step back one. The slot where you stop is the one <code>value</code> belongs in, and the number of steps you took is the number of elements you moved.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">InsertSorted</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">capacity</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">size</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">length_error</span><span class="p">(</span><span class="s">"full"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">pos</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">size</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">pos</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">data</span><span class="p">[</span><span class="n">pos</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">data</span><span class="p">[</span><span class="n">pos</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">data</span><span class="p">[</span><span class="n">pos</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">];</span>
+<span class="w">    </span><span class="o">--</span><span class="n">pos</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">data</span><span class="p">[</span><span class="n">pos</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">pos</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The loop shifts from the back. At each step <code>data[pos]</code> is a free slot (at first the slot past the last element, then the slot just vacated), so copying <code>data[pos - 1]</code> into it overwrites nothing that has not already moved. The test <code>data[pos - 1] &gt; value</code> is strict, so a new value stops right after any equal ones. Checking <code>pos &gt; 0</code> first means the loop never reads <code>data[-1]</code> when the value belongs at the front. When the loop ends, every element from <code>pos</code> to <code>size - 1</code> has moved once, which is <code>size - pos</code> elements.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="42-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Insert Into a Sorted Chain</h3>
+    <label class="solved"><input type="checkbox" data-solved="42-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A leaderboard is stored as an <strong>index chain</strong> in an array of slots. Each slot holds a score and the index of the slot that holds the next-larger score; <code>-1</code> means "no next slot". A separate variable <code>head</code> holds the index of the slot with the smallest score, or <code>-1</code> if the leaderboard is empty. The slots are <em>not</em> in score order inside the array; only following the <code>next</code> indices gives the sorted order.</p>
+<p>Define this struct in your solution, exactly as shown:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Slot</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">next</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write a function that adds a score to the chain <strong>without moving any slot</strong>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">InsertSortedChain</span><span class="p">(</span><span class="n">Slot</span><span class="o">*</span><span class="w"> </span><span class="n">slots</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">free_slot</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">);</span></code></pre></div>
+<p><code>slots[free_slot]</code> is an unused slot that is not in the chain. Store <code>value</code> in it and link it into the chain so that following the chain from <code>head</code> still visits the scores in non-decreasing order. If equal scores are already present, the new one goes after them. Update <code>head</code> if the new score becomes the smallest. Do not change any slot other than <code>free_slot</code> and, if needed, the slot just before it in the chain.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>slots</code>: a pointer to the first element of the slot array. Only indices that appear in the chain, and <code>free_slot</code>, are ever used.</li>
+<li><code>head</code>: a reference to the caller's head index (<code>-1</code> if the chain is empty). Your function may change it.</li>
+<li><code>free_slot</code>: the index of the slot to use for the new score.</li>
+<li><code>value</code>: the score to insert.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns nothing. The examples print the chain in order, one <code>slot:value</code> pair per slot visited, then the final value of <code>head</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Slot slots[6] = {{20, 3}, {10, 0}, {50, -1}, {40, 2}, {0, -1}, {0, -1}};
+int head = 1;
+InsertSortedChain(slots, head, 4, 30);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>1:10 0:20 4:30 3:40 2:50
+head = 1</pre></div></div></div><div class="why"><p>The chain starts at slot 1 (score 10), then slot 0 (20), slot 3 (40), slot 2 (50). The new score 30 goes into free slot 4. It belongs between 20 and 40, so slot 0's <code>next</code> changes from 3 to 4, and slot 4's <code>next</code> is set to 3.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Slot slots[3] = {{0, -1}, {0, -1}, {0, -1}};
+int head = -1;
+InsertSortedChain(slots, head, 2, 7);
+InsertSortedChain(slots, head, 0, 3);
+InsertSortedChain(slots, head, 1, 7);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0:3 2:7 1:7
+head = 0</pre></div></div></div><div class="why"><p>The first call fills an empty chain: slot 2 becomes the head. Score 3 is smaller than the head, so slot 0 becomes the new head and points at slot 2. The last 7 ties with the 7 in slot 2, so it goes after it, at the end of the chain.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>free_slot</code> is a valid index into <code>slots</code> and is not in the chain.</li>
+<li>Every <code>next</code> in the chain is a valid index or <code>-1</code>, and the chain contains no cycles.</li>
+<li>The chain is sorted in non-decreasing order before the call.</li>
+<li><code>-1,000,000 &lt;= value &lt;= 1,000,000</code></li>
+<li>The function must not allocate memory or move values between slots.</li>
+</ul></div>
+  <div class="vs" data-vs="42-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Treat "insert before the current head" as its own case, because it is the only case where <code>head</code> changes. Otherwise walk with an index <code>prev</code> that stops at the last slot whose value is <code>&lt;= value</code>, then set the new slot's <code>next</code> to what <code>prev</code> pointed at, and finally point <code>prev</code> at the new slot. Do those two assignments in that order.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Slot</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">next</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">InsertSortedChain</span><span class="p">(</span><span class="n">Slot</span><span class="o">*</span><span class="w"> </span><span class="n">slots</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">free_slot</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">slots</span><span class="p">[</span><span class="n">free_slot</span><span class="p">].</span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">head</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">-1</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">slots</span><span class="p">[</span><span class="n">head</span><span class="p">].</span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">slots</span><span class="p">[</span><span class="n">free_slot</span><span class="p">].</span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">    </span><span class="n">head</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">free_slot</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">prev</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">slots</span><span class="p">[</span><span class="n">prev</span><span class="p">].</span><span class="n">next</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">-1</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">slots</span><span class="p">[</span><span class="n">slots</span><span class="p">[</span><span class="n">prev</span><span class="p">].</span><span class="n">next</span><span class="p">].</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">prev</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">slots</span><span class="p">[</span><span class="n">prev</span><span class="p">].</span><span class="n">next</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">slots</span><span class="p">[</span><span class="n">free_slot</span><span class="p">].</span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">slots</span><span class="p">[</span><span class="n">prev</span><span class="p">].</span><span class="n">next</span><span class="p">;</span>
+<span class="w">  </span><span class="n">slots</span><span class="p">[</span><span class="n">prev</span><span class="p">].</span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">free_slot</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>If the chain is empty, or the new value is smaller than the head's, the new slot becomes the head and points at the old head (which is <code>-1</code> for an empty chain). Otherwise <code>prev</code> advances while the following slot still holds a value that is <code>&lt;= value</code>, which also makes ties land after existing equals. The new slot then takes over <code>prev</code>'s old successor before <code>prev</code> is redirected to it; reversing those two assignments would lose the rest of the chain. No value is copied from one slot to another, which is the point of a chain: the cost is a walk to find the spot plus two index updates, not a shift.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="42-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Remove Every Match From a Chain</h3>
+    <label class="solved"><input type="checkbox" data-solved="42-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A to-do list is stored as an <strong>index chain</strong>, as in the previous problem: an array of slots, each holding a <code>value</code> and the index <code>next</code> of the following slot (<code>-1</code> ends the chain), plus a <code>head</code> index for the first slot (<code>-1</code> for an empty list). This time the chain is <strong>not</strong> sorted.</p>
+<p>Define this struct in your solution, exactly as shown:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Slot</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">next</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write a function that removes <strong>every</strong> slot whose <code>value</code> equals a given value, by changing <code>next</code> indices (and <code>head</code> if needed), and returns how many slots it removed:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">RemoveAll</span><span class="p">(</span><span class="n">Slot</span><span class="o">*</span><span class="w"> </span><span class="n">slots</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">);</span></code></pre></div>
+<p>After the call, following the chain from <code>head</code> must visit exactly the slots that did not match, in their original order. You do not have to modify the removed slots themselves, and you must not move or copy any slot's <code>value</code>. Slots that were never in the chain must not be touched.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>slots</code>: a pointer to the first element of the slot array.</li>
+<li><code>head</code>: a reference to the caller's head index. Your function may change it, including setting it to <code>-1</code> when every slot matched.</li>
+<li><code>value</code>: the value to remove.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return an <code>int</code>: the number of chain slots removed. The examples print the returned count, then the chain in order as <code>slot:value</code> pairs, then <code>head</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Slot slots[7] = {{9, 5}, {5, 4}, {5, -1}, {5, 0}, {2, 2}, {5, 1}, {5, -1}};
+int head = 3;
+int removed = RemoveAll(slots, head, 5);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>removed = 4
+0:9 4:2
+head = 0</pre></div></div></div><div class="why"><p>Starting at <code>head = 3</code>, the chain visits slots 3, 0, 5, 1, 4, 2, whose values are 5, 9, 5, 5, 2, 5. Four of those hold a 5: the head, two adjacent ones in the middle, and the tail. After the removal only slots 0 and 4 remain: <code>head</code> is now 0, slot 0 points straight at slot 4, and slot 4's <code>next</code> is -1. Slot 6 also holds a 5, but it was never in the chain, so it is neither removed nor counted.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Slot slots[3] = {{4, 1}, {4, 2}, {4, -1}};
+int head = 0;
+int removed = RemoveAll(slots, head, 4);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>removed = 3
+head = -1</pre></div></div></div><div class="why"><p>Every slot matches, so the head advances past all of them and the list becomes empty.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The chain contains at most 10,000 slots (possibly none).</li>
+<li>Every <code>next</code> in the chain is a valid index or <code>-1</code>, and the chain has no cycles.</li>
+<li><code>-1,000,000 &lt;= value &lt;= 1,000,000</code></li>
+<li>Two or more matching slots may be adjacent, and the head and the tail may both match.</li>
+<li>Do not read or write any slot that is not in the chain.</li>
+</ul></div>
+  <div class="vs" data-vs="42-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Handle the head first: while the head's value matches, just advance <code>head</code>. After that the head is a keeper (or the chain is empty), so use a <code>prev</code> index and look at <code>slots[prev].next</code>. If that slot matches, make <code>prev</code> skip over it and do <em>not</em> advance <code>prev</code>, because the new next might match too. If it does not match, advance <code>prev</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Slot</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">next</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">RemoveAll</span><span class="p">(</span><span class="n">Slot</span><span class="o">*</span><span class="w"> </span><span class="n">slots</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">removed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">head</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">-1</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">slots</span><span class="p">[</span><span class="n">head</span><span class="p">].</span><span class="n">value</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">head</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">slots</span><span class="p">[</span><span class="n">head</span><span class="p">].</span><span class="n">next</span><span class="p">;</span>
+<span class="w">    </span><span class="o">++</span><span class="n">removed</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">prev</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">prev</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">-1</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">slots</span><span class="p">[</span><span class="n">prev</span><span class="p">].</span><span class="n">next</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">-1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">cur</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">slots</span><span class="p">[</span><span class="n">prev</span><span class="p">].</span><span class="n">next</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">slots</span><span class="p">[</span><span class="n">cur</span><span class="p">].</span><span class="n">value</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">slots</span><span class="p">[</span><span class="n">prev</span><span class="p">].</span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">slots</span><span class="p">[</span><span class="n">cur</span><span class="p">].</span><span class="n">next</span><span class="p">;</span>
+<span class="w">      </span><span class="o">++</span><span class="n">removed</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">prev</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">cur</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">removed</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The first loop deals with matches at the front, where the only thing to change is <code>head</code>. When it stops, <code>head</code> is <code>-1</code> (the whole chain matched) or a slot that stays, so <code>prev = head</code> is a safe starting point and the second loop is skipped for an empty chain. In the second loop, removing <code>cur</code> means copying its <code>next</code> into <code>prev</code>; <code>prev</code> stays put so that a run of adjacent matches is removed one after another. Only when <code>cur</code> is a keeper does <code>prev</code> move forward. The tail needs no special case: if the last slot matches, <code>prev</code>'s <code>next</code> becomes the tail's <code>next</code>, which is <code>-1</code>.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="52-class-templates.html"><span>Previous</span><strong>Class templates</strong></a><a class="next" href="54-intro-to-dynamically-allocated-data-structures.html"><span>Next lesson</span><strong>Intro to dynamically allocated data structures</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/42.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

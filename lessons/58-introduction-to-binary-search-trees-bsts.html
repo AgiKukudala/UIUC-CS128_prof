@@ -1,0 +1,763 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Introduction to binary search trees (BSTs) · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="72">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-list-searches-are-slow" data-marks=""><span>Why list searches are slow</span></a></li><li><a href="#one-more-pointer" data-marks="q:72.follow-links"><span>One more pointer</span></a></li><li><a href="#tree-vocabulary" data-marks="q:72.leaves-and-edges q:72.height-depth"><span>Tree vocabulary</span></a></li><li><a href="#subtrees-and-recursion" data-marks="q:72.recursive-trace q:72.free-order"><span>Subtrees and recursion</span></a></li><li><a href="#the-binary-search-tree-property" data-marks="q:72.where-duplicate q:72.which-breaks"><span>The binary search tree property</span></a></li><li><a href="#searching-a-bst" data-marks="q:72.search-path q:72.go-which-way c:72.tree-sum c:72.depth-of"><span>Searching a BST</span></a></li><li><a href="#shape-and-performance" data-marks="q:72.sorted-shape q:72.balance-factor"><span>Shape and performance</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:72.r-million q:72.r-impossible-path q:72.r-node-count q:72.r-smallest"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="72-1"><span>Trace the Search Path</span></a></li><li><a href="#problem-2" data-pmark="72-2"><span>Describe a Tree</span></a></li><li><a href="#problem-3" data-pmark="72-3"><span>Is the Tree Balanced?</span></a></li><li><a href="#problem-4" data-pmark="72-4"><span>Validate a Binary Search Tree</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 12, lesson 58 of 76</p>
+      <h1>Introduction to binary search trees (BSTs)</h1>
+      <p class="lede">A binary search tree gives each node two child pointers and orders values so a search can skip whole subtrees; its shape decides how fast searching is.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-list-searches-are-slow">Why list searches are slow</h2>
+<p>Linked lists solved a real problem: inserting or removing an element means allocating a node and updating a couple of pointers, with no shifting or resizing. But they cost you something in return. The only way to find a value in a list is to start at <code>head_</code> and walk the chain, comparing as you go:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  head ─► [3] ─► [5] ─► [7] ─► [10] ─► [12] ─► [15] ─► [20] ─► nullptr
+
+  Searching for 15 visits 3, 5, 7, 10, 12, 15: six nodes.</code></pre></div>
+<p>For 1,000 elements a search can visit 1,000 nodes, and for 1,000,000 elements it can visit 1,000,000. The structure gives you no way to skip ahead.</p>
+<p>Keeping the list sorted does not help much. Sorted insertion walks the chain to find the right position, so now every insertion is slow. Skipping the sorting and appending at the end makes insertion fast but leaves the data in no order, so a search must check every node. You pay either when you insert or when you search.</p>
+<p>Linked lists came from asking what would happen if data did not have to sit in one contiguous block. The question that leads to trees is similar: what if each node could point to more than one successor?</p>
+<h2 id="one-more-pointer">One more pointer</h2>
+<p>A singly linked list node holds a value and one pointer, <code>next</code>. One pointer means one direction to go, which is why the structure is a chain. Give each node two pointers instead, <code>left</code> and <code>right</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Each node can now lead to two others, and those can lead to two more each. Instead of a single path from head to tail, the data branches outward from one entry point. A structure of two-pointer nodes is a <strong>binary tree</strong>: every node has at most two children. Just as a list is reached through <code>head_</code>, a tree is reached through a pointer called <code>root_</code>, and every other node is reachable by following <code>left</code> and <code>right</code> pointers from it.</p>
+<p>Here is a tree with seven values:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>            10
+          /    \
+         5      15
+        / \    /  \
+       3   7  12   20</code></pre></div>
+<p>To search it for 15, you compare with 10, see that 15 is larger, and go right. You find 15 after two nodes. The nodes 3, 5, and 7 were never visited, and the decision that skipped them took one comparison. That only works because the values are arranged by a rule, which we get to shortly. First you need the vocabulary for talking about trees.</p>
+<p>In the code below and the problems that follow, trees are built by hand with a small helper that allocates a node and attaches its children, so a whole tree can be written as one nested expression:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="nf">MakeNode</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">,</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="n">left</span><span class="p">,</span><span class="w"> </span><span class="n">right</span><span class="p">};</span>
+<span class="p">}</span>
+
+<span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span>
+<span class="w">                      </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">3</span><span class="p">),</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">7</span><span class="p">)),</span>
+<span class="w">                      </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">12</span><span class="p">),</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">20</span><span class="p">)));</span></code></pre></div>
+<p>Building a tree by inserting values one at a time is the subject of the next lesson. For now, the shape is written out by hand.</p>
+<section class="deck" data-deck="72.follow-links" aria-label="Check yourself"></section>
+<h2 id="tree-vocabulary">Tree vocabulary</h2>
+<p>Every term below is shown on the seven-node tree above.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Meaning</th>
+<th>In the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Root</strong></td>
+<td>The topmost node and the single entry point. It has no parent.</td>
+<td>10</td>
+</tr>
+<tr>
+<td><strong>Edge</strong></td>
+<td>The link from a parent to a child. In code, each edge is one <code>left</code> or <code>right</code> pointer.</td>
+<td>6 edges for 7 nodes</td>
+</tr>
+<tr>
+<td><strong>Parent</strong>, <strong>child</strong></td>
+<td>If a node's <code>left</code> or <code>right</code> points to another node, the first is the parent and the second is its child. Every node except the root has exactly one parent.</td>
+<td>5 is the parent of 3 and 7</td>
+</tr>
+<tr>
+<td><strong>Sibling</strong></td>
+<td>Nodes with the same parent.</td>
+<td>5 and 15; 3 and 7</td>
+</tr>
+<tr>
+<td><strong>Leaf</strong></td>
+<td>A node with no children: both pointers are <code>nullptr</code>.</td>
+<td>3, 7, 12, 20</td>
+</tr>
+<tr>
+<td><strong>Internal node</strong></td>
+<td>A node with at least one child.</td>
+<td>10, 5, 15</td>
+</tr>
+<tr>
+<td><strong>Path</strong></td>
+<td>A sequence of nodes connected by edges. Between any two nodes of a tree there is exactly one path that does not revisit a node.</td>
+<td>10, 15, 12</td>
+</tr>
+<tr>
+<td><strong>Subtree</strong></td>
+<td>A node together with all of its descendants. That node is the root of its subtree.</td>
+<td>15, 12, 20 is the subtree rooted at 15</td>
+</tr>
+<tr>
+<td><strong>Level</strong></td>
+<td>All nodes the same distance from the root. The root is level 0.</td>
+<td>level 1 is 5 and 15</td>
+</tr>
+</tbody>
+</table></div>
+<p>A tree with n nodes always has exactly n − 1 edges, because every node except the root has exactly one pointer leading into it.</p>
+<p>Two more terms measure position, and they point in opposite directions. The <strong>depth</strong> of a node is the number of edges on the path from the root down to it, which equals its level. The <strong>height</strong> of a node is the number of edges on the longest path from it down to a leaf. A leaf has height 0, and the height of a tree is the height of its root.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Node</th>
+<th>10</th>
+<th>5</th>
+<th>15</th>
+<th>3</th>
+<th>7</th>
+<th>12</th>
+<th>20</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Depth</td>
+<td>0</td>
+<td>1</td>
+<td>1</td>
+<td>2</td>
+<td>2</td>
+<td>2</td>
+<td>2</td>
+</tr>
+<tr>
+<td>Height</td>
+<td>2</td>
+<td>1</td>
+<td>1</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+</tr>
+</tbody>
+</table></div>
+<p>Depth counts down from the root, and height counts down to the deepest leaf. The tree's height here is 2.</p>
+<div class="admonition note">
+<p class="admonition-title">Counting edges, not nodes</p>
+<p>Both depth and height count <strong>edges</strong>, so a single node has height 0 and a tree with one level of children has height 1. An empty tree (a null root) has no nodes at all, and by convention its height is -1. That convention makes the height formula below work without special cases.</p>
+</div>
+<section class="deck" data-deck="72.leaves-and-edges 72.height-depth" aria-label="Check yourself"></section>
+<h2 id="subtrees-and-recursion">Subtrees and recursion</h2>
+<p>A subtree is itself a tree. The subtree rooted at 15 is a three-node tree with its own root, children, and height. This is why tree functions are usually <strong>recursive</strong>: a function that handles a whole tree can handle a subtree by calling itself on each child, since a child is the root of a smaller tree. A recursive function needs a <strong>base case</strong> that answers without calling itself. For trees the base case is the null pointer, an empty tree.</p>
+<p>The height of a tree is one more than the height of its taller subtree, and an empty tree has height -1, so a leaf (two empty subtrees) comes out as <code>1 + max(-1, -1) = 0</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;algorithm&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="nf">MakeNode</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">,</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="n">left</span><span class="p">,</span><span class="w"> </span><span class="n">right</span><span class="p">};</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Height</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">node</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">node</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span><span class="w">                                   </span><span class="c1">// base case: empty tree</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">max</span><span class="p">(</span><span class="n">Height</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">),</span><span class="w"> </span><span class="n">Height</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">));</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CountNodes</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">node</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">node</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">                                    </span><span class="c1">// base case: no nodes</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">CountNodes</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">CountNodes</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">FreeTree</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">node</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">node</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">FreeTree</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">);</span><span class="w">                          </span><span class="c1">// free the children first...</span>
+<span class="w">  </span><span class="n">FreeTree</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">);</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">node</span><span class="p">;</span><span class="w">                                   </span><span class="c1">// ...then the node holding them</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span>
+<span class="w">                        </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">3</span><span class="p">),</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">7</span><span class="p">)),</span>
+<span class="w">                        </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">12</span><span class="p">),</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">20</span><span class="p">)));</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"nodes: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CountNodes</span><span class="p">(</span><span class="n">root</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"height of tree: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Height</span><span class="p">(</span><span class="n">root</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"height of subtree at 15: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Height</span><span class="p">(</span><span class="n">root</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"height of leaf 3: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Height</span><span class="p">(</span><span class="n">root</span><span class="o">-&gt;</span><span class="n">left</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">FreeTree</span><span class="p">(</span><span class="n">root</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>nodes: 7
+height of tree: 2
+height of subtree at 15: 1
+height of leaf 3: 0</pre></div>
+<p><code>Height(root-&gt;right)</code> treats the node 15 as the root of its own tree, which is exactly what a subtree is. To see how the answer for 15 is built: <code>Height(12)</code> and <code>Height(20)</code> are both 0, so <code>Height(15)</code> is <code>1 + max(0, 0) = 1</code>.</p>
+<p><code>FreeTree</code> is the same pattern with one extra rule: it must free the children before the node, because <code>delete node</code> would otherwise throw away the only pointers to them. Every tree built with <code>new</code> has to be freed this way, or each node leaks. A later lesson turns this into a destructor.</p>
+<section class="deck" data-deck="72.recursive-trace 72.free-order" aria-label="Check yourself"></section>
+<h2 id="the-binary-search-tree-property">The binary search tree property</h2>
+<p>The shape alone does not make searching fast. If the values are scattered arbitrarily, you would still have to check every node, just along branching paths instead of a straight line. What makes a tree searchable is a rule about where values go. A <strong>binary search tree</strong> (BST) is a binary tree in which every node satisfies:</p>
+<ul>
+<li>Every value in the node's <strong>left</strong> subtree is <strong>less than</strong> the node's value.</li>
+<li>Every value in the node's <strong>right</strong> subtree is <strong>greater than or equal to</strong> the node's value.</li>
+</ul>
+<p>This course puts equal values in the right subtree. Other textbooks forbid duplicates or put them on the left, so check the rule in use whenever you read about BSTs.</p>
+<p>The property holds at <strong>every</strong> node, not only the root, so every subtree of a BST is itself a BST. In the seven-node tree above, 5 is greater than everything in its left subtree (just 3) and less than everything in its right subtree (just 7), and the same is true at 10 and at 15.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: checking only parent and child</p>
+<p>The rule is about whole subtrees, not just a node and its direct children. This tree passes the parent-and-child check at every node, and is <strong>not</strong> a BST:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>          10
+         /  \
+        5    15
+            /  \
+           6    20</code></pre></div>
+<p>6 is less than its parent 15 and 20 is greater than it, so each edge looks fine. But 6 is in the right subtree of 10, and it is less than 10. A search for 6 would compare with 10, go left because 6 &lt; 10, and never find the 6 that is sitting on the right.</p>
+</div>
+<p>The rule does two things. It makes <strong>searching fast</strong>: at each node one comparison tells you which subtree could hold the target, and the other subtree is skipped entirely. It also <strong>organizes the data</strong>: read the example tree's values from left to right and you get 3, 5, 7, 10, 12, 15, 20, in sorted order. That is not a coincidence, since smaller values always sit to the left and larger ones to the right. A list has to choose between slow sorted insertion and slow unsorted search. A BST places each value by comparison as it arrives, whatever the arrival order. How it does that is the next lesson.</p>
+<section class="deck" data-deck="72.where-duplicate 72.which-breaks" aria-label="Check yourself"></section>
+<h2 id="searching-a-bst">Searching a BST</h2>
+<p>The search compares the target with the current node and decides:</p>
+<ul>
+<li>target equals the node's value: found.</li>
+<li>target is smaller: continue in the left subtree.</li>
+<li>target is larger: continue in the right subtree.</li>
+<li>the subtree you need is <code>nullptr</code>: the value is not in the tree.</li>
+</ul>
+<p>The loop below records the value of every node it visits. It runs on the seven-node tree and on the broken tree from the warning above:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="nf">MakeNode</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">,</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="n">left</span><span class="p">,</span><span class="w"> </span><span class="n">right</span><span class="p">};</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">FreeTree</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">node</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">node</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">FreeTree</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">);</span>
+<span class="w">  </span><span class="n">FreeTree</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">);</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">node</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">SearchPath</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">target</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">path</span><span class="p">;</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">root</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">path</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">target</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">break</span><span class="p">;</span><span class="w">                              </span><span class="c1">// found</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">target</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">path</span><span class="p">;</span><span class="w">                            </span><span class="c1">// last entry is the target if it was found</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="n">Report</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">target</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">SearchPath</span><span class="p">(</span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="n">target</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"search "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">target</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">":"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">path</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">found</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">!</span><span class="n">path</span><span class="p">.</span><span class="n">empty</span><span class="p">()</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">path</span><span class="p">.</span><span class="n">back</span><span class="p">()</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">target</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">found</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">" -&gt; found"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">" -&gt; not found"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", "</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">path</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" nodes visited</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span>
+<span class="w">                        </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">3</span><span class="p">),</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">7</span><span class="p">)),</span>
+<span class="w">                        </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">12</span><span class="p">),</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">20</span><span class="p">)));</span>
+<span class="w">  </span><span class="n">Report</span><span class="p">(</span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="mi">15</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Report</span><span class="p">(</span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Report</span><span class="p">(</span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="mi">13</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Report</span><span class="p">(</span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="mi">25</span><span class="p">);</span>
+
+<span class="w">  </span><span class="c1">// The tree from the warning: not a BST.</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">broken</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span>
+<span class="w">                          </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">5</span><span class="p">),</span>
+<span class="w">                          </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">6</span><span class="p">),</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">20</span><span class="p">)));</span>
+<span class="w">  </span><span class="n">Report</span><span class="p">(</span><span class="n">broken</span><span class="p">,</span><span class="w"> </span><span class="mi">6</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">FreeTree</span><span class="p">(</span><span class="n">root</span><span class="p">);</span>
+<span class="w">  </span><span class="n">FreeTree</span><span class="p">(</span><span class="n">broken</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>search 15: 10 15 -&gt; found, 2 nodes visited
+search 7: 10 5 7 -&gt; found, 3 nodes visited
+search 13: 10 15 12 -&gt; not found, 3 nodes visited
+search 25: 10 15 20 -&gt; not found, 3 nodes visited
+search 6: 10 5 -&gt; not found, 2 nodes visited</pre></div>
+<p>Searching for 13 goes right at 10 (13 is larger), left at 15 (13 is smaller), and right at 12 (13 is larger). The right child of 12 is <code>nullptr</code>, so the search stops: 13 is absent, and the search proved it after three nodes. The last line shows why the property must hold at every node. The value 6 is in the tree, but the search turned left at 10 and never reached it.</p>
+<p>A search follows a single path from the root downward, so it visits at most one node per level. The number of nodes it can visit is therefore bounded by the tree's height plus one. That brings us to shape.</p>
+<section class="deck" data-deck="72.search-path 72.go-which-way" aria-label="Check yourself"></section><section class="exercise" id="ex-tree-sum" data-exercise="72.tree-sum" aria-label="Exercise"></section><section class="exercise" id="ex-depth-of" data-exercise="72.depth-of" aria-label="Exercise"></section>
+<h2 id="shape-and-performance">Shape and performance</h2>
+<p>Different trees can hold the same values. The seven values 1 through 7 can form a compact tree or a chain:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  Balanced (height 2)              Degenerate (height 6)
+
+            4                      1
+          /   \                     \
+         2     6                     2
+        / \   / \                     \
+       1   3 5   7                     3
+                                        \
+                                         ...  up to 7</code></pre></div>
+<p>Both satisfy the BST property. The chain on the right is a <strong>degenerate tree</strong>: every node uses only its right pointer, so the tree has collapsed into a linked list and searching it is just as slow. This is what you get when values arrive already sorted.</p>
+<p>The worst case for a search is the height plus one, because it may have to follow the longest path all the way to a leaf:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="nf">MakeNode</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">,</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="n">left</span><span class="p">,</span><span class="w"> </span><span class="n">right</span><span class="p">};</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">FreeTree</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">node</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">node</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">FreeTree</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">);</span>
+<span class="w">  </span><span class="n">FreeTree</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">);</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">node</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Height</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">node</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">node</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Height</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Height</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="p">(</span><span class="n">left</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">right</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Visits</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">target</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">root</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">count</span><span class="o">++</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">target</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">break</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">target</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">left</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">balanced</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span>
+<span class="w">                            </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">3</span><span class="p">)),</span>
+<span class="w">                            </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">6</span><span class="p">,</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">5</span><span class="p">),</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">7</span><span class="p">)));</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">chain</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">,</span>
+<span class="w">              </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">,</span>
+<span class="w">              </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">,</span>
+<span class="w">              </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">,</span>
+<span class="w">              </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">,</span>
+<span class="w">              </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">6</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">,</span>
+<span class="w">              </span><span class="n">MakeNode</span><span class="p">(</span><span class="mi">7</span><span class="p">)))))));</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"balanced: height "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Height</span><span class="p">(</span><span class="n">balanced</span><span class="p">)</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", search for 7 visits "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Visits</span><span class="p">(</span><span class="n">balanced</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" nodes</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"chain:    height "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Height</span><span class="p">(</span><span class="n">chain</span><span class="p">)</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", search for 7 visits "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Visits</span><span class="p">(</span><span class="n">chain</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" nodes</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">FreeTree</span><span class="p">(</span><span class="n">balanced</span><span class="p">);</span>
+<span class="w">  </span><span class="n">FreeTree</span><span class="p">(</span><span class="n">chain</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>balanced: height 2, search for 7 visits 3 nodes
+chain:    height 6, search for 7 visits 7 nodes</pre></div>
+<p>The same seven values, the same search, and the cost differs by more than a factor of two. At larger sizes the gap is dramatic:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Values</th>
+<th>Linked list or degenerate tree (worst case)</th>
+<th>Balanced BST (worst case)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>15</td>
+<td>15 nodes visited</td>
+<td>4</td>
+</tr>
+<tr>
+<td>1,000</td>
+<td>1,000</td>
+<td>10</td>
+</tr>
+<tr>
+<td>1,000,000</td>
+<td>1,000,000</td>
+<td>20</td>
+</tr>
+</tbody>
+</table></div>
+<p>A balanced tree's height grows with the base-2 logarithm of its size, because each level can hold twice as many nodes as the one above it. Doubling the number of values adds only one more level.</p>
+<p>You can measure how balanced a node is with its <strong>balance factor</strong>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>balance factor = height(left subtree) - height(right subtree)</code></pre></div>
+<p>with an empty subtree counting as height -1. A tree is <strong>balanced</strong> when every node has a balance factor of -1, 0, or +1. A node with a factor of +2 or higher, or -2 or lower, has one side much taller than the other, and searches down that side visit more nodes than they need to. The chain above has a root balance factor of -6.</p>
+<p>Self-balancing variants, such as AVL trees and red-black trees, rearrange the tree automatically after each insertion or removal to keep it balanced. They are beyond this course. The point to take away is that a BST's speed comes from its shape: balanced trees are fast, degenerate trees are as slow as lists, and most real trees fall in between and are still far better than a list.</p>
+<section class="deck" data-deck="72.sorted-shape 72.balance-factor" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>A linked list can only be searched by walking it from <code>head_</code>, which visits up to every node. A tree node has two pointers, <code>left</code> and <code>right</code>, so the structure branches and a search can skip whole branches.</li>
+<li>A <strong>binary tree</strong> has at most two children per node. Its entry point is the <strong>root</strong>, an <strong>edge</strong> is one pointer, a <strong>leaf</strong> has no children, an <strong>internal node</strong> has at least one, and a <strong>subtree</strong> is a node with all its descendants. A tree with n nodes has n − 1 edges.</li>
+<li><strong>Depth</strong> is edges from the root down to a node (the root is 0, and depth equals level). <strong>Height</strong> is edges from a node down to its deepest leaf (a leaf is 0). An empty tree has height -1.</li>
+<li>Tree functions are recursive: handle the null pointer as the base case, and call the function on <code>left</code> and <code>right</code>. Free a tree children first.</li>
+<li>The <strong>BST property</strong>: at every node, all values in the left subtree are less than the node's value, and all values in the right subtree are greater than or equal to it. Checking only parents and children is not enough.</li>
+<li>Searching compares the target with each node: equal means found, smaller goes left, larger goes right, <code>nullptr</code> means not found. It follows one path from the root downward.</li>
+<li>A search visits at most height + 1 nodes. A balanced tree has height about log2(n); a degenerate tree built from sorted data is a chain of height n − 1 and is no better than a linked list.</li>
+<li>The balance factor of a node is height(left) − height(right). A tree is balanced when every node's factor is -1, 0, or +1.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="72.r-million 72.r-impossible-path 72.r-node-count 72.r-smallest"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="72-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Trace the Search Path</h3>
+    <label class="solved"><input type="checkbox" data-solved="72-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A library indexes its catalog numbers in a binary search tree: at every node, smaller numbers are in the left subtree and larger numbers are in the right subtree. When a patron asks for a number, the librarian wants to know exactly which index entries were looked at on the way.</p>
+<p>Start your file with this struct exactly as shown, then write the function:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">SearchPath</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">target</span><span class="p">);</span></code></pre></div>
+<p><code>SearchPath</code> searches the tree for <code>target</code> and returns the <code>value</code> of every node it <strong>compares against the target</strong>, in order, starting at the root. At each node, stop if the value equals <code>target</code>; go left if <code>target</code> is smaller; go right if <code>target</code> is larger. The search ends when the target is found or when the next child to visit is <code>nullptr</code>.</p>
+<p>The result therefore ends with <code>target</code> if it was found, and with the last node before the dead end if it was not. For an empty tree (<code>root == nullptr</code>) return an empty vector.</p>
+<p>The test program builds trees with a helper <code>Node* MakeNode(int value, Node* left = nullptr, Node* right = nullptr)</code> and frees them afterwards. Do not define functions with those names.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>root</code>: the root of a valid binary search tree, or <code>nullptr</code>.</li>
+<li><code>target</code>: the value to look for.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return the visited values as a <code>std::vector&lt;int&gt;</code>. The examples print the vector with a helper <code>Print</code> that writes the values separated by single spaces, or <code>(empty)</code> when the vector has no elements.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* root = MakeNode(40,
+                      MakeNode(20, MakeNode(10), MakeNode(30)),
+                      MakeNode(60, MakeNode(50), MakeNode(70)));
+Print(SearchPath(root, 50));
+FreeTree(root);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>40 60 50</pre></div></div></div><div class="why"><p>50 is larger than 40, so the search goes right to 60. 50 is smaller than 60, so it goes left and finds 50. The target sits at depth 2, and the path has three entries.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* root = MakeNode(40,
+                      MakeNode(20, MakeNode(10), MakeNode(30)),
+                      MakeNode(60, MakeNode(50), MakeNode(70)));
+Print(SearchPath(root, 35));
+Print(SearchPath(nullptr, 5));
+FreeTree(root);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>40 20 30
+(empty)</pre></div></div></div><div class="why"><p>35 is smaller than 40, larger than 20, and larger than 30, whose right child is <code>nullptr</code>. The search stops there, so the path ends at 30 and does not contain 35. The empty tree has nothing to visit.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The tree is a valid binary search tree with at most 1,000 nodes.</li>
+<li><code>-1,000,000 &lt;= value, target &lt;= 1,000,000</code></li>
+<li>Do not modify the tree.</li>
+<li>Use the BST ordering to choose a direction at each node; do not visit every node.</li>
+</ul></div>
+  <div class="vs" data-vs="72-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>A <code>while</code> loop that moves a <code>const Node*</code> called <code>current</code> down the tree is enough. Inside the loop, push <code>current-&gt;value</code> onto the vector first, then decide whether to stop, go left, or go right.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">SearchPath</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">target</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">path</span><span class="p">;</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">root</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">path</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">target</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">break</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">target</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">path</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Each loop iteration visits one node, records it, and then either stops or moves to exactly one child. That is the BST property in action: a single comparison discards the entire other subtree. The loop also ends when <code>current</code> becomes <code>nullptr</code>, which covers both the empty tree and a target that is not present.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="72-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Describe a Tree</h3>
+    <label class="solved"><input type="checkbox" data-solved="72-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A tool that draws tree diagrams needs a quick summary of each tree before it decides how much room to allocate: how many nodes there are, how many of them are leaves, and how tall the tree is.</p>
+<p>Start your file with these definitions exactly as shown, then write the function:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">TreeStats</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">nodes</span><span class="p">;</span><span class="w">    </span><span class="c1">// total number of nodes</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">leaves</span><span class="p">;</span><span class="w">   </span><span class="c1">// nodes with no children</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">height</span><span class="p">;</span><span class="w">   </span><span class="c1">// edges on the longest path from the root down to a leaf</span>
+<span class="p">};</span>
+
+<span class="n">TreeStats</span><span class="w"> </span><span class="nf">Describe</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="p">);</span></code></pre></div>
+<p>Use the usual conventions: a <strong>leaf</strong> is a node whose <code>left</code> and <code>right</code> are both <code>nullptr</code>; the <strong>height</strong> of a tree is the number of <strong>edges</strong> on the longest path from the root down to a leaf, so a single node has height 0; and an empty tree (<code>root == nullptr</code>) has 0 nodes, 0 leaves, and height -1.</p>
+<p>The test program builds trees with a helper <code>Node* MakeNode(int value, Node* left = nullptr, Node* right = nullptr)</code> and frees them afterwards. Do not define functions with those names.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>root</code>: the root of a binary tree, or <code>nullptr</code>. The shape is arbitrary; you may not assume it is balanced.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return a <code>TreeStats</code>. The examples print it with a helper <code>Show</code> that writes <code>nodes=N leaves=L height=H</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* root = MakeNode(10,
+                      MakeNode(5, MakeNode(3), MakeNode(7)),
+                      MakeNode(15, MakeNode(12), MakeNode(20)));
+Show(Describe(root));
+FreeTree(root);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>nodes=7 leaves=4 height=2</pre></div></div></div><div class="why"><p>The seven nodes are 10, 5, 15, 3, 7, 12, and 20. The leaves are 3, 7, 12, and 20. The longest path from the root, such as 10, 5, 3, has two edges.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* chain = MakeNode(8, MakeNode(6, MakeNode(4, MakeNode(2))));
+Show(Describe(chain));
+Show(Describe(nullptr));
+FreeTree(chain);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>nodes=4 leaves=1 height=3
+nodes=0 leaves=0 height=-1</pre></div></div></div><div class="why"><p>The chain 8, 6, 4, 2 uses only left pointers. It has four nodes and only one leaf (2), and its longest path has three edges. The empty tree is the base case: no nodes, no leaves, and height -1.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>At most 1,000 nodes.</li>
+<li>Nodes may have only a left child, only a right child, or both.</li>
+<li>Do not modify the tree.</li>
+<li>The height of a tree with one node is 0, not 1.</li>
+</ul></div>
+  <div class="vs" data-vs="72-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>A tree's answer is built from its two subtrees' answers: nodes add up (plus one for the root), leaves add up, and the height is one more than the taller subtree's height. The base case is <code>nullptr</code>. A node with two null children is a leaf; it is the one case where the leaf count of the subtrees (0 + 0) is not the answer.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;algorithm&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">TreeStats</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">nodes</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">leaves</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">height</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">TreeStats</span><span class="w"> </span><span class="nf">Describe</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">root</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="p">{</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">-1</span><span class="p">};</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">TreeStats</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Describe</span><span class="p">(</span><span class="n">root</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">);</span>
+<span class="w">  </span><span class="n">TreeStats</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Describe</span><span class="p">(</span><span class="n">root</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">TreeStats</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="w">  </span><span class="n">result</span><span class="p">.</span><span class="n">nodes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">left</span><span class="p">.</span><span class="n">nodes</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">right</span><span class="p">.</span><span class="n">nodes</span><span class="p">;</span>
+<span class="w">  </span><span class="n">result</span><span class="p">.</span><span class="n">height</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">max</span><span class="p">(</span><span class="n">left</span><span class="p">.</span><span class="n">height</span><span class="p">,</span><span class="w"> </span><span class="n">right</span><span class="p">.</span><span class="n">height</span><span class="p">);</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">root</span><span class="o">-&gt;</span><span class="n">left</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">root</span><span class="o">-&gt;</span><span class="n">right</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">result</span><span class="p">.</span><span class="n">leaves</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">result</span><span class="p">.</span><span class="n">leaves</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">left</span><span class="p">.</span><span class="n">leaves</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">right</span><span class="p">.</span><span class="n">leaves</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The empty tree returns height -1 so that a leaf, whose two empty subtrees both report -1, gets <code>1 + max(-1, -1) = 0</code>. The leaf count needs a special case because a leaf's subtrees contain no leaves at all, yet the node itself is one. A node with only one child is not a leaf, so its leaf count is just its child's.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="72-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Is the Tree Balanced?</h3>
+    <label class="solved"><input type="checkbox" data-solved="72-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A search over a tree is only fast when the tree is not lopsided. A monitoring tool checks this with the <strong>balance factor</strong> of each node:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>balance factor = height(left subtree) - height(right subtree)</code></pre></div>
+<p>Heights count edges, and an empty subtree has height -1. A tree is <strong>balanced</strong> when the balance factor of <strong>every</strong> node is -1, 0, or +1. An empty tree is balanced.</p>
+<p>Start your file with this struct exactly as shown, then write the function:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">IsBalanced</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="p">);</span></code></pre></div>
+<p>Return <code>true</code> if the tree rooted at <code>root</code> is balanced, otherwise <code>false</code>. You may write helper functions. The test program builds trees with a helper <code>Node* MakeNode(int value, Node* left = nullptr, Node* right = nullptr)</code> and frees them afterwards; do not define functions with those names, or one named <code>Height</code> that disagrees with the definition above.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>root</code>: the root of a binary tree, or <code>nullptr</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return a <code>bool</code>. The examples print <code>balanced</code> for <code>true</code> and <code>not balanced</code> for <code>false</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* root = MakeNode(8, MakeNode(4, MakeNode(2)), MakeNode(12));
+std::cout &lt;&lt; (IsBalanced(root) ? &quot;balanced&quot; : &quot;not balanced&quot;) &lt;&lt; &quot;\n&quot;;
+FreeTree(root);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>balanced</pre></div></div></div><div class="why"><p>The root's left subtree (4 with a child 2) has height 1 and its right subtree (just 12) has height 0, so the root's balance factor is +1. Node 4 has factor +1 as well (a left child and no right child). No node reaches +2 or -2.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* root = MakeNode(50,
+                      MakeNode(30, MakeNode(20, MakeNode(10))),
+                      MakeNode(70, nullptr, MakeNode(80, nullptr, MakeNode(90))));
+std::cout &lt;&lt; (IsBalanced(root) ? &quot;balanced&quot; : &quot;not balanced&quot;) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; (IsBalanced(nullptr) ? &quot;balanced&quot; : &quot;not balanced&quot;) &lt;&lt; &quot;\n&quot;;
+FreeTree(root);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>not balanced
+balanced</pre></div></div></div><div class="why"><p>At the root, both subtrees have height 2, so its balance factor is 0 and looks fine. But node 30 has a left subtree of height 1 (20 with a child 10) and no right subtree (height -1), a factor of +2. Checking only the root would miss that. The empty tree is balanced by definition.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>At most 1,000 nodes.</li>
+<li>The tree may be any binary tree; do not assume it is a search tree or that it is balanced.</li>
+<li>Do not modify the tree.</li>
+<li>A tree is unbalanced if <strong>any</strong> node, at any depth, has a balance factor outside [-1, +1].</li>
+</ul></div>
+  <div class="vs" data-vs="72-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Write a helper <code>Height(node)</code> that returns -1 for <code>nullptr</code> and <code>1 + max(Height(left), Height(right))</code> otherwise. Then <code>IsBalanced</code> has three parts: an empty tree is balanced; if this node's two subtree heights differ by more than 1, it is not; otherwise the tree is balanced only if both subtrees are balanced too.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;algorithm&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Height</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">node</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">node</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">max</span><span class="p">(</span><span class="n">Height</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">),</span><span class="w"> </span><span class="n">Height</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">));</span>
+<span class="p">}</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">IsBalanced</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">root</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">factor</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Height</span><span class="p">(</span><span class="n">root</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">Height</span><span class="p">(</span><span class="n">root</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">);</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">factor</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">-1</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">factor</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">IsBalanced</span><span class="p">(</span><span class="n">root</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">)</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">IsBalanced</span><span class="p">(</span><span class="n">root</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">);</span>
+<span class="p">}</span></code></pre></div>
+<p>The check at the current node uses <code>Height</code> on each side, and the recursion then repeats the same check at every node below. The <code>&amp;&amp;</code> means a violation anywhere in either subtree makes the whole tree unbalanced, which is what catches node 30 in Example 2 even though the root looks fine. Recomputing heights at every node does extra work, but for trees this size it is perfectly fast.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="72-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Validate a Binary Search Tree</h3>
+    <label class="solved"><input type="checkbox" data-solved="72-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A data-recovery tool has rebuilt a tree from damaged storage and must decide whether it is still a valid binary search tree before anyone searches it. This course's BST rule is:</p>
+<ul>
+<li>every value in a node's <strong>left</strong> subtree is <strong>strictly less than</strong> the node's value, and</li>
+<li>every value in a node's <strong>right</strong> subtree is <strong>greater than or equal to</strong> the node's value,</li>
+</ul>
+<p>and the rule must hold at <strong>every</strong> node, not only between a node and its two children. So equal values are allowed, but only in the right subtree.</p>
+<p>Start your file with this struct exactly as shown, then write the function:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">IsBst</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="p">);</span></code></pre></div>
+<p>Return <code>true</code> if the tree satisfies the rule and <code>false</code> otherwise. An empty tree (<code>root == nullptr</code>) is a valid BST. You may write helper functions.</p>
+<p>The test program builds trees with a helper <code>Node* MakeNode(int value, Node* left = nullptr, Node* right = nullptr)</code> and frees them afterwards. Do not define functions with those names.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>root</code>: the root of a binary tree, or <code>nullptr</code>. The tree may violate the rule anywhere.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return a <code>bool</code>. The examples print <code>BST</code> for <code>true</code> and <code>not a BST</code> for <code>false</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* root = MakeNode(10,
+                      MakeNode(5),
+                      MakeNode(15, MakeNode(6), MakeNode(20)));
+std::cout &lt;&lt; (IsBst(root) ? &quot;BST&quot; : &quot;not a BST&quot;) &lt;&lt; &quot;\n&quot;;
+FreeTree(root);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>not a BST</pre></div></div></div><div class="why"><p>Every node looks correct next to its own children: 5 &lt; 10 &lt;= 15, and 6 &lt; 15 &lt;= 20. But 6 lies in the right subtree of the root, and 6 is less than 10, so the rule fails at the root.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* valid = MakeNode(10, MakeNode(5), MakeNode(10, nullptr, MakeNode(12)));
+Node* bad = MakeNode(10, MakeNode(10), nullptr);
+std::cout &lt;&lt; (IsBst(valid) ? &quot;BST&quot; : &quot;not a BST&quot;) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; (IsBst(bad) ? &quot;BST&quot; : &quot;not a BST&quot;) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; (IsBst(nullptr) ? &quot;BST&quot; : &quot;not a BST&quot;) &lt;&lt; &quot;\n&quot;;
+FreeTree(valid);
+FreeTree(bad);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>BST
+not a BST
+BST</pre></div></div></div><div class="why"><p>In <code>valid</code>, the duplicate 10 is in the right subtree of the root and everything below it is at least 10, which the rule allows. In <code>bad</code>, the duplicate 10 is in the <strong>left</strong> subtree, where values must be strictly less than 10. The empty tree has nothing to violate.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>At most 1,000 nodes.</li>
+<li><code>-1,000,000,000 &lt;= value &lt;= 1,000,000,000</code></li>
+<li>Equal values are valid only in a right subtree. A value equal to an ancestor's value is invalid anywhere in that ancestor's left subtree.</li>
+<li>Do not modify the tree.</li>
+</ul></div>
+  <div class="vs" data-vs="72-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Comparing each node only with its parent is not enough. Instead, carry a range down the recursion: every node must be at least <code>low</code> and less than <code>high</code>. Going left from a node with value <code>v</code> keeps <code>low</code> and tightens <code>high</code> to <code>v</code>. Going right keeps <code>high</code> and tightens <code>low</code> to <code>v</code>. Start with a range wide enough to accept every <code>int</code> (a <code>long long</code> range works well).</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;limits&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">left</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">right</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="c1">// True if every value in the subtree is in [low, high).</span>
+<span class="kt">bool</span><span class="w"> </span><span class="nf">InRange</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">node</span><span class="p">,</span><span class="w"> </span><span class="kt">long</span><span class="w"> </span><span class="kt">long</span><span class="w"> </span><span class="n">low</span><span class="p">,</span><span class="w"> </span><span class="kt">long</span><span class="w"> </span><span class="kt">long</span><span class="w"> </span><span class="n">high</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">node</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">low</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">node</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">high</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">InRange</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">left</span><span class="p">,</span><span class="w"> </span><span class="n">low</span><span class="p">,</span><span class="w"> </span><span class="n">node</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="o">&amp;&amp;</span>
+<span class="w">         </span><span class="n">InRange</span><span class="p">(</span><span class="n">node</span><span class="o">-&gt;</span><span class="n">right</span><span class="p">,</span><span class="w"> </span><span class="n">node</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="n">high</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">IsBst</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">root</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">InRange</span><span class="p">(</span><span class="n">root</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">numeric_limits</span><span class="o">&lt;</span><span class="kt">long</span><span class="w"> </span><span class="kt">long</span><span class="o">&gt;::</span><span class="n">min</span><span class="p">(),</span>
+<span class="w">                 </span><span class="n">std</span><span class="o">::</span><span class="n">numeric_limits</span><span class="o">&lt;</span><span class="kt">long</span><span class="w"> </span><span class="kt">long</span><span class="o">&gt;::</span><span class="n">max</span><span class="p">());</span>
+<span class="p">}</span></code></pre></div>
+<p>Each node must satisfy the bounds inherited from all of its ancestors. Going left from a node tightens the upper bound to that node's value, and because the bound is exclusive, a value equal to an ancestor on the left is rejected. Going right tightens the lower bound to that node's value, and because the bound is inclusive, equal values on the right are accepted. In Example 1, node 6 inherits the range <code>[10, 15)</code> from the root and node 15, and 6 falls outside it. The <code>long long</code> bounds let the first call accept any <code>int</code>, including <code>INT_MIN</code>.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="57-doubly-linked-lists.html"><span>Previous</span><strong>Doubly linked lists</strong></a><a class="next" href="59-building-a-bst.html"><span>Next lesson</span><strong>Building a BST</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/72.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

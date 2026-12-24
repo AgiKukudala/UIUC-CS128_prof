@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Tools for testing and debugging memory issues · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="53">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-memory-bugs-hide" data-marks=""><span>Why memory bugs hide</span></a></li><li><a href="#the-errors-worth-knowing" data-marks="q:53.label-stale-write q:53.which-stack-label"><span>The errors worth knowing</span></a></li><li><a href="#building-with-addresssanitizer" data-marks="q:53.compile-without-link q:53.asan-flag"><span>Building with AddressSanitizer</span></a></li><li><a href="#anatomy-of-an-asan-report" data-marks="q:53.index-from-report c:53.doubled-array"><span>Anatomy of an ASan report</span></a></li><li><a href="#the-errors-asan-reports" data-marks="q:53.which-line-freed q:53.mac-mismatch"><span>The errors ASan reports</span></a></li><li><a href="#from-report-to-fix" data-marks="q:53.line-versus-bug q:53.real-fix c:53.free-grid-order"><span>From report to fix</span></a></li><li><a href="#what-a-clean-run-does-not-prove" data-marks="q:53.clean-run-meaning q:53.silent-under-asan"><span>What a clean run does not prove</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:53.r-no-freed-trace q:53.r-bad-free q:53.r-first-error-only q:53.r-offset-inside q:53.r-before-region"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="53-1"><span>Name That Error</span></a></li><li><a href="#problem-2" data-pmark="53-2"><span>Pop the Front</span></a></li><li><a href="#problem-3" data-pmark="53-3"><span>Adopt a Buffer</span></a></li><li><a href="#problem-4" data-pmark="53-4"><span>Widen a Grid</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 9, lesson 44 of 76</p>
+      <h1>Tools for testing and debugging memory issues</h1>
+      <p class="lede">Use AddressSanitizer to catch out-of-bounds accesses, use after free, and bad frees at run time, and read its report to find and fix the line at fault.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-memory-bugs-hide">Why memory bugs hide</h2>
+<p>Here is a program with a bug in it:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">scores</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">5</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">   </span><span class="c1">// runs six times: writes scores[5]</span>
+<span class="w">    </span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">scores</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The array has five elements, indexes 0 to 4, and the loop writes index 5. That is <strong>undefined behavior</strong>: the language promises nothing about what happens. On most machines this program prints <code>20</code> and exits normally. The write lands in a few bytes that the free store manager had set aside as padding, nothing else notices, and the bug sits there until a different input, a different compiler, or a later edit makes the same mistake corrupt something that matters, usually far away from the line that caused it.</p>
+<p>Reading code carefully finds some of these bugs. Tests find some more, but only when the bug visibly changes the output, and memory bugs often do not. What you need is a tool that <strong>checks every memory access while the program runs</strong> and stops at the first illegal one. This lesson introduces the one the course uses first, AddressSanitizer, and teaches you to read what it prints.</p>
+<h2 id="the-errors-worth-knowing">The errors worth knowing</h2>
+<p>Almost every memory bug you will write in this course is one of the following. The right-hand column is the label AddressSanitizer prints; it says "heap" for what this course calls the free store.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Mistake</th>
+<th>Example</th>
+<th>ASan label</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Read or write past either end of a free store array</td>
+<td><code>scores[5]</code> on <code>new int[5]</code></td>
+<td><code>heap-buffer-overflow</code></td>
+</tr>
+<tr>
+<td>The same on a stack array</td>
+<td><code>grid[4]</code> on <code>int grid[4]</code></td>
+<td><code>stack-buffer-overflow</code></td>
+</tr>
+<tr>
+<td>Use after free</td>
+<td><code>delete p;</code> then <code>*p</code></td>
+<td><code>heap-use-after-free</code></td>
+</tr>
+<tr>
+<td>Free the same block twice</td>
+<td><code>delete p;</code> twice</td>
+<td><code>double-free</code></td>
+</tr>
+<tr>
+<td>Free something that was never allocated, or the middle of a block</td>
+<td><code>delete &amp;local;</code></td>
+<td><code>bad-free</code> (the message says "attempting free on address which was not malloc()-ed")</td>
+</tr>
+<tr>
+<td>Free with the wrong form</td>
+<td><code>new int[5]</code> then <code>delete</code></td>
+<td><code>alloc-dealloc-mismatch</code></td>
+</tr>
+<tr>
+<td>Never free</td>
+<td>no <code>delete[]</code> at all</td>
+<td>a leak report at exit (next lesson)</td>
+</tr>
+</tbody>
+</table></div>
+<p>The middle rows are the second and third clauses of the free store contract, now with names. All of them are undefined behavior, so none of them has to crash.</p>
+<section class="deck" data-deck="53.label-stale-write 53.which-stack-label" aria-label="Check yourself"></section>
+<h2 id="building-with-addresssanitizer">Building with AddressSanitizer</h2>
+<p><strong>AddressSanitizer</strong>, usually called <strong>ASan</strong>, is a feature of the compiler. When you ask for it, the compiler adds a check in front of every load and store in your program, and links in a runtime library that replaces <code>new</code> and <code>delete</code>. You turn it on with a flag:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-g<span class="w"> </span>-fsanitize<span class="o">=</span>address<span class="w"> </span>-fno-omit-frame-pointer<span class="w"> </span>main.cc<span class="w"> </span>-o<span class="w"> </span>main
+<span class="gp">$ </span>./main</code></pre></div>
+<ul>
+<li><code>-fsanitize=address</code> is the switch itself. It has to be on when you compile <strong>and</strong> when you link, which a single command like the one above does for you.</li>
+<li><code>-g</code> stores file names and line numbers in the executable. Without it the report still appears, but it shows addresses instead of your source lines.</li>
+<li><code>-fno-omit-frame-pointer</code> keeps the stack traces in the report complete.</li>
+<li>Leave optimization off while debugging. The default level, <code>-O0</code>, is what you want.</li>
+</ul>
+<p>You run the program exactly as before. If nothing is wrong, nothing extra is printed.</p>
+<p>ASan finds bugs with two tricks. First, every block it hands out is surrounded by <strong>red zones</strong>, strips of poisoned bytes that no legal access may touch. Second, when you free a block, ASan poisons the whole thing and keeps it out of circulation for a while instead of reusing it right away.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  new int[5]   (20 bytes)
+
+  ┌─────────────┬──────────────────────────┬─────────────┐
+  │  red zone   │   5 ints you may use     │  red zone   │
+  │  (poisoned) │   scores[0] .. scores[4] │  (poisoned) │
+  └─────────────┴──────────────────────────┴─────────────┘
+                                             ▲
+                       scores[5] lands here: ASan stops the program</code></pre></div>
+<p>Every check asks one question: "are the bytes I am about to touch poisoned?" If so, the program stops and prints a report. A stale pointer into a freed block lands on poison, so use after free is caught too, for as long as the block is quarantined.</p>
+<p>ASan is a development tool. It makes programs roughly two to three times slower and larger, and it stops at the first error it sees, so you fix one problem, rebuild, and run again.</p>
+<section class="deck" data-deck="53.compile-without-link 53.asan-flag" aria-label="Check yourself"></section>
+<h2 id="anatomy-of-an-asan-report">Anatomy of an ASan report</h2>
+<p>Build the program from the start of this lesson with ASan and run it, and you get a report like this (the long table of "shadow bytes" that follows has been cut):</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==81086==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x603000000fb4 at pc 0x00010477c944 bp 0x00016b681af0 sp 0x00016b681ae8
+WRITE of size 4 at 0x603000000fb4 thread T0
+    #0 0x00010477c940 in main over.cc:6
+    #1 0x000182530d78 in start
+
+0x603000000fb4 is located 0 bytes after 20-byte region [0x603000000fa0,0x603000000fb4)
+allocated by thread T0 here:
+    #0 0x000105008268 in operator new[](unsigned long)
+    #1 0x00010477c8b4 in main over.cc:4
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow over.cc:6 in main</code></pre></div>
+<p>The addresses and process number change from run to run, and frames that belong to the system or to ASan's runtime look different on different platforms (a Linux report also adds a column number after each line number, as in <code>over.cc:6:15</code>). The structure is always the same:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>What it tells you</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ERROR: AddressSanitizer: heap-buffer-overflow</code></td>
+<td>The <strong>kind</strong> of mistake. Look this up first.</td>
+</tr>
+<tr>
+<td><code>WRITE of size 4</code></td>
+<td>Whether the bad access was a read or a write, and how many bytes it touched. Size 4 is an <code>int</code>.</td>
+</tr>
+<tr>
+<td><code>#0 ... in main over.cc:6</code></td>
+<td>The <strong>stack trace</strong> of the bad access. <code>#0</code> is the innermost frame. Find the first frame that names one of your files; that line performed the access.</td>
+</tr>
+<tr>
+<td><code>0 bytes after 20-byte region</code></td>
+<td>Which block was involved and where the access landed relative to it. <code>0 bytes after</code> means exactly one element past the end.</td>
+</tr>
+<tr>
+<td><code>allocated by ... over.cc:4</code></td>
+<td>The stack trace of the <code>new</code> that created the block. This tells you who owns the block and how big it was meant to be.</td>
+</tr>
+<tr>
+<td><code>SUMMARY</code></td>
+<td>The kind and the location again, on one line.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Reading this report: line 6 wrote four bytes immediately after a 20-byte block that line 4 allocated. Twenty bytes is five ints, so the write was to <code>scores[5]</code>, one past the end. The fix is the loop bound.</p>
+<p>A relative position other than "0 bytes after" is also informative. "4 bytes after" means one element beyond the end (index 6 here). "4 bytes before" means index -1. "Inside of" a freed block means a stale pointer.</p>
+<section class="deck" data-deck="53.index-from-report" aria-label="Check yourself"></section><section class="exercise" id="ex-doubled-array" data-exercise="53.doubled-array" aria-label="Exercise"></section>
+<h2 id="the-errors-asan-reports">The errors ASan reports</h2>
+<p>Each of these programs is small enough to read in a glance, but the reports are the same shape as the ones you will get from a large program.</p>
+<h3 id="out-of-bounds-on-the-stack">Out of bounds on the stack</h3>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">grid</span><span class="p">[</span><span class="mi">4</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">};</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">4</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">grid</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==81121==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x00016bcf9a90 at pc ...
+READ of size 4 at 0x00016bcf9a90 thread T0
+    #0 0x000104104a2c in main stk.cc:7
+Address 0x00016bcf9a90 is located in stack of thread T0 at offset 48 in frame
+  This frame has 1 object(s):
+    [32, 48) 'grid' (line 4) &lt;== Memory access at offset 48 overflows this variable
+SUMMARY: AddressSanitizer: stack-buffer-overflow stk.cc:7 in main</code></pre></div>
+<p>There is no allocation trace, because nothing was allocated: the report names the variable instead. <code>grid</code> occupies bytes 32 to 47 of the frame, and the read was at byte 48, one past the end.</p>
+<h3 id="use-after-free">Use after free</h3>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">lives</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">(</span><span class="mi">3</span><span class="p">);</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">lives</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">lives</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==81097==ERROR: AddressSanitizer: heap-use-after-free on address 0x602000000950 at pc ...
+READ of size 4 at 0x602000000950 thread T0
+    #0 0x000102160980 in main uaf.cc:6
+0x602000000950 is located 0 bytes inside of 4-byte region [0x602000000950,0x602000000954)
+freed by thread T0 here:
+    #0 0x000102c1c558 in operator delete(void*)
+    #1 0x00010216092c in main uaf.cc:5
+previously allocated by thread T0 here:
+    #0 0x000102c1c150 in operator new(unsigned long)
+    #1 0x0001021608b4 in main uaf.cc:4
+SUMMARY: AddressSanitizer: heap-use-after-free uaf.cc:6 in main</code></pre></div>
+<p>This report has <strong>three</strong> stack traces, and each answers a different question. The first says where the program used the block (line 6). The second says where it was freed (line 5). The third says where it was allocated (line 4). The bug is the combination: the block was freed at line 5 and used at line 6. The fix could be to move the use before the free, to copy the value out first, or to remove an early free, depending on what the program means to do.</p>
+<section class="deck" data-deck="53.which-line-freed" aria-label="Check yourself"></section>
+<h3 id="double-free-and-bad-free">Double free and bad free</h3>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==81108==ERROR: AddressSanitizer: attempting double-free on 0x602000000950 in thread T0:
+    #0 0x0001016a0558 in operator delete(void*)
+    #1 0x000100b58688 in main dbl.cc:5
+0x602000000950 is located 0 bytes inside of 4-byte region [0x602000000950,0x602000000954)
+freed by thread T0 here:
+    #0 0x0001016a0558 in operator delete(void*)
+    #1 0x000100b5866c in main dbl.cc:4
+previously allocated by thread T0 here:
+    #0 0x0001016a0150 in operator new(unsigned long)
+    #1 0x000100b585ec in main dbl.cc:2
+SUMMARY: AddressSanitizer: double-free dbl.cc:5 in main</code></pre></div>
+<p>The first trace is the second <code>delete</code>, which is where the program stopped. The <code>freed by</code> trace is the first one. A double free usually means two pointers to one block (here <code>a</code> and <code>b</code>) where each owner believes it is responsible for the free.</p>
+<p>Freeing something that never came from the free store produces a different label. After <code>int local = 5; delete &amp;local;</code> ASan reports <code>attempting free on address which was not malloc()-ed</code>, then says the address is "located in stack of thread T0" and names the variable.</p>
+<h3 id="mismatched-new-and-delete">Mismatched new and delete</h3>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">5</span><span class="p">];</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">a</span><span class="p">;</span><span class="w">   </span><span class="c1">// should be delete[] a</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==81138==ERROR: AddressSanitizer: alloc-dealloc-mismatch (operator new [] vs operator delete) on 0x603000000fa0
+    #0 0x0001030e8558 in operator delete(void*)
+    #1 0x0001025d05f8 in main mism.cc:3
+0x603000000fa0 is located 0 bytes inside of 20-byte region [0x603000000fa0,0x603000000fb4)
+allocated by thread T0 here:
+    #0 0x0001030e8268 in operator new[](unsigned long)
+    #1 0x0001025d05dc in main mism.cc:2
+SUMMARY: AddressSanitizer: alloc-dealloc-mismatch mism.cc:3 in main</code></pre></div>
+<p>The label spells out the problem: <code>new[]</code> on one side, plain <code>delete</code> on the other. Clang may also warn about this at compile time, as <code>-Wmismatched-new-delete</code>; read your compiler warnings. On Linux this check is on by default. On macOS you have to ask for it by running with <code>ASAN_OPTIONS=alloc_dealloc_mismatch=1</code>.</p>
+<section class="deck" data-deck="53.mac-mismatch" aria-label="Check yourself"></section>
+<h2 id="from-report-to-fix">From report to fix</h2>
+<p>When ASan stops your program, work through the report in this order:</p>
+<ol>
+<li><strong>Read the kind.</strong> Is it an out-of-bounds access, a use after free, or a bad free? That tells you whether to hunt for a wrong index or a wrong lifetime.</li>
+<li><strong>Find the first frame in your own code.</strong> That is the line where the illegal thing <em>happened</em>. It is not always the line where the <em>bug</em> is.</li>
+<li><strong>Read where the access landed.</strong> "0 bytes after a 20-byte region" points at a loop bound or an array size. "Inside of a freed region" points at a stale pointer.</li>
+<li><strong>For frees, read the second trace.</strong> The <code>freed by</code> and <code>allocated by</code> traces show who released the block and who created it. Decide which side is wrong.</li>
+<li><strong>Fix the cause, not the symptom.</strong> Making the array bigger so the write fits just hides the mistake.</li>
+<li><strong>Rebuild and run again.</strong> ASan stops at the first error. Repeat until a run is clean.</li>
+</ol>
+<p>Here is the process on a function that should reverse an array in place:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Reverse</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">i</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">temp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="n">j</span><span class="p">];</span>
+<span class="w">    </span><span class="n">values</span><span class="p">[</span><span class="n">j</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">temp</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">5</span><span class="p">]{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Reverse</span><span class="p">(</span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">);</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">values</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Without ASan this program may print something that looks nearly right, or garbage, or crash later. With it:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==98679==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x603000000fb4 at pc ...
+READ of size 4 at 0x603000000fb4 thread T0
+    #0 0x000102cc89b4 in Reverse(int*, int) reverse.cc:7
+    #1 0x000102cc8cd0 in main reverse.cc:14
+
+0x603000000fb4 is located 0 bytes after 20-byte region [0x603000000fa0,0x603000000fb4)
+allocated by thread T0 here:
+    #0 0x0001037c4268 in operator new[](unsigned long)
+    #1 0x000102cc8af8 in main reverse.cc:13
+SUMMARY: AddressSanitizer: heap-buffer-overflow reverse.cc:7 in Reverse(int*, int)</code></pre></div>
+<p>Step 1: out-of-bounds read. Step 2: the first frame in our code is line 7, <code>values[i] = values[j];</code>, called from <code>main</code>. Step 3: the read landed 0 bytes after the 20-byte block that <code>main</code> allocated at line 13, so it read <code>values[5]</code>, which can only be <code>values[j]</code> with <code>j == 5</code>. Step 5: <code>j</code> is computed as <code>n - i</code>, and for <code>i = 0</code> that is <code>n</code>. The last valid index is <code>n - 1</code>, so the partner of <code>i</code> is <code>n - 1 - i</code>. Notice that the bug is the formula on line 5 and the report points at line 7, where the bad value was used.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Reverse</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">i</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">temp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="n">j</span><span class="p">];</span>
+<span class="w">    </span><span class="n">values</span><span class="p">[</span><span class="n">j</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">temp</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">5</span><span class="p">]{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Reverse</span><span class="p">(</span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">);</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">i</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="sc">' '</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">values</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>5 4 3 2 1</pre></div>
+<p>Rebuilt with ASan, this version runs clean.</p>
+<section class="deck" data-deck="53.line-versus-bug 53.real-fix" aria-label="Check yourself"></section><section class="exercise" id="ex-free-grid-order" data-exercise="53.free-grid-order" aria-label="Exercise"></section>
+<h2 id="what-a-clean-run-does-not-prove">What a clean run does not prove</h2>
+<p>A quiet ASan run means that the accesses your run made were legal. It says nothing about the accesses it did not make.</p>
+<ul>
+<li><strong>Only executed code is checked.</strong> If no test calls <code>Reverse</code> with an even <code>n</code>, an odd <code>n</code>, <code>n == 1</code>, and <code>n == 0</code>, a bug on one of those paths survives. Put edge cases in your tests, then run the tests under ASan.</li>
+<li><strong>A far-away index can slip through.</strong> A wild index can land in a different, perfectly valid block. ASan reliably catches accesses that land in poison, which is the common case, not every conceivable one.</li>
+<li><strong>It does not find wrong answers.</strong> A function that reads valid memory and returns the wrong value is invisible to it.</li>
+<li><strong>It does not catch reads of uninitialized values.</strong> <code>new int[5]</code> followed by reading <code>[0]</code> before writing it is legal memory, only meaningless data. Valgrind, in the next lesson, can report that.</li>
+</ul>
+<div class="admonition tip">
+<p class="admonition-title">Make ASan your default build</p>
+<p>While you are developing, compile everything with <code>-g -fsanitize=address</code>. A bug that crashes the first time you run the test is much cheaper than one that surfaces a week later. Only switch to a normal build to measure speed.</p>
+</div>
+<section class="deck" data-deck="53.clean-run-meaning 53.silent-under-asan" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Memory errors are undefined behavior. They often run silently and show up far from the line that caused them, so you need a tool that checks every access.</li>
+<li>Build with <code>clang++ -std=c++20 -g -fsanitize=address -fno-omit-frame-pointer</code>, then run normally. ASan surrounds blocks with poisoned red zones and poisons freed blocks, and checks every load and store against that poison.</li>
+<li>A report names the <strong>kind</strong> of error, whether it was a read or a write, the <strong>stack trace</strong> of the bad access, where the access landed relative to a block, and the stack trace of the allocation (and, for frees, the earlier free).</li>
+<li><code>heap-buffer-overflow</code> and <code>stack-buffer-overflow</code> mean a bad index or size. <code>heap-use-after-free</code> means a stale pointer. <code>double-free</code> and <code>bad-free</code> mean the free was wrong. <code>alloc-dealloc-mismatch</code> means <code>new[]</code> was paired with <code>delete</code>, or the reverse.</li>
+<li>Read in order: kind, first frame in your code, where the access landed, the free and allocation traces. Fix the cause, rebuild, and rerun until clean.</li>
+<li>The line in the report is where the program stopped, which can be later than the line where the mistake was made.</li>
+<li>A clean run proves only that the paths you ran were legal. Exercise edge cases.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="53.r-no-freed-trace 53.r-bad-free 53.r-first-error-only 53.r-offset-inside 53.r-before-region"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="53-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Name That Error</h3>
+    <label class="solved"><input type="checkbox" data-solved="53-1"><span>Solved</span></label></header>
+  <div class="prose"><p>Each example is a complete program with exactly one memory error. The program is compiled with</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Shell</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-g<span class="w"> </span>-fsanitize<span class="o">=</span>address<span class="w"> </span>-fno-omit-frame-pointer<span class="w"> </span>program.cc<span class="w"> </span>-o<span class="w"> </span>program</code></pre></div>
+<p>and run. AddressSanitizer stops it at the error and prints a report. Using only the program text, say what the report's <code>SUMMARY</code> line will contain:</p>
+<ul>
+<li>the <strong>error kind</strong>: the word that follows <code>SUMMARY: AddressSanitizer:</code>, as listed in the lesson's table of ASan labels;</li>
+<li>the <strong>line number</strong> in <code>program.cc</code> that the report names, which is the first stack frame in the program's own file.</li>
+</ul>
+<p>Line numbers start at 1 on the <code>#include</code> line. The numbers in the examples are only there to help you count; they are not part of the program.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><p>A numbered C++ program. Every program contains exactly one memory error, and the program reaches that error when it is run.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Two lines:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>error: &lt;kind&gt;
+line: &lt;line number&gt;</code></pre></div></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>1  #include &lt;iostream&gt;
+2
+3  int main() {
+4    int* ticket = new int(42);
+5    int* copy = ticket;
+6    delete ticket;
+7    std::cout &lt;&lt; &quot;released\n&quot;;
+8    std::cout &lt;&lt; *copy &lt;&lt; &quot;\n&quot;;
+9    return 0;
+10 }</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>error: heap-use-after-free
+line: 8</pre></div></div></div><div class="why"><p><code>delete ticket</code> on line 6 returns the block, and <code>copy</code> still holds its address. Line 8 reads through <code>copy</code>, which is a read of a freed block. The report names the line of the bad access (8), not the line of the <code>delete</code> (6). The <code>delete</code> appears in the report too, but as the "freed by" trace further down.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>1  #include &lt;iostream&gt;
+2
+3  void Retire(int* badge) {
+4    delete badge;
+5  }
+6
+7  int main() {
+8    int* badge = new int(7);
+9    Retire(badge);
+10   std::cout &lt;&lt; &quot;retired\n&quot;;
+11   Retire(badge);
+12   return 0;
+13 }</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>error: double-free
+line: 4</pre></div></div></div><div class="why"><p>The block is freed correctly the first time <code>Retire</code> runs and freed again the second time. The program stops inside the second call, at the <code>delete</code> on line 4. The first frame in <code>program.cc</code> is the line that performed the second free, which is inside <code>Retire</code>. The call on line 11 shows up as the next frame (<code>#2</code>), so it is not the answer.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The error kind is one of <code>heap-buffer-overflow</code>, <code>stack-buffer-overflow</code>, <code>heap-use-after-free</code>, <code>double-free</code>, <code>bad-free</code>.</li>
+<li>Exactly one error is reached, and the program stops at it.</li>
+<li>Report the line from the first frame that belongs to <code>program.cc</code>, not from a later frame of the same trace and not from the <code>freed by</code> or <code>allocated by</code> traces.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Decide which of the contract's three clauses the program breaks. Then ask which line performs the illegal action, not which line caused it. Count lines from the <code>#include</code>, and count blank lines.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>For Example 1, ask what happens to <code>*copy</code> after <code>delete ticket</code>: the block is freed, so reading it is a use after free. ASan reports the read, at line 8. For Example 2, the same pointer is passed to <code>delete</code> twice, so the second <code>delete</code> is a double free. Because the <code>delete</code> lives inside <code>Retire</code>, the innermost frame in <code>program.cc</code> is line 4. Line 11, the call that triggered it, is the next frame down.</p>
+<p>The rule that decides both answers: the line in the <code>SUMMARY</code> is the line of the access that ASan refused, which for frees and uses is the <em>later</em> of the two operations.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="53-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Pop the Front</h3>
+    <label class="solved"><input type="checkbox" data-solved="53-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A program keeps a queue of ticket numbers in an exactly-sized array on the free store. <code>PopFront</code> removes the first ticket by building a new array one element shorter, copying the rest, releasing the old array, and handing the new array back through the <code>data</code> reference. It returns the ticket it removed.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">PopFront</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">data</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">size</span><span class="p">);</span></code></pre></div>
+<p><code>data</code> points to an array of <code>size</code> ints, and <code>size &gt;= 1</code>. After the call, <code>data</code> points to a new array holding the old elements <code>1</code> to <code>size - 1</code> in order, <code>size</code> is one smaller, and the old array has been released. The return value is the old first element.</p>
+<p>A teammate wrote this version, and the test program below crashes under AddressSanitizer:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> 1  #include &lt;iostream&gt;
+ 2
+ 3  int PopFront(int*&amp; data, int&amp; size) {
+ 4    int* old = data;
+ 5    int* smaller = new int[size - 1];
+ 6    for (int i = 1; i &lt; size; ++i) {
+ 7      smaller[i - 1] = old[i];
+ 8    }
+ 9    delete[] old;
+10    data = smaller;
+11    --size;
+12    return old[0];
+13  }
+14
+15  int main() {
+16    int* data = new int[3]{7, 8, 9};
+17    int size = 3;
+18    int first = PopFront(data, size);
+19    std::cout &lt;&lt; first &lt;&lt; "\n";
+20    delete[] data;
+21    return 0;
+22  }</code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==4452==ERROR: AddressSanitizer: heap-use-after-free on address 0x602000000950 at pc 0x0001049c4c08
+READ of size 4 at 0x602000000950 thread T0
+    #0 0x0001049c4c04 in PopFront(int*&amp;, int&amp;) pop.cc:12
+    #1 0x0001049c4e94 in main pop.cc:18
+
+0x602000000950 is located 0 bytes inside of 12-byte region [0x602000000950,0x60200000095c)
+freed by thread T0 here:
+    #0 0x0001052dc644 in operator delete[](void*)
+    #1 0x0001049c4b08 in PopFront(int*&amp;, int&amp;) pop.cc:9
+    #2 0x0001049c4e94 in main pop.cc:18
+
+previously allocated by thread T0 here:
+    #0 0x0001052dc268 in operator new[](unsigned long)
+    #1 0x0001049c4d58 in main pop.cc:16
+
+SUMMARY: AddressSanitizer: heap-use-after-free pop.cc:12 in PopFront(int*&amp;, int&amp;)</code></pre></div>
+<p>Read the report, then write a correct <code>PopFront</code>. Keep the strategy (build a new, shorter array and release the old one); fix the bug the report describes.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>data</code>: a reference to a pointer to an array of <code>size</code> ints allocated with <code>new[]</code>.</li>
+<li><code>size</code>: a reference to the number of elements, at least 1.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>PopFront</code> returns the removed first element and updates <code>data</code> and <code>size</code>. The examples then print <code>first</code>, <code>size</code>, and the elements of <code>data</code> (or <code>(empty)</code> if there are none), and release <code>data</code> with <code>delete[]</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* data = new int[3]{7, 8, 9};
+int size = 3;
+int first = PopFront(data, size);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>first = 7, size = 2, data = 8 9</pre></div></div></div><div class="why"><p>The first element, 7, is returned. The new array holds the remaining 8 and 9.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* data = new int[1]{4};
+int size = 1;
+int first = PopFront(data, size);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>first = 4, size = 0, data = (empty)</pre></div></div></div><div class="why"><p>Popping the only element leaves an array of zero elements. <code>new int[0]</code> is legal and returns a pointer that must still be released with <code>delete[]</code>; the example does that after printing.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= size &lt;= 1000</code>.</li>
+<li>Allocate exactly one new array, of <code>size - 1</code> ints, and release the old array exactly once.</li>
+<li>Do not use <code>std::vector</code>. The program is checked with AddressSanitizer and for leaks.</li>
+</ul></div>
+  <div class="vs" data-vs="53-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The report's <code>freed by</code> trace is line 9 and the <code>READ</code> is line 12: the function frees the old array and then reads from it. The value you want to return is still available before the <code>delete[]</code>; take it out first.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">PopFront</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">data</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">data</span><span class="p">[</span><span class="mi">0</span><span class="p">];</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">smaller</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">size</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">smaller</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data</span><span class="p">;</span>
+<span class="w">  </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">smaller</span><span class="p">;</span>
+<span class="w">  </span><span class="o">--</span><span class="n">size</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">first</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The bug was an ordering bug: line 12 read <code>old[0]</code> after line 9 had returned the array to the free store. Copying the first element into a local variable before the <code>delete[]</code> removes the use after free without changing anything else. The report told us everything needed: the use (line 12), the free (line 9), and that the freed block was the 12-byte array allocated in <code>main</code>.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="53-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Adopt a Buffer</h3>
+    <label class="solved"><input type="checkbox" data-solved="53-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A sound player keeps its current sample buffer in a pointer <code>slot</code>. When a new buffer is ready, it calls <code>Adopt</code>, which makes <code>slot</code> point to the new buffer and releases the old one. Sometimes the player calls <code>Adopt</code> with the buffer it already has (a cache hit), and that is where the trouble starts.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">Adopt</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">slot</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">fresh</span><span class="p">);</span></code></pre></div>
+<p><code>slot</code> is either <code>nullptr</code> or points to an array allocated with <code>new[]</code>. <code>fresh</code> points to another array allocated with <code>new[]</code>, or possibly to the same array as <code>slot</code>. After the call, <code>slot</code> must point to the array <code>fresh</code> points to, and the array <code>slot</code> used to point to must be released, unless it is the same array as <code>fresh</code>, in which case nothing changes.</p>
+<p>The current version, and a test program, look like this:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> 1  #include &lt;iostream&gt;
+ 2
+ 3  void Adopt(int*&amp; slot, int* fresh) {
+ 4    delete[] slot;
+ 5    slot = fresh;
+ 6  }
+ 7
+ 8  int main() {
+ 9    int* a = new int[2]{5, 6};
+10    Adopt(a, a);
+11    std::cout &lt;&lt; "adopted\n";
+12    delete[] a;
+13    return 0;
+14  }</code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==4463==ERROR: AddressSanitizer: attempting double-free on 0x602000000950 in thread T0:
+    #0 0x000104fc4644 in operator delete[](void*)
+    #1 0x00010449cb64 in main adopt.cc:12
+
+0x602000000950 is located 0 bytes inside of 8-byte region [0x602000000950,0x602000000958)
+freed by thread T0 here:
+    #0 0x000104fc4644 in operator delete[](void*)
+    #1 0x00010449c8f8 in Adopt(int*&amp;, int*) adopt.cc:4
+    #2 0x00010449cb34 in main adopt.cc:10
+
+previously allocated by thread T0 here:
+    #0 0x000104fc4268 in operator new[](unsigned long)
+    #1 0x00010449ca6c in main adopt.cc:9
+
+SUMMARY: AddressSanitizer: double-free adopt.cc:12 in main</code></pre></div>
+<p>Notice that the report names line 12 of <code>main</code>, but <code>main</code> is correct there: <code>a</code> owns an array, and the program frees it once. Write a correct <code>Adopt</code>.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>slot</code>: a reference to a pointer that is <code>nullptr</code> or owns an array from <code>new[]</code>.</li>
+<li><code>fresh</code>: a pointer to an array from <code>new[]</code>; it may be the same array that <code>slot</code> points to.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>Adopt</code> returns nothing. After the call, <code>slot</code> points to <code>fresh</code>'s array. The examples print the elements of that array and then release it with <code>delete[]</code> through <code>slot</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* a = new int[2]{5, 6};
+int* b = new int[3]{1, 2, 3};
+Adopt(a, b);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>a = 1 2 3</pre></div></div></div><div class="why"><p><code>a</code> now points to <code>b</code>'s array, so printing three elements through <code>a</code> shows 1, 2, 3. The old array <code>{5, 6}</code> was released by <code>Adopt</code>. The example then frees the new array once, through <code>a</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* a = new int[2]{5, 6};
+Adopt(a, a);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>a = 5 6</pre></div></div></div><div class="why"><p><code>fresh</code> is the array <code>slot</code> already points to, so <code>Adopt</code> must change nothing. In particular it must not free the array that the caller is about to keep using.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Both pointers are valid <code>new[]</code> arrays, except that <code>slot</code> may also be <code>nullptr</code>. Array lengths are between 1 and 100.</li>
+<li>Do not allocate memory inside <code>Adopt</code>.</li>
+<li>The program is checked with AddressSanitizer and for leaks. The array that is not kept must be released exactly once.</li>
+</ul></div>
+  <div class="vs" data-vs="53-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The reported error appears in <code>main</code>, but its cause is in <code>Adopt</code>: the <code>freed by</code> trace names line 4. Ask what <code>delete[] slot;</code> frees when <code>slot</code> and <code>fresh</code> are the same pointer, and what <code>slot = fresh;</code> then leaves behind.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">Adopt</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">slot</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">fresh</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">slot</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">fresh</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">slot</span><span class="p">;</span>
+<span class="w">    </span><span class="n">slot</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">fresh</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span></code></pre></div>
+<p>When <code>slot</code> and <code>fresh</code> hold the same address, the original code frees that array and then stores the same, now dangling, address back into <code>slot</code>. The caller later frees it again, which is the double free in the report. The report showed the error late (in <code>main</code>), but the <code>freed by</code> trace pointed at <code>Adopt</code> line 4, which is where the fix belongs. Comparing the two pointers first handles the aliasing case, and when <code>slot</code> is <code>nullptr</code> the <code>delete[]</code> is harmless.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="53-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Widen a Grid</h3>
+    <label class="solved"><input type="checkbox" data-solved="53-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A grid of <code>rows</code> rows and <code>cols</code> columns is stored as an array of row pointers on the free store. <code>AddColumn</code> builds a new grid with one more column and releases the old grid completely.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="nf">AddColumn</span><span class="p">(</span><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="n">grid</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">rows</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">cols</span><span class="p">);</span></code></pre></div>
+<p>The result has <code>rows</code> rows of <code>cols + 1</code> ints. Each new row holds the old row's <code>cols</code> values in the same order, followed by a final cell holding 0. Before returning, <code>AddColumn</code> releases the old grid: every old row, and then the old outer array. The caller only uses the returned grid afterwards and releases it itself.</p>
+<p>Your teammate's version has two separate bugs. Here is the code with a test program:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> 1  #include &lt;iostream&gt;
+ 2
+ 3  int** AddColumn(int** grid, int rows, int cols) {
+ 4    int** wider = new int*[rows];
+ 5    for (int r = 0; r &lt; rows; ++r) {
+ 6      wider[r] = new int[cols + 1];
+ 7      for (int c = 0; c &lt;= cols; ++c) {
+ 8        wider[r][c] = grid[r][c];
+ 9      }
+10      wider[r][cols] = 0;
+11      delete grid[r];
+12    }
+13    delete[] grid;
+14    return wider;
+15  }
+16
+17  int main() {
+18    int** grid = new int*[2];
+19    grid[0] = new int[2]{1, 2};
+20    grid[1] = new int[2]{3, 4};
+21    int** wider = AddColumn(grid, 2, 2);
+22    for (int r = 0; r &lt; 2; ++r) {
+23      std::cout &lt;&lt; wider[r][0] &lt;&lt; " " &lt;&lt; wider[r][1] &lt;&lt; " " &lt;&lt; wider[r][2] &lt;&lt; "\n";
+24      delete[] wider[r];
+25    }
+26    delete[] wider;
+27    return 0;
+28  }</code></pre></div>
+<p>The first run stops with this report:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==4758==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000978 at pc 0x000100944a48
+READ of size 4 at 0x602000000978 thread T0
+    #0 0x000100944a44 in AddColumn(int**, int, int) addcol.cc:8
+    #1 0x000100944ebc in main addcol.cc:21
+
+0x602000000978 is located 0 bytes after 8-byte region [0x602000000970,0x602000000978)
+allocated by thread T0 here:
+    #0 0x000101278268 in operator new[](unsigned long)
+    #1 0x000100944cb8 in main addcol.cc:19
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow addcol.cc:8 in AddColumn(int**, int, int)</code></pre></div>
+<p>After the cause of that report is fixed, the second run stops with a different one:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==4888==ERROR: AddressSanitizer: alloc-dealloc-mismatch (operator new [] vs operator delete) on 0x602000000970
+    #0 0x000103908558 in operator delete(void*)
+    #1 0x000102d88c30 in AddColumn(int**, int, int) addcol.cc:11
+    #2 0x000102d88ebc in main addcol.cc:21
+
+0x602000000970 is located 0 bytes inside of 8-byte region [0x602000000970,0x602000000978)
+allocated by thread T0 here:
+    #0 0x000103908268 in operator new[](unsigned long)
+    #1 0x000102d88cb8 in main addcol.cc:19
+
+SUMMARY: AddressSanitizer: alloc-dealloc-mismatch addcol.cc:11 in AddColumn(int**, int, int)</code></pre></div>
+<p>Work out what each report is telling you and write a correct <code>AddColumn</code>.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>grid</code>: a row-pointer grid with <code>rows</code> rows of <code>cols</code> ints, allocated with <code>new</code> and <code>new[]</code>.</li>
+<li><code>rows</code>, <code>cols</code>: its dimensions.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>AddColumn</code> returns the new grid. The examples print the result one row per line with single spaces between numbers, then release it (every row, then the outer array). The old <code>grid</code> is not used again.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int** grid = new int*[2];
+grid[0] = new int[2]{1, 2};
+grid[1] = new int[2]{3, 4};
+int** wider = AddColumn(grid, 2, 2);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>1 2 0
+3 4 0</pre></div></div></div><div class="why"><p>Each result row is the old row followed by a zero. The old rows and the old outer array are gone after the call.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int** grid = new int*[1];
+grid[0] = new int[1]{5};
+int** wider = AddColumn(grid, 1, 1);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>5 0</pre></div></div></div><div class="why"><p>A one-by-one grid becomes one row of two cells. With <code>cols == 1</code> the copy loop must read exactly one cell from the old row, no more.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= rows &lt;= 100</code> and <code>1 &lt;= cols &lt;= 100</code>.</li>
+<li>Allocate exactly <code>rows + 1</code> new blocks. Release every old block exactly once with the correct form of <code>delete</code>.</li>
+<li>Do not use <code>std::vector</code>. The program is checked with AddressSanitizer and for leaks.</li>
+</ul></div>
+  <div class="vs" data-vs="53-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Fix the reports one at a time, in order. The first one says an access landed 0 bytes after an 8-byte block (two ints) and was made at line 8: the old row only has <code>cols</code> cells. The second one says the block was created by <code>new[]</code> and released by a plain <code>delete</code>; line 11 shows which.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="nf">AddColumn</span><span class="p">(</span><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="n">grid</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">rows</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">cols</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="n">wider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="p">[</span><span class="n">rows</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">rows</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">r</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">wider</span><span class="p">[</span><span class="n">r</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">cols</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">];</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">cols</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">c</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">wider</span><span class="p">[</span><span class="n">r</span><span class="p">][</span><span class="n">c</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">grid</span><span class="p">[</span><span class="n">r</span><span class="p">][</span><span class="n">c</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">wider</span><span class="p">[</span><span class="n">r</span><span class="p">][</span><span class="n">cols</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">grid</span><span class="p">[</span><span class="n">r</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">grid</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">wider</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Report one: the new row has <code>cols + 1</code> cells, but the old row has only <code>cols</code>. The loop <code>c &lt;= cols</code> ran one iteration too far and read <code>grid[r][cols]</code>, one past the end of the old row; the last cell is set separately to 0. Report two: each old row was made by <code>new int[...]</code>, so it must be released with <code>delete[]</code>; plain <code>delete</code> is the single-object form. The outer array was already released correctly with <code>delete[]</code>, so only line 11 needed the fix. ASan stops at the first error, which is why you only see the second report once the first is fixed.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="43-two-dimensional-arrays-on-the-free-store.html"><span>Previous</span><strong>Two-dimensional arrays on the free store</strong></a><a class="next" href="45-tools-for-testing-and-debugging-memory-issues-continued.html"><span>Next lesson</span><strong>Tools for testing and debugging memory issues, continued</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/53.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

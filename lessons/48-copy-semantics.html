@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Copy semantics · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="47">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-copying-needs-thought" data-marks=""><span>Why copying needs thought</span></a></li><li><a href="#copies-you-already-make" data-marks="q:47.array-member-copy"><span>Copies you already make</span></a></li><li><a href="#initialization-versus-assignment" data-marks="q:47.count-copies q:47.which-function"><span>Initialization versus assignment</span></a></li><li><a href="#the-default-copy-is-memberwise" data-marks="q:47.what-is-shared q:47.repoint-copy"><span>The default copy is memberwise</span></a></li><li><a href="#when-sharing-breaks" data-marks="q:47.copy-dies-first c:47.stop-the-copy"><span>When sharing breaks</span></a></li><li><a href="#deep-copy" data-marks="q:47.no-guard q:47.skip-release"><span>Deep copy</span></a></li><li><a href="#deep-means-every-level" data-marks="q:47.rows-shared q:47.old-row-count c:47.copy-jagged"><span>Deep means every level</span></a></li><li><a href="#sharing-on-purpose" data-marks="q:47.view-destructor"><span>Sharing on purpose</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:47.r-mixed-members q:47.r-loop-copies-pointer q:47.r-count-arrays q:47.r-view-dangles"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="47-1"><span>Clone a Score Sheet</span></a></li><li><a href="#problem-2" data-pmark="47-2"><span>Replace a Roster</span></a></li><li><a href="#problem-3" data-pmark="47-3"><span>Save and Restore a Buffer</span></a></li><li><a href="#problem-4" data-pmark="47-4"><span>Copy a Grid Level by Level</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 10, lesson 48 of 76</p>
+      <h1>Copy semantics</h1>
+      <p class="lede">The compiler copies objects member by member, which shares free-store memory between owners; a deep copy gives each object its own storage instead.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-copying-needs-thought">Why copying needs thought</h2>
+<p>By now you can write a class that owns memory: the constructor allocates an array with <code>new[]</code> and the destructor releases it with <code>delete[]</code>. That pattern is solid as long as every object stays where it was created. The trouble starts the first time someone copies one:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">IntBuffer</span><span class="w"> </span><span class="nf">a</span><span class="p">(</span><span class="mi">3</span><span class="p">);</span>
+<span class="n">IntBuffer</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span><span class="w">   </span><span class="c1">// compiles without a single warning</span></code></pre></div>
+<p>Both lines compile. Depending on what the program does next, it either crashes when <code>a</code> and <code>b</code> are destroyed, or it runs and <code>b</code> quietly changes <code>a</code>'s data. Neither is what the author of the class intended, and the compiler gave no hint.</p>
+<p>This lesson explains what the compiler does when it copies an object, why that is wrong for a class that owns memory, and what a correct copy looks like. The next lesson shows how to make the language use that correct copy automatically.</p>
+<h2 id="copies-you-already-make">Copies you already make</h2>
+<p>Copies happen constantly. <code>int y = x;</code> copies an <code>int</code>. Passing an argument by value copies it into the parameter. Returning a value by value copies it out. Each time, the result is a separate object: changing one does not affect the other.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Point</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">y</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Point</span><span class="w"> </span><span class="n">a</span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Point</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span><span class="w">        </span><span class="c1">// b starts as a copy of a</span>
+<span class="w">  </span><span class="n">b</span><span class="p">.</span><span class="n">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span><span class="w">           </span><span class="c1">// changes b only</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">v</span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">w</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">v</span><span class="p">;</span>
+<span class="w">  </span><span class="n">w</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">99</span><span class="p">;</span><span class="w">          </span><span class="c1">// changes w only</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a = ("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">x</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">y</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"b = ("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">x</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">y</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"v[0] = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">v</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", w[0] = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">w</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>a = (1, 2)
+b = (10, 2)
+v[0] = 1, w[0] = 99</pre></div>
+<p>This behavior is called <strong>value semantics</strong>: after a copy, the two objects are independent. Built-in types, structs of built-in types, and standard-library types like <code>std::vector</code> and <code>std::string</code> all work this way. The question for this lesson is whether your own classes do.</p>
+<section class="deck" data-deck="47.array-member-copy" aria-label="Check yourself"></section>
+<h2 id="initialization-versus-assignment">Initialization versus assignment</h2>
+<p>C++ has two different operations that both look like "put one object's value into another." They are easy to confuse, and the difference matters once you write your own copy code.</p>
+<p><strong>Initialization</strong> gives a brand-new object its first value. <strong>Assignment</strong> replaces the value of an object that already exists, and so must deal with whatever that object held before.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Operation</th>
+<th>Does a new object come into existence?</th>
+<th>What the compiler calls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>T b = a;</code></td>
+<td>initialization</td>
+<td>yes</td>
+<td>copy constructor</td>
+</tr>
+<tr>
+<td><code>T b(a);</code></td>
+<td>initialization</td>
+<td>yes</td>
+<td>copy constructor</td>
+</tr>
+<tr>
+<td><code>Show(a)</code> where <code>Show</code> takes a <code>T</code> by value</td>
+<td>initialization of the parameter</td>
+<td>yes</td>
+<td>copy constructor</td>
+</tr>
+<tr>
+<td><code>b = a;</code></td>
+<td>assignment</td>
+<td>no</td>
+<td>copy assignment operator</td>
+</tr>
+</tbody>
+</table></div>
+<p>The <strong>copy constructor</strong> builds a new object from an existing one of the same type. The <strong>copy assignment operator</strong> (<code>operator=</code>) overwrites an existing object with another one's value. If you do not write them, the compiler writes them for you.</p>
+<p>To see when each one runs, the class below writes both by hand and has them print a message. (How to write real ones is the subject of the next lesson. Here the bodies only print.)</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Tracer</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Tracer</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  constructed</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Tracer</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Tracer</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  copy constructor</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Tracer</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Tracer</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  copy assignment</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">TakeByValue</span><span class="p">(</span><span class="n">Tracer</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  inside TakeByValue</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Tracer a;</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Tracer</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Tracer b = a;</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Tracer</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Tracer c(a);</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Tracer</span><span class="w"> </span><span class="n">c</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Tracer d;</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Tracer</span><span class="w"> </span><span class="n">d</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"d = a;</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">d</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"TakeByValue(a);</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">TakeByValue</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Tracer a;
+  constructed
+Tracer b = a;
+  copy constructor
+Tracer c(a);
+  copy constructor
+Tracer d;
+  constructed
+d = a;
+  copy assignment
+TakeByValue(a);
+  copy constructor
+  inside TakeByValue</pre></div>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: <code>=</code> in a declaration is not assignment</p>
+<p><code>Tracer b = a;</code> uses the <code>=</code> character, but <code>b</code> does not exist before this line, so it is initialization and calls the copy constructor. Only <code>b = a;</code> on a variable that was already declared is assignment. The same split applies to function calls: passing an object by value initializes the parameter, which is why <code>TakeByValue(a)</code> runs the copy constructor.</p>
+</div>
+<section class="deck" data-deck="47.count-copies 47.which-function" aria-label="Check yourself"></section>
+<h2 id="the-default-copy-is-memberwise">The default copy is memberwise</h2>
+<p>When you do not write a copy constructor or a copy assignment operator, the compiler generates both. The generated versions copy <strong>memberwise</strong>: each data member of the new object is copied from the matching member of the source, using that member's own copy rules.</p>
+<p>For an <code>int</code> or a <code>double</code> that means copying the value. For a <code>std::string</code> member it means running <code>std::string</code>'s own copy constructor, which duplicates the characters. For a pointer member it means copying the pointer, and a pointer's value is an address. The compiler copies the address, not the object at that address.</p>
+<p>That is a <strong>shallow copy</strong>: the copy and the original hold the same address, so they share whatever it points to. A <strong>deep copy</strong> instead allocates new storage for the copy and duplicates the contents, so each object has its own.</p>
+<p>Here is the default copy applied to a struct that holds a pointer:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">3</span><span class="p">]{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span><span class="w">    </span><span class="c1">// default memberwise copy</span>
+<span class="w">  </span><span class="n">b</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">99</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a.data[0] = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="p">.</span><span class="n">data</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">data</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">"same array"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"different arrays"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">data</span><span class="p">;</span><span class="w">    </span><span class="c1">// freed exactly once</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>a.data[0] = 99
+same array</pre></div>
+<p>The program never touched <code>a.data[0]</code>, yet it changed. <code>b.data</code> is a copy of the pointer, so both point at the one array:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  Before:
+    a:  data ───────►  [ 1 | 2 | 3 ]       (free store)
+        size = 3
+
+  After  IntBuffer b = a;
+    a:  data ───────┐
+        size = 3    ├──►  [ 1 | 2 | 3 ]    one array, two pointers
+    b:  data ───────┘
+        size = 3</code></pre></div>
+<p>Sharing like this is called <strong>aliasing</strong>: two names for the same data. It is a surprise when you wanted a copy, but it is not yet a crash. The crash arrives with the destructor.</p>
+<section class="deck" data-deck="47.what-is-shared 47.repoint-copy" aria-label="Check yourself"></section>
+<h2 id="when-sharing-breaks">When sharing breaks</h2>
+<p>Add a destructor, as an RAII class would have, and the shallow copy becomes a bug:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="o">~</span><span class="n">IntBuffer</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Broken</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">3</span><span class="p">]{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span><span class="w">   </span><span class="c1">// shallow copy: b.data == a.data</span>
+<span class="p">}</span><span class="w">                    </span><span class="c1">// both destructors run here</span></code></pre></div>
+<p>Local variables are destroyed in reverse order of declaration, so at the closing brace:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  1. b is destroyed:  delete[] b.data   frees the array
+  2. a is destroyed:  delete[] a.data   same address, already freed</code></pre></div>
+<p>The second <code>delete[]</code> is a <strong>double free</strong>, which is undefined behavior. The program may crash, may corrupt the free store so that a later, unrelated <code>new</code> fails, or may appear to work. Under AddressSanitizer you get a report like this (the exact text differs between tools and platforms):</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>ERROR: AddressSanitizer: attempting double-free on 0x602000000010</code></pre></div>
+<p>A related failure is the <strong>dangling pointer</strong>. If <code>b</code> is destroyed first while <code>a</code> lives on, <code>a.data</code> still holds the address of an array that has been freed. Any read or write through it is a use after free.</p>
+<p>Both problems have the same cause: two objects each believe they own the same array. Nothing in the language stops you, so you have to prevent it.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: copying you never wrote</p>
+<p>You do not need to write <code>b = a</code> for this bug to appear. Any function that takes an <code>IntBuffer</code> by value, such as <code>void Print(IntBuffer buffer)</code>, copies its argument into the parameter and destroys that copy when the function returns, which frees the caller's array. Storing objects in a <code>std::vector</code> (which copies them when it grows) and returning a class by value (when the compiler does not skip the copy) also make copies behind your back.</p>
+</div>
+<section class="deck" data-deck="47.copy-dies-first" aria-label="Check yourself"></section><section class="exercise" id="ex-stop-the-copy" data-exercise="47.stop-the-copy" aria-label="Exercise"></section>
+<h2 id="deep-copy">Deep copy</h2>
+<p>A correct copy gives the new object its own array with the same contents:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>    a:  data ───────►  [ 1 | 2 | 3 ]
+        size = 3
+
+    b:  data ───────►  [ 1 | 2 | 3 ]       a separate array
+        size = 3</code></pre></div>
+<p>Now <code>b.data[0] = 99</code> changes only <code>b</code>'s array, and each destructor frees a different array. Making a deep copy into an object that already exists takes four steps:</p>
+<ol>
+<li><strong>If the source is the same object, stop.</strong> Step 2 would destroy the data that step 4 needs to read.</li>
+<li><strong>Free what the object currently owns.</strong> Skipping this leaks the old array. Calling <code>delete[]</code> on <code>nullptr</code> is harmless, so this is safe even if the object owns nothing yet.</li>
+<li><strong>Allocate new storage</strong> sized for the source, and copy the size.</li>
+<li><strong>Copy the elements</strong>, one by one. Do not copy the pointer.</li>
+</ol>
+<p>Here is a class that does this in an ordinary member function named <code>CopyFrom</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="c1">// explicit stops an int from being silently converted into an IntBuffer.</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">IntBuffer</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">size</span><span class="p">]()),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">IntBuffer</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">CopyFrom</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">          </span><span class="c1">// step 1: copying onto itself</span>
+<span class="w">      </span><span class="k">return</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span><span class="w">                </span><span class="c1">// step 2: release the old array</span>
+<span class="w">    </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">;</span><span class="w">           </span><span class="c1">// step 3: take the size...</span>
+<span class="w">    </span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">size_</span><span class="p">];</span><span class="w">        </span><span class="c1">//         ...and allocate a new array</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span><span class="w">   </span><span class="c1">// step 4: copy contents, not the pointer</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Get</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Set</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">a</span><span class="p">(</span><span class="mi">3</span><span class="p">);</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">Set</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">Set</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">Set</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">b</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="n">b</span><span class="p">.</span><span class="n">CopyFrom</span><span class="p">(</span><span class="n">a</span><span class="p">);</span><span class="w">      </span><span class="c1">// b's 1-element array is freed, then replaced</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">Set</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">99</span><span class="p">);</span><span class="w">       </span><span class="c1">// changes a only</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a[0] = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">Get</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"b[0] = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">Get</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", b.Size() = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">CopyFrom</span><span class="p">(</span><span class="n">a</span><span class="p">);</span><span class="w">      </span><span class="c1">// copying onto itself does nothing</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a[0] after self-copy = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">Get</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>a[0] = 99
+b[0] = 1, b.Size() = 3
+a[0] after self-copy = 99</pre></div>
+<p><code>b</code> ends up with its own array holding <code>1 2 3</code>, so the later change to <code>a[0]</code> does not reach it. The guard matters because of step 2: without it, <code>a.CopyFrom(a)</code> would free <code>data_</code>, and the values would be gone before the loop could copy them. <code>other</code> is <code>a</code> itself, so <code>other.data_</code> already points to the new, unfilled array.</p>
+<p>Self-copy looks like something nobody would write on purpose, but it happens through references and loops: <code>items[i].CopyFrom(items[j])</code> copies an item onto itself whenever <code>i == j</code>.</p>
+<div class="admonition danger">
+<p class="admonition-title">The compiler's copy is still there</p>
+<p><code>CopyFrom</code> is just a convention. Nothing makes anyone call it. <code>IntBuffer c = a;</code>, <code>c = a;</code>, and passing <code>a</code> by value all still use the compiler's shallow copy, and still double-free. The next lesson fixes this by defining the copy constructor and copy assignment operator themselves, so the language calls your deep copy automatically.</p>
+</div>
+<section class="deck" data-deck="47.no-guard 47.skip-release" aria-label="Check yourself"></section>
+<h2 id="deep-means-every-level">Deep means every level</h2>
+<p>A deep copy has to duplicate everything the object owns, at every level of pointers. A grid stored as <code>int**</code> owns two things: an outer array of row pointers, and one array per row. Copying only the outer array is not enough:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  Outer array copied, rows shared (still broken):
+
+    a.cells ──► [ •  • ] ──┐
+                           ├──► row 0, row 1      one set of rows
+    b.cells ──► [ •  • ] ──┘
+
+  Every level copied (deep):
+
+    a.cells ──► [ •  • ] ──► row 0,  row 1
+    b.cells ──► [ •  • ] ──► row 0', row 1'       separate rows</code></pre></div>
+<p>The rule is simple: for every <code>new</code> the original made, the copy needs its own <code>new</code>, and for every <code>delete[]</code> the destructor makes, the copy will need one too.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="nf">CopyCells</span><span class="p">(</span><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="n">source</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">rows</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">cols</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="n">copy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="p">[</span><span class="n">rows</span><span class="p">];</span><span class="w">             </span><span class="c1">// new outer array</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">rows</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">copy</span><span class="p">[</span><span class="n">r</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">cols</span><span class="p">];</span><span class="w">               </span><span class="c1">// new array for each row</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">cols</span><span class="p">;</span><span class="w"> </span><span class="n">c</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">copy</span><span class="p">[</span><span class="n">r</span><span class="p">][</span><span class="n">c</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">source</span><span class="p">[</span><span class="n">r</span><span class="p">][</span><span class="n">c</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">copy</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Releasing is the mirror image: <code>delete[]</code> each row, then <code>delete[]</code> the outer array. When a copy function replaces an existing grid, free the old rows using the <strong>old</strong> row count, before overwriting <code>rows_</code> with the source's.</p>
+<p>Members that manage themselves need no such care. A <code>std::string</code> or <code>std::vector</code> member already deep-copies when the object is copied. Only raw owning pointers need your attention.</p>
+<section class="deck" data-deck="47.rows-shared 47.old-row-count" aria-label="Check yourself"></section><section class="exercise" id="ex-copy-jagged" data-exercise="47.copy-jagged" aria-label="Exercise"></section>
+<h2 id="sharing-on-purpose">Sharing on purpose</h2>
+<p>A shallow copy is not always a bug. Sometimes you want two names for one array: a function that reads a large buffer does not need its own duplicate. A <strong>view</strong> holds a pointer to data it does not own, and a view must never <code>delete[]</code> that data.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Allocates the memory?</th>
+<th>Frees the memory?</th>
+<th>Copying it should</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Owner</strong></td>
+<td>yes</td>
+<td>yes, in its destructor</td>
+<td>duplicate the data (deep copy)</td>
+</tr>
+<tr>
+<td><strong>View</strong></td>
+<td>no</td>
+<td>never</td>
+<td>copy only the pointer</td>
+</tr>
+</tbody>
+</table></div>
+<p>The bug is not sharing; it is two objects that both believe they own the same memory. Decide for each pointer member whether the class is an owner or a view, and write the copy and destructor to match. A view also has a limit: it only works while the owner is alive, so if the owner is destroyed first the view dangles.</p>
+<section class="deck" data-deck="47.view-destructor" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Copying an object into a new one is <strong>initialization</strong> (<code>T b = a;</code>, <code>T b(a);</code>, passing by value) and uses the <strong>copy constructor</strong>. Overwriting an existing object is <strong>assignment</strong> (<code>b = a;</code>) and uses the <strong>copy assignment operator</strong>.</li>
+<li>If you do not write them, the compiler generates both. The generated versions copy <strong>memberwise</strong>.</li>
+<li>Memberwise copy of a pointer copies the address: a <strong>shallow copy</strong>. The copy and the original share one block of free-store memory (aliasing).</li>
+<li>If the class has a destructor that calls <code>delete[]</code>, a shallow copy ends in a <strong>double free</strong>, and the other object's pointer dangles. Both are undefined behavior.</li>
+<li>A <strong>deep copy</strong> gives the new object its own storage and duplicates the contents: guard against self-copy, free the old storage, allocate, copy the elements.</li>
+<li>Deep means every level: every <code>new</code> the original made needs a matching <code>new</code> in the copy, and old storage is freed using the old dimensions.</li>
+<li>Members like <code>std::string</code> and <code>std::vector</code> already deep-copy themselves. Only raw owning pointers need hand-written copying.</li>
+<li>A pointer that is only a view of someone else's data is copied as a pointer and never freed. Know whether each pointer member owns or views.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="47.r-mixed-members 47.r-loop-copies-pointer 47.r-count-arrays 47.r-view-dangles"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="47-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Clone a Score Sheet</h3>
+    <label class="solved"><input type="checkbox" data-solved="47-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A contest judge keeps scores in a <code>ScoreSheet</code>: an array allocated on the free store plus the number of scores in it. Before a recount she wants a private duplicate she can edit without touching the original.</p>
+<p>Start your file with this struct exactly as shown, then write the function:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">ScoreSheet</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">scores</span><span class="p">;</span><span class="w">   </span><span class="c1">// array on the free store, or nullptr when count is 0</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">ScoreSheet</span><span class="w"> </span><span class="nf">CloneSheet</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">ScoreSheet</span><span class="o">&amp;</span><span class="w"> </span><span class="n">original</span><span class="p">);</span></code></pre></div>
+<p><code>CloneSheet</code> returns a new <code>ScoreSheet</code> whose <code>scores</code> array is a <strong>separate allocation</strong> holding the same values as <code>original.scores</code>. Changing one sheet's scores must never change the other's. If <code>original.count</code> is 0, return a sheet with <code>scores == nullptr</code> and <code>count == 0</code>.</p>
+<p>The caller is responsible for calling <code>delete[]</code> on the <code>scores</code> array of every sheet, including the clone. <code>CloneSheet</code> must not free <code>original</code>.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>original</code>: a sheet whose <code>scores</code> points to <code>count</code> ints on the free store, or is <code>nullptr</code> with <code>count == 0</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return the cloned <code>ScoreSheet</code>. The examples print the clone's contents after the call, as shown in each example's output.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>ScoreSheet original{new int[3]{7, 9, 4}, 3};
+ScoreSheet copy = CloneSheet(original);
+copy.scores[0] = 100;
+std::cout &lt;&lt; &quot;original:&quot;;
+for (int i = 0; i &lt; original.count; i++) {
+  std::cout &lt;&lt; &quot; &quot; &lt;&lt; original.scores[i];
+}
+std::cout &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;copy:&quot;;
+for (int i = 0; i &lt; copy.count; i++) {
+  std::cout &lt;&lt; &quot; &quot; &lt;&lt; copy.scores[i];
+}
+std::cout &lt;&lt; &quot;\n&quot;;
+delete[] original.scores;
+delete[] copy.scores;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>original: 7 9 4
+copy: 100 9 4</pre></div></div></div><div class="why"><p>The clone starts with the same values, but it has its own array, so writing 100 into the clone leaves the original's first score at 7.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>ScoreSheet empty{nullptr, 0};
+ScoreSheet copy = CloneSheet(empty);
+std::cout &lt;&lt; &quot;count = &quot; &lt;&lt; copy.count &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;scores is null: &quot; &lt;&lt; (copy.scores == nullptr ? &quot;yes&quot; : &quot;no&quot;) &lt;&lt; &quot;\n&quot;;
+delete[] copy.scores;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>count = 0
+scores is null: yes</pre></div></div></div><div class="why"><p>An empty sheet has nothing to duplicate, so the clone must also be empty with a null pointer. Calling <code>delete[]</code> on that null pointer is safe.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= count &lt;= 1,000</code></li>
+<li>When <code>count &gt; 0</code>, <code>scores</code> points to an array of exactly <code>count</code> ints.</li>
+<li>Do not use <code>std::vector</code> or any other container, and do not return <code>original</code> itself.</li>
+<li>The returned array must come from <code>new[]</code> so the caller can release it with <code>delete[]</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="47-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Copying a <code>ScoreSheet</code> with <code>=</code> copies the pointer, not the array. Allocate a new array with <code>new int[original.count]</code> (only when the count is positive), then copy the values across with a loop.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">ScoreSheet</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">scores</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">ScoreSheet</span><span class="w"> </span><span class="nf">CloneSheet</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">ScoreSheet</span><span class="o">&amp;</span><span class="w"> </span><span class="n">original</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">ScoreSheet</span><span class="w"> </span><span class="n">copy</span><span class="p">{</span><span class="nb">nullptr</span><span class="p">,</span><span class="w"> </span><span class="n">original</span><span class="p">.</span><span class="n">count</span><span class="p">};</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">original</span><span class="p">.</span><span class="n">count</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">copy</span><span class="p">.</span><span class="n">scores</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">original</span><span class="p">.</span><span class="n">count</span><span class="p">];</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">original</span><span class="p">.</span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">copy</span><span class="p">.</span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">original</span><span class="p">.</span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">copy</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The function builds the result with a null pointer first, and only allocates when there is something to copy. The loop copies values, not the pointer, so the two arrays are independent. Returning <code>copy</code> is fine here: <code>ScoreSheet</code> has no destructor, so copying the struct (a pointer and an int) just hands the new array's address to the caller.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="47-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Replace a Roster</h3>
+    <label class="solved"><input type="checkbox" data-solved="47-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A tournament keeps each team's player ids in a <code>Roster</code>, which owns its ids in an array on the free store. When a team is reorganised, one roster must take on the contents of another while staying completely independent of it.</p>
+<p>Write the whole class:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Roster</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Roster</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">);</span><span class="w">               </span><span class="c1">// count ids, all set to 0</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Roster</span><span class="p">();</span><span class="w">                                </span><span class="c1">// releases the array</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Set</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">id</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Get</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Count</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">CopyFrom</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Roster</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">);</span><span class="w">       </span><span class="c1">// deep copy of other into *this</span>
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">ids_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p><code>CopyFrom</code> makes this roster hold the same count and the same ids as <code>other</code>, stored in its <strong>own</strong> array. Whatever array this roster held before must be released, and the roster must not lose or free its data when <code>other</code> is the very same object (<code>r.CopyFrom(r)</code> must leave <code>r</code> unchanged).</p>
+<p>The tests never copy a <code>Roster</code> with <code>=</code> or by passing one by value; they only use <code>CopyFrom</code>.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>Roster(count)</code>: the number of ids, which may be 0.</li>
+<li><code>Set(index, id)</code> and <code>Get(index)</code>: <code>index</code> is always valid.</li>
+<li><code>CopyFrom(other)</code>: <code>other</code> may be a roster of a different size, an empty roster, or the object itself.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The class prints nothing itself. The examples print values read back with <code>Get</code> and <code>Count</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Roster a(3);
+a.Set(0, 11);
+a.Set(1, 22);
+a.Set(2, 33);
+Roster b(1);
+b.Set(0, 5);
+b.CopyFrom(a);
+a.Set(0, 99);
+std::cout &lt;&lt; &quot;a: &quot; &lt;&lt; a.Get(0) &lt;&lt; &quot; &quot; &lt;&lt; a.Get(1) &lt;&lt; &quot; &quot; &lt;&lt; a.Get(2) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;b: &quot; &lt;&lt; b.Get(0) &lt;&lt; &quot; &quot; &lt;&lt; b.Get(1) &lt;&lt; &quot; &quot; &lt;&lt; b.Get(2) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;b.Count() = &quot; &lt;&lt; b.Count() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>a: 99 22 33
+b: 11 22 33
+b.Count() = 3</pre></div></div></div><div class="why"><p><code>b</code> started with one id, so <code>CopyFrom</code> has to release that one-element array and allocate a three-element one. The later <code>a.Set(0, 99)</code> changes only <code>a</code>, because <code>b</code> copied the values into its own array.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Roster a(2);
+a.Set(0, 7);
+a.Set(1, 8);
+a.CopyFrom(a);
+std::cout &lt;&lt; &quot;a: &quot; &lt;&lt; a.Get(0) &lt;&lt; &quot; &quot; &lt;&lt; a.Get(1) &lt;&lt; &quot;\n&quot;;
+Roster none(0);
+a.CopyFrom(none);
+std::cout &lt;&lt; &quot;a.Count() = &quot; &lt;&lt; a.Count() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>a: 7 8
+a.Count() = 0</pre></div></div></div><div class="why"><p>Copying a roster onto itself must change nothing, so the ids survive. Copying an empty roster into <code>a</code> shrinks it to zero ids.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= count &lt;= 1,000</code></li>
+<li>Do not use <code>std::vector</code>; the roster owns a raw <code>int</code> array.</li>
+<li>The destructor must release the array, and <code>CopyFrom</code> must not leak the old one.</li>
+<li>Do not declare a copy constructor or copy assignment operator; this problem is about <code>CopyFrom</code> alone.</li>
+</ul></div>
+  <div class="vs" data-vs="47-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Think of <code>CopyFrom</code> as four steps in order: return early if <code>other</code> is <code>*this</code>, <code>delete[]</code> the old array, allocate a new array of <code>other</code>'s size, and copy the ids one at a time. Compare addresses (<code>this == &amp;other</code>) to detect the self-copy.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Roster</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Roster</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">ids_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">]()),</span><span class="w"> </span><span class="n">count_</span><span class="p">(</span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Roster</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">ids_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Set</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">ids_</span><span class="p">[</span><span class="n">index</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">id</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Get</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">ids_</span><span class="p">[</span><span class="n">index</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Count</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">CopyFrom</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Roster</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">ids_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">count_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">ids_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count_</span><span class="p">];</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">ids_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">ids_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">ids_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>The self-copy check comes first because the next line frees the array that <code>other</code> would be read from. After it, the old array is freed (otherwise it leaks), the count is replaced, a fresh array of the right size is allocated, and the values are copied element by element. The <code>()</code> in <code>new int[count]()</code> zero-fills the array, which gives the constructor its "all ids 0" behavior.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="47-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Save and Restore a Buffer</h3>
+    <label class="solved"><input type="checkbox" data-solved="47-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A small editor keeps its working data in a <strong>live</strong> array of ints. At any moment the user can press Save, which stores a snapshot, and later press Restore to bring the live array back to the snapshot. Saving again replaces the older snapshot.</p>
+<p>Write the whole class. The snapshot is a separate array, so edits to the live array after a save must not change it:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Checkpoint</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Checkpoint</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">);</span><span class="w">   </span><span class="c1">// live array of `size` zeros; no snapshot yet</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Checkpoint</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Set</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">);</span><span class="w">  </span><span class="c1">// writes into the live array</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Get</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span><span class="w">        </span><span class="c1">// reads from the live array</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span><span class="w">                </span><span class="c1">// number of ints in each array</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Save</span><span class="p">();</span><span class="w">                     </span><span class="c1">// snapshot the live array, replacing any older snapshot</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="nf">Restore</span><span class="p">();</span><span class="w">                  </span><span class="c1">// copy the snapshot back into the live array</span>
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">live_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">saved_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span><span class="w">           </span><span class="c1">// nullptr until the first Save()</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p><code>Restore</code> returns <code>false</code> and changes nothing when no snapshot has been saved yet. Otherwise it overwrites the live values with the snapshot's values and returns <code>true</code>. The snapshot stays available, so <code>Restore</code> can be called more than once.</p>
+<p>The tests never copy a <code>Checkpoint</code> with <code>=</code> or pass one by value.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>Checkpoint(size)</code>: the number of ints in each array.</li>
+<li><code>Set(index, value)</code> and <code>Get(index)</code>: <code>index</code> is always in <code>[0, size)</code>.</li>
+<li><code>Save()</code> and <code>Restore()</code>: may be called any number of times, in any order.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The class prints nothing itself. The examples print values read back with <code>Get</code> and the result of <code>Restore</code>. The test program also defines a helper <code>Print(c)</code> that writes the live values on one line separated by single spaces.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Checkpoint c(3);
+c.Set(0, 1);
+c.Set(1, 2);
+c.Set(2, 3);
+c.Save();
+c.Set(1, 50);
+Print(c);
+c.Restore();
+Print(c);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>1 50 3
+1 2 3</pre></div></div></div><div class="why"><p>The snapshot holds <code>1 2 3</code>. The edit to index 1 changes only the live array, so the first line shows <code>50</code> there. After <code>Restore</code>, the live values are copied back from the snapshot.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Checkpoint c(2);
+c.Set(0, 4);
+std::cout &lt;&lt; (c.Restore() ? &quot;restored&quot; : &quot;nothing saved&quot;) &lt;&lt; &quot;\n&quot;;
+c.Save();
+c.Set(0, 5);
+c.Save();
+c.Set(0, 6);
+c.Restore();
+Print(c);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>nothing saved
+5 0</pre></div></div></div><div class="why"><p>The first <code>Restore</code> finds no snapshot, so it returns <code>false</code>. The second <code>Save</code> records <code>5 0</code> and replaces the first snapshot (<code>4 0</code>), so the final <code>Restore</code> brings back <code>5 0</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= size &lt;= 1,000</code></li>
+<li>Do not use <code>std::vector</code>; both arrays are raw <code>int</code> arrays allocated with <code>new[]</code>.</li>
+<li>Every array you allocate must be released exactly once: replacing a snapshot must free the old one, and the destructor must free whatever still exists.</li>
+<li><code>Restore</code> must copy values into the live array, not make <code>live_</code> point at the snapshot.</li>
+</ul></div>
+  <div class="vs" data-vs="47-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p><code>Save</code> is a deep copy: free the old snapshot (<code>delete[]</code> on <code>nullptr</code> is harmless), allocate a new array of <code>size_</code> ints, and copy the live values into it. <code>Restore</code> needs no allocation at all, only a loop that copies from <code>saved_</code> back into <code>live_</code>. If you ever write <code>live_ = saved_</code>, both pointers would share one array.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Checkpoint</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Checkpoint</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">live_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">size</span><span class="p">]()),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+
+<span class="w">  </span><span class="o">~</span><span class="n">Checkpoint</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">live_</span><span class="p">;</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">saved_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Set</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">live_</span><span class="p">[</span><span class="n">index</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Get</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">live_</span><span class="p">[</span><span class="n">index</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Save</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">saved_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">saved_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">size_</span><span class="p">];</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">saved_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">live_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">Restore</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">saved_</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">live_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">saved_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">live_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">saved_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p><code>Save</code> makes a deep copy into a freshly allocated array and releases the previous snapshot first, so saving repeatedly does not leak. <code>Restore</code> is also a copy of contents, in the opposite direction, and it reuses the live array that already exists. Assigning <code>live_ = saved_</code> instead would leak the live array and later free the snapshot twice.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="47-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Copy a Grid Level by Level</h3>
+    <label class="solved"><input type="checkbox" data-solved="47-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A spreadsheet-style <code>Table</code> stores its cells in a two-dimensional array on the free store: an outer array of <code>rows_</code> row pointers, and one array of <code>cols_</code> ints for each row. Tables are resized by copying a different table over them, so copying must handle tables of any shape.</p>
+<p>Write the whole class:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Table</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Table</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">rows</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">cols</span><span class="p">);</span><span class="w">                 </span><span class="c1">// rows x cols grid, every cell 0</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Table</span><span class="p">();</span><span class="w">                                  </span><span class="c1">// releases every row and the outer array</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Set</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">row</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">col</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Get</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">row</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">col</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Rows</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Cols</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">CopyFrom</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Table</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">);</span><span class="w">         </span><span class="c1">// deep copy of other into *this</span>
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="n">cells_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">rows_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">cols_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p><code>CopyFrom</code> makes this table the same shape as <code>other</code> with the same cell values, using <strong>no storage shared</strong> with <code>other</code>. The storage this table held before must be fully released, and <code>t.CopyFrom(t)</code> must leave <code>t</code> unchanged.</p>
+<p>A table may have zero rows or zero columns. The tests never copy a <code>Table</code> with <code>=</code> or by passing one by value.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>Table(rows, cols)</code>: both are at least 0.</li>
+<li><code>Set</code> and <code>Get</code>: <code>row</code> and <code>col</code> are always in range.</li>
+<li><code>CopyFrom(other)</code>: <code>other</code> may have a different shape, be empty, or be the object itself.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The class prints nothing itself. The test program defines a helper <code>PrintTable(name, t)</code> that prints <code>name: R x C</code> on one line, then one line per row with the cells separated by single spaces.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Table a(2, 3);
+for (int r = 0; r &lt; 2; r++) {
+  for (int c = 0; c &lt; 3; c++) {
+    a.Set(r, c, r * 3 + c + 1);
+  }
+}
+Table b(1, 1);
+b.CopyFrom(a);
+a.Set(0, 0, 99);
+PrintTable(&quot;a&quot;, a);
+PrintTable(&quot;b&quot;, b);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>a: 2 x 3
+99 2 3
+4 5 6
+b: 2 x 3
+1 2 3
+4 5 6</pre></div></div></div><div class="why"><p><code>b</code> began as a 1 x 1 table, so <code>CopyFrom</code> replaces it with a 2 x 3 grid. The change to <code>a</code>'s corner cell afterwards does not show up in <code>b</code>, which shows that every row was copied rather than shared.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Table big(3, 2);
+Table small(1, 1);
+small.Set(0, 0, 8);
+big.CopyFrom(small);
+big.CopyFrom(big);
+PrintTable(&quot;big&quot;, big);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>big: 1 x 1
+8</pre></div></div></div><div class="why"><p><code>big</code> owned three rows, so all three must be released using its <strong>old</strong> row count before it takes the new shape of 1 x 1. The second call copies <code>big</code> onto itself and must change nothing.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= rows, cols &lt;= 50</code></li>
+<li>Do not use <code>std::vector</code> or <code>std::array</code>; use raw <code>int**</code> storage.</li>
+<li>Every row array and the outer array must each be released exactly once, whether by <code>CopyFrom</code> or by the destructor.</li>
+<li>When <code>rows</code> is 0, the outer array may still be allocated with <code>new int*[0]</code>; the destructor must handle it.</li>
+</ul></div>
+  <div class="vs" data-vs="47-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Free in the order the memory was built, but use the dimensions the table had <strong>before</strong> the copy: <code>delete[]</code> each of the old <code>rows_</code> rows, then the outer array, and only then update <code>rows_</code> and <code>cols_</code> from <code>other</code>. Allocation mirrors that: one <code>new int*[rows_]</code>, then one <code>new int[cols_]</code> per row, then the double loop that copies values. Check for <code>this == &amp;other</code> before freeing anything.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Table</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Table</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">rows</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">cols</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">cells_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="p">[</span><span class="n">rows</span><span class="p">]),</span><span class="w"> </span><span class="n">rows_</span><span class="p">(</span><span class="n">rows</span><span class="p">),</span><span class="w"> </span><span class="n">cols_</span><span class="p">(</span><span class="n">cols</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">rows_</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">cells_</span><span class="p">[</span><span class="n">r</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">cols_</span><span class="p">]();</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="o">~</span><span class="n">Table</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">Release</span><span class="p">();</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Set</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">row</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">col</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">cells_</span><span class="p">[</span><span class="n">row</span><span class="p">][</span><span class="n">col</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Get</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">row</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">col</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">cells_</span><span class="p">[</span><span class="n">row</span><span class="p">][</span><span class="n">col</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Rows</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">rows_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Cols</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">cols_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">CopyFrom</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Table</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">Release</span><span class="p">();</span><span class="w">                       </span><span class="c1">// uses the OLD rows_</span>
+<span class="w">    </span><span class="n">rows_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">rows_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">cols_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">cols_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">cells_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="p">[</span><span class="n">rows_</span><span class="p">];</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">rows_</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">cells_</span><span class="p">[</span><span class="n">r</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">cols_</span><span class="p">];</span>
+<span class="w">      </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">cols_</span><span class="p">;</span><span class="w"> </span><span class="n">c</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">cells_</span><span class="p">[</span><span class="n">r</span><span class="p">][</span><span class="n">c</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">cells_</span><span class="p">[</span><span class="n">r</span><span class="p">][</span><span class="n">c</span><span class="p">];</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Release</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">rows_</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">cells_</span><span class="p">[</span><span class="n">r</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">cells_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">cells_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="n">cells_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">rows_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">cols_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>A deep copy of a two-level structure needs a <code>new</code> at both levels: one for the outer array and one per row. The helper <code>Release</code> frees the rows first and then the outer array, and it runs before <code>rows_</code> changes, which is what makes it free the right number of rows. If the code updated <code>rows_</code> first, then going from 3 rows to 1 would free one row and leak two, and going from 1 row to 3 would read past the end of the old outer array. The self-copy guard has to come before <code>Release</code>, or the source would already be gone.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="47-raii-and-dynamic-memory-in-classes-continued.html"><span>Previous</span><strong>RAII and dynamic memory in classes, continued</strong></a><a class="next" href="49-copy-semantics-continued.html"><span>Next lesson</span><strong>Copy semantics, continued</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/47.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

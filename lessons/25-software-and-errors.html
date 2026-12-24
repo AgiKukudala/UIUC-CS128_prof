@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Software and errors · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="24">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#where-errors-come-from" data-marks=""><span>Where errors come from</span></a></li><li><a href="#defensive-programming" data-marks="q:24.check-first q:24.pre-or-post q:24.cin-garbage c:24.guarded-average"><span>Defensive programming</span></a></li><li><a href="#four-kinds-of-errors" data-marks="q:24.classify-clean-exit"><span>Four kinds of errors</span></a></li><li><a href="#compile-time-errors" data-marks="q:24.case-name q:24.warnings-error"><span>Compile-time errors</span></a></li><li><a href="#link-time-errors" data-marks="q:24.undefined-ref q:24.include-cc"><span>Link-time errors</span></a></li><li><a href="#run-time-errors" data-marks="q:24.div-zero"><span>Run-time errors</span></a></li><li><a href="#logic-errors" data-marks="q:24.precedence-bug q:24.bad-start q:24.int-division c:24.fix-count"><span>Logic errors</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:24.r-kind-pick q:24.r-exit-status q:24.r-signature q:24.r-brace-line q:24.r-local-or-throw"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="24-1"><span>Which Kind of Error?</span></a></li><li><a href="#problem-2" data-pmark="24-2"><span>Parking Fee Repair</span></a></li><li><a href="#problem-3" data-pmark="24-3"><span>Score Intake</span></a></li><li><a href="#problem-4" data-pmark="24-4"><span>ISBN Checker</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 5, lesson 25 of 76</p>
+      <h1>Software and errors</h1>
+      <p class="lede">Programs fail in four distinct ways, at compile time, link time, run time, and in their logic. Learn to recognize each one, fix it, and write code that defends itself.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="where-errors-come-from">Where errors come from</h2>
+<p>Every program you write will contain errors, and the designer of C++ has guessed that avoiding, finding, and correcting them is 95% or more of the effort of serious software development. Getting good at this is not a side skill. It is most of the job.</p>
+<p>Errors do not come from nowhere. The ones you cause yourself fall into a few families, and each family has a different cure:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Source</th>
+<th>The thought behind it</th>
+<th>Defense</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Poor specification</strong></td>
+<td>"What is this supposed to do?"</td>
+<td>Before writing code, write down the inputs, the outputs, and the edge cases (empty, zero, negative, duplicates), each with an example. If you cannot say what the right answer is, you cannot write the code that produces it.</td>
+</tr>
+<tr>
+<td><strong>Incomplete programs</strong></td>
+<td>"I'll finish that part tomorrow."</td>
+<td>Make unfinished code loud. A half-written function that quietly returns <code>0</code> looks finished. One that throws <code>std::logic_error("not implemented")</code> does not.</td>
+</tr>
+<tr>
+<td><strong>Unexpected arguments</strong></td>
+<td>"But <code>sqrt</code> isn't supposed to be called with -1."</td>
+<td>Check the function's preconditions before doing any work.</td>
+</tr>
+<tr>
+<td><strong>Unexpected input</strong></td>
+<td>"But the user was supposed to type a number."</td>
+<td>Validate everything that comes from outside the program.</td>
+</tr>
+<tr>
+<td><strong>Code that does not do what you meant</strong></td>
+<td>"So fix it."</td>
+<td>Test, then debug. This lesson names the kinds of failure; later lessons add the tools.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="defensive-programming">Defensive programming</h2>
+<p><strong>Defensive programming</strong> means writing code that anticipates what can go wrong and guards against it, instead of assuming the best. Two ideas carry most of it.</p>
+<p>A <strong>precondition</strong> is a condition that must be true when a function is called for it to work: <code>total</code> must be positive before you divide by it. A <strong>postcondition</strong> is a guarantee about what the function returns: a percentage must come out between 0 and 100. A defensive function checks its preconditions <em>first</em>, before it does anything else, and may check its postcondition before returning.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">PercentComplete</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">done</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">total</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">done</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">done</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">total</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">   </span><span class="c1">// precondition</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"need total &gt; 0 and 0 &lt;= done &lt;= total"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">percent</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">done</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">percent</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">percent</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">100</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">             </span><span class="c1">// postcondition</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">logic_error</span><span class="p">(</span><span class="s">"percent out of range"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">percent</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">PercentComplete</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">PercentComplete</span><span class="p">(</span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"error: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>37
+error: need total &gt; 0 and 0 &lt;= done &lt;= total</pre></div>
+<p>The first call is fine: 300 / 8 is 37 in integer arithmetic. The second call violates a precondition, so the function throws before dividing, and <code>main</code> decides what to do about it (see the previous lesson for why the function throws instead of printing). The postcondition check can never fire if the preconditions hold; it exists to catch a bug in the function itself, such as a later edit to the formula.</p>
+<p>The second idea is to <strong>validate everything that comes from outside</strong> your code, because you cannot control it. External data arrives through:</p>
+<ul>
+<li>command-line arguments,</li>
+<li>user input at run time,</li>
+<li>the arguments other code passes to your functions,</li>
+<li>data files, and</li>
+<li>configuration.</li>
+</ul>
+<p>Here is a program that treats keyboard input as untrusted:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">age</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="p">.</span><span class="n">fail</span><span class="p">()</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">150</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"error: age must be a whole number from 0 to 150</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"age in ten years: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">10</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-input"><div class="io-label">Input</div><pre>25</pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>age in ten years: 35</pre></div>
+<p>If the user types <code>abc</code>, the read fails and <code>std::cin.fail()</code> is true. If they type <code>200</code>, the range check catches it. Either way the program prints a reasonable message and returns 1, the conventional "something went wrong" status. In this course, a good program produces correct results for all legal inputs, gives a reasonable error message for illegal ones, and is allowed to stop once it finds an error (unless the problem says otherwise). You do not need to defend against broken hardware or a broken operating system.</p>
+<section class="deck" data-deck="24.check-first 24.pre-or-post 24.cin-garbage" aria-label="Check yourself"></section><section class="exercise" id="ex-guarded-average" data-exercise="24.guarded-average" aria-label="Exercise"></section>
+<h2 id="four-kinds-of-errors">Four kinds of errors</h2>
+<p>To fix an error, first work out what kind it is, because the kind tells you where to look. You can tell almost entirely from <em>when</em> it shows up in the journey from source code to a finished run:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> .cc files  --compiler--&gt;  .o files  --linker--&gt;  executable  --run--&gt;  results
+             compile-time              link-time                 run-time and logic</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Found by</th>
+<th>What you see</th>
+<th>Does an executable exist?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Compile-time</strong></td>
+<td>the compiler, one file at a time</td>
+<td>an <code>error:</code> with a file name and line number</td>
+<td>no</td>
+</tr>
+<tr>
+<td><strong>Link-time</strong></td>
+<td>the linker, after every file compiled</td>
+<td>an <code>undefined reference</code> or <code>multiple definition</code> message</td>
+<td>no</td>
+</tr>
+<tr>
+<td><strong>Run-time</strong></td>
+<td>the computer, a library, or your own checks</td>
+<td>a crash, an exception message, or a non-zero exit status</td>
+<td>yes, but it stops early</td>
+</tr>
+<tr>
+<td><strong>Logic</strong></td>
+<td>nobody, unless you test</td>
+<td>wrong output and no complaint at all</td>
+<td>yes, and it runs to the end</td>
+</tr>
+</tbody>
+</table></div>
+<p>The first two are caught before the program ever runs, which makes them the easiest to deal with. Logic errors are the hardest, because nothing tells you they happened.</p>
+<section class="deck" data-deck="24.classify-clean-exit" aria-label="Check yourself"></section>
+<h2 id="compile-time-errors">Compile-time errors</h2>
+<p>The compiler reports two kinds of compile-time error. A <strong>syntax error</strong> breaks the grammar of C++: a missing semicolon, an unmatched bracket, a malformed expression. A <strong>type error</strong> applies an operation to something that does not support it. In this course, using a name that was never declared is also classed as a type error, because the syntax is fine and the compiler simply does not know what the name means.</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">3</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-c<span class="w"> </span>total.cc
+<span class="go">total.cc:4:20: error: expected ';' at end of declaration</span>
+<span class="go">    4 |   int total = 2 + 3</span>
+<span class="go">      |                    ^</span>
+<span class="go">      |                    ;</span></code></pre></div>
+<p>The message gives the file, the line, the column, and often the fix. Type errors read similarly:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">double</span><span class="w"> </span><span class="n">d</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">3.14</span><span class="p">;</span>
+<span class="n">d</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">d</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span><span class="w">       </span><span class="c1">// % is not defined for double</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="go">total.cc:5:9: error: invalid operands to binary expression ('double' and 'int')</span>
+<span class="go">    5 |   d = d % 10;</span>
+<span class="go">      |       ~ ^ ~~</span></code></pre></div>
+<p>Fix compile-time errors with these habits:</p>
+<p><strong>Fix the first error first.</strong> One mistake can confuse the compiler about everything after it, so later errors are often side effects. Fix the first, recompile, and repeat until none remain.</p>
+<p><strong>Look around the reported line, not only at it.</strong> For unterminated strings, unmatched parentheses, and missing closing braces, the compiler cannot tell anything is wrong until it reaches code that no longer makes sense. In this program the missing brace is on line 6, but the compiler complains on line 7:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"positive</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"not positive</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="go">cond.cc:7:3: error: expected expression</span>
+<span class="go">    7 |   else {</span>
+<span class="go">      |   ^</span>
+<span class="go">cond.cc:11:2: error: expected '}'</span>
+<span class="go">   11 | }</span>
+<span class="go">      |  ^</span>
+<span class="go">cond.cc:3:12: note: to match this '{'</span></code></pre></div>
+<p>When an error message makes no sense, run down this checklist around that line. Is every string literal closed with its <code>"</code>? Is every <code>{</code> matched by a <code>}</code> and every <code>(</code> by a <code>)</code>? Is every statement ended with a <code>;</code>? Is every name declared before it is used, spelled and capitalized exactly the same (<code>count</code> is not <code>Count</code>), with the right <code>#include</code>?</p>
+<p><strong>Treat warnings as errors.</strong> A warning is code the compiler accepts but suspects. Compiling with <code>-Wall -Wextra -Werror</code> (as in the command-line lessons) turns each warning into an error so you cannot ignore it. A classic is writing <code>if (x = 5)</code> when you meant <code>==</code>: legal, almost certainly wrong, and flagged by the warning.</p>
+<section class="deck" data-deck="24.case-name 24.warnings-error" aria-label="Check yourself"></section>
+<h2 id="link-time-errors">Link-time errors</h2>
+<p>The compiler checks each source file on its own and assumes that functions you <em>declared</em> exist somewhere. The <strong>linker</strong> later combines the compiled <code>.o</code> files and checks that assumption. There are two failures you will meet.</p>
+<p>An <strong>undefined reference</strong> means a function was declared and called but no definition was ever linked in. The usual cause is leaving a source file out of the compile command. Each of these files compiles on its own; the failure appears only when they are linked:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-c<span class="w"> </span>main.cc<span class="w">        </span><span class="c1"># fine: main.cc only needs the declaration</span>
+<span class="gp">$ </span>clang++<span class="w"> </span>main.o<span class="w"> </span>-o<span class="w"> </span>app<span class="w">                </span><span class="c1"># twice.cc was never compiled</span>
+<span class="go">/usr/bin/ld: main.o: in function `main':</span>
+<span class="go">main.cc:(.text+0x1c): undefined reference to `Twice(int)'</span>
+<span class="go">clang: error: linker command failed with exit code 1 (use -v to see invocation)</span>
+<span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>main.cc<span class="w"> </span>twice.cc<span class="w"> </span>-o<span class="w"> </span>app
+<span class="gp">$ </span>./app
+<span class="go">42</span></code></pre></div>
+<p>The fix is to give the compiler every source file that contains a definition. The same message appears when a function is <em>defined</em> but with a different signature than the declaration. If the header says <code>int Twice(int x);</code> and the source file defines <code>int Twice(double x)</code>, those are two different functions, and the one <code>main</code> calls has no definition. On macOS the wording differs (<code>Undefined symbols for architecture arm64</code>) but the meaning is the same.</p>
+<p>A <strong>multiple definition</strong> error means the same function is defined in more than one place in the program, which breaks C++'s One Definition Rule: every function may be declared many times but defined exactly once. The usual cause in this course is writing <code>#include "twice.cc"</code>, which pastes the definition into a second file:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="go">/usr/bin/ld: twice.o: in function `Twice(int)':</span>
+<span class="go">twice.cc:(.text+0x0): multiple definition of `Twice(int)'; dup.o:dup.cc:(.text+0x0): first defined here</span>
+<span class="go">clang: error: linker command failed with exit code 1 (use -v to see invocation)</span></code></pre></div>
+<p>The fix is to <code>#include</code> headers (which only declare) and compile the <code>.cc</code> files separately. Notice that a function defined twice <em>within one file</em> is caught earlier, as a compile-time error. Only definitions that are spread across files reach the linker.</p>
+<section class="deck" data-deck="24.undefined-ref 24.include-cc" aria-label="Check yourself"></section>
+<h2 id="run-time-errors">Run-time errors</h2>
+<p>A <strong>run-time error</strong> happens after the program has compiled, linked, and started, and then runs into something it cannot continue past. The useful way to organize them is by who noticed.</p>
+<p><strong>Detected by the computer.</strong> Some operations are illegal at the machine level. Integer division by zero is the standard example:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">Ratio</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">numerator</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">denominator</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">numerator</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">denominator</span><span class="p">;</span><span class="w">   </span><span class="c1">// undefined behavior if denominator is 0</span>
+<span class="p">}</span></code></pre></div>
+<p>On many machines the processor traps the division and the operating system kills the program:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>Floating point exception (core dumped)</code></pre></div>
+<p>(The name is historical; the division was an integer one.) Do not rely on this. C++ does not promise that division by zero stops the program. On some processors it silently yields a meaningless number, and the compiler is allowed to assume it never happens. Out-of-range access with <code>v[i]</code> is the same story: it may crash, or it may quietly read garbage. Compiling with <code>-fsanitize=address,undefined</code> makes the program stop at the exact bad line, which is why the course's tools use it.</p>
+<p><strong>Detected by a library.</strong> The standard library checks some conditions and reports them with an exception, as the previous lesson showed. <code>v.at(i)</code> throws <code>std::out_of_range</code>, and <code>std::stoi</code> throws on text with no digits. If you catch the exception, you decide what happens:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">values</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">};</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">values</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"index 3 is out of range</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>index 3 is out of range</pre></div>
+<p>If you do not, the program terminates with a message naming the exception type, and its exit status is non-zero.</p>
+<p><strong>Detected by your own code.</strong> These are the checks you write: an <code>if</code> that returns 1 from <code>main</code> for a local error such as bad keyboard input, or a <code>throw</code> for an error in a function that cannot decide what to do next. This is defensive programming, and it is the only category where you control what the error message says.</p>
+<section class="deck" data-deck="24.div-zero" aria-label="Check yourself"></section>
+<h2 id="logic-errors">Logic errors</h2>
+<p>A <strong>logic error</strong> is a mistake in what you told the program to do. The program compiles, links, and runs to the end; it just does the wrong thing. Neither the compiler nor the run-time system can notice, because from their point of view you asked for exactly this.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">double</span><span class="w"> </span><span class="nf">Average</span><span class="p">(</span><span class="kt">double</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Average</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>8</pre></div>
+<p>The average of 4 and 8 is 6. The output is 8 because <code>/</code> binds tighter than <code>+</code>, so the function computed <code>a + (b / 2)</code>. The fix is parentheses: <code>(a + b) / 2</code>.</p>
+<p>The next one is subtler. It is meant to find the highest of a list of elevations, in metres relative to ground level:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">elevations</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">-20</span><span class="p">,</span><span class="w"> </span><span class="mi">-30</span><span class="p">,</span><span class="w"> </span><span class="mi">-33</span><span class="p">};</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">highest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">e</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">elevations</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">e</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">highest</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">highest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">e</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"highest: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">highest</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>highest: 0</pre></div>
+<p>The right answer is -20. The program starts with <code>highest = 0</code>, which is bigger than every value in this list, so no element ever replaces it. A starting value for a running maximum (or minimum) must come from the data itself: start with the first element, and handle the empty list separately because there is no first element to use.</p>
+<p>Other logic errors you will meet again and again:</p>
+<ul>
+<li>off-by-one errors, such as looping with <code>&lt;=</code> instead of <code>&lt;</code>, or starting at index 1 instead of 0;</li>
+<li>integer division where you wanted a fraction (<code>7 / 2</code> is <code>3</code>, even when stored in a <code>double</code>);</li>
+<li><code>=</code> where you meant <code>==</code>;</li>
+<li>a loop that forgets to handle the last group of items, or a counter that is never reset;</li>
+<li>code that works for typical input and breaks for an empty one, a single element, or all-equal values.</li>
+</ul>
+<p>Logic errors are found by testing, not by reading error messages. The method is the same every time: pick a small input, work out the correct answer by hand <em>first</em>, run the program, and compare. When they differ, print the intermediate values (or step through with the debugger) to find the first place where the program's state is different from what you worked out. Then check the boundary cases: empty, one element, negative numbers, and the largest values the problem allows.</p>
+<section class="deck" data-deck="24.precedence-bug 24.bad-start 24.int-division" aria-label="Check yourself"></section><section class="exercise" id="ex-fix-count" data-exercise="24.fix-count" aria-label="Exercise"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Errors come from unclear specifications, unfinished code, unexpected arguments, unexpected input, and code that does not do what was meant. Each has a defense.</li>
+<li><strong>Defensive programming</strong> checks <strong>preconditions</strong> (what must be true on entry) before doing any work, may check <strong>postconditions</strong> (what the result must satisfy) before returning, and validates all data from outside the program.</li>
+<li><strong>Compile-time</strong> errors are syntax and type errors found by the compiler. Fix the first one first, look near the reported line, and treat warnings as errors.</li>
+<li><strong>Link-time</strong> errors come from the linker. An <strong>undefined reference</strong> means a declared function has no definition linked in (compile every needed <code>.cc</code> file, and match signatures). A <strong>multiple definition</strong> means a function is defined more than once (never <code>#include</code> a <code>.cc</code> file).</li>
+<li><strong>Run-time</strong> errors are detected by the computer, by a library (often by throwing an exception), or by your own checks. Do not rely on the hardware to catch undefined behavior such as division by zero.</li>
+<li><strong>Logic</strong> errors produce wrong results without any complaint. You find them by testing against answers you worked out by hand and by checking boundary cases.</li>
+<li>To classify an error, ask when it appears: no executable means compile or link time; a crash or non-zero exit means run time; clean exit with wrong output means a logic error.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="24.r-kind-pick 24.r-exit-status 24.r-signature 24.r-brace-line 24.r-local-or-throw"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="24-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Which Kind of Error?</h3>
+    <label class="solved"><input type="checkbox" data-solved="24-1"><span>Solved</span></label></header>
+  <div class="prose"><p>Each scenario gives four tiny C++ programs, numbered 1 to 4. The first line of every program is a comment saying what it is supposed to print. Each program goes through the same four steps, in this order:</p>
+<ol>
+<li>Compile the file on its own (<code>clang++ -std=c++20 -c</code>). If that fails, the problem is <strong>compile-time</strong>.</li>
+<li>Link the object file into an executable. If that fails, the problem is <strong>link-time</strong>.</li>
+<li>Run the executable. If it exits with a non-zero status (a crash or an uncaught exception), the problem is <strong>run-time</strong>.</li>
+<li>Compare what it printed with the text in the comment. If they differ, the problem is <strong>logic</strong>.</li>
+</ol>
+<p>If a program passes all four steps, its label is <code>ok</code>. For each program, give the label of the <em>first</em> step that fails.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><p>Four programs per scenario, separated by blank lines. Each program is a complete single source file. Its first line is a comment of the form <code>// program N: should print X</code>, where <code>X</code> is the exact text the program should print (without the final newline).</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Four lines, one per program, in order, each of the form <code>N: label</code>, where <code>label</code> is one of <code>compile-time</code>, <code>link-time</code>, <code>run-time</code>, <code>logic</code>, or <code>ok</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>// program 1: should print 5
+#include &lt;iostream&gt;
+
+int main() {
+  int total = 2 + 3;
+  std::cout &lt;&lt; total &lt;&lt; &quot;\n&quot;
+  return 0;
+}
+
+// program 2: should print 42
+#include &lt;iostream&gt;
+
+int Twice(int x);
+
+int main() {
+  std::cout &lt;&lt; Twice(21) &lt;&lt; &quot;\n&quot;;
+  return 0;
+}
+
+// program 3: should print 3
+#include &lt;iostream&gt;
+#include &lt;vector&gt;
+
+int main() {
+  std::vector&lt;int&gt; values = {1, 2, 3};
+  std::cout &lt;&lt; values.at(3) &lt;&lt; &quot;\n&quot;;
+  return 0;
+}
+
+// program 4: should print 6
+#include &lt;iostream&gt;
+
+double Average(double a, double b) {
+  return a + b / 2;
+}
+
+int main() {
+  std::cout &lt;&lt; Average(4, 8) &lt;&lt; &quot;\n&quot;;
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>1: compile-time
+2: link-time
+3: run-time
+4: logic</pre></div></div></div><div class="why"><p>Program 1 is missing the semicolon after <code>"\n"</code>, so the compiler rejects it. Program 2 compiles, because the declaration of <code>Twice</code> is enough for the compiler, but no definition of <code>Twice</code> exists anywhere, so linking fails. Program 3 builds, but <code>at(3)</code> on a vector of size 3 throws an exception that nothing catches, so the program ends abnormally. Program 4 builds and exits normally, but <code>a + b / 2</code> evaluates to <code>4 + 4</code>, so it prints 8 instead of 6.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>// program 1: should print 9
+#include &lt;iostream&gt;
+
+int Square(int x) { return x * x; }
+int Square(int x) { return x * x; }
+
+int main() {
+  std::cout &lt;&lt; Square(3) &lt;&lt; &quot;\n&quot;;
+  return 0;
+}
+
+// program 2: should print 12
+#include &lt;iostream&gt;
+#include &lt;string&gt;
+
+int main() {
+  int n = std::stoi(&quot;abc&quot;);
+  std::cout &lt;&lt; n &lt;&lt; &quot;\n&quot;;
+  return 0;
+}
+
+// program 3: should print 3.5
+#include &lt;iostream&gt;
+
+int main() {
+  double half = 7 / 2;
+  std::cout &lt;&lt; half &lt;&lt; &quot;\n&quot;;
+  return 0;
+}
+
+// program 4: should print 10
+#include &lt;iostream&gt;
+
+int main() {
+  int sum = 0;
+  for (int i = 1; i &lt;= 4; ++i) {
+    sum += i;
+  }
+  std::cout &lt;&lt; sum &lt;&lt; &quot;\n&quot;;
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>1: compile-time
+2: run-time
+3: logic
+4: ok</pre></div></div></div><div class="why"><p>Program 1 defines <code>Square</code> twice in the same file. That is caught by the compiler as a redefinition, not by the linker, because the linker only sees duplicates that come from different files. Program 2 compiles and links, but <code>std::stoi("abc")</code> throws <code>std::invalid_argument</code>, which is never caught. In program 3, <code>7 / 2</code> is integer division and gives 3 before it is stored in the <code>double</code>, so the program prints <code>3</code>. Program 4 adds 1 + 2 + 3 + 4 and prints 10, which is what it should print.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Each program is a single file; none of them reads input.</li>
+<li>Check the steps in order and stop at the first failure.</li>
+<li>Compile warnings do not count as failures; only a compile that fails does.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Ask three questions in order. Would the compiler reject this file on its own? If not, does everything the file calls actually have a definition? If so, will the program stop with an exception or crash? Only when all three answers are no, compare the printed text with the comment. Remember that a repeated definition inside one file is a compile-time problem.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Apply the four steps to each program. Example 1: program 1 fails step 1 (missing semicolon), program 2 passes step 1 and fails step 2 (declared but never defined), program 3 passes both and fails step 3 (uncaught <code>std::out_of_range</code>), program 4 passes the first three and fails step 4 (wrong precedence gives 8, not 6). Example 2: program 1 fails step 1 (the same function defined twice in one file), program 2 fails step 3 (uncaught <code>std::invalid_argument</code> from <code>std::stoi</code>), program 3 fails step 4 (integer division gives 3, not 3.5), and program 4 passes everything and prints 10.</p>
+<p>The useful habit is to classify by <em>when</em> the problem appears. Errors that stop a program from existing are compile-time or link-time. Errors that stop it after it starts are run-time. Errors that let it finish with a wrong answer are logic errors.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="24-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Parking Fee Repair</h3>
+    <label class="solved"><input type="checkbox" data-solved="24-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A parking garage charges by the hour. The rules are:</p>
+<ul>
+<li>Parking for 15 minutes or less is free.</li>
+<li>Otherwise the fee is $3 for each hour or part of an hour, counted over the <strong>total</strong> time parked (so 16 minutes costs $3, exactly 60 minutes costs $3, and 61 minutes costs $6).</li>
+<li>A negative number of minutes is a mistake in the caller's data and must be reported.</li>
+</ul>
+<p>A first attempt at the function exists. It compiles and runs, but it charges the wrong amount in some cases and it never checks its argument:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">ParkingFee</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">minutes</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">minutes</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">15</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">hours</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">minutes</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">hours</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Write a corrected version with the same signature that follows the rules above and, if <code>minutes</code> is negative, throws <code>std::invalid_argument</code> with the message <code>"minutes cannot be negative"</code>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">ParkingFee</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">minutes</span><span class="p">);</span></code></pre></div></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>minutes</code>: how long the car was parked, in whole minutes.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The fee in dollars, as an <code>int</code>, or an exception for negative input. The examples print the returned fee, or <code>std::invalid_argument: &lt;message&gt;</code> when the call throws.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>ParkingFee(15)
+ParkingFee(60)
+ParkingFee(61)</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0
+3
+6</pre></div></div></div><div class="why"><p>Fifteen minutes is within the free period. Sixty minutes is exactly one hour, so one $3 charge. Sixty-one minutes is one hour and one minute, which counts as two hours. The first attempt would print 3, 6, and 6 here: its <code>&lt; 15</code> test treats exactly 15 minutes as chargeable, and <code>minutes / 60 + 1</code> adds an extra hour whenever the time is an exact multiple of 60.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>ParkingFee(16)
+ParkingFee(0)
+ParkingFee(-5)</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>3
+0
+std::invalid_argument: minutes cannot be negative</pre></div></div></div><div class="why"><p>Sixteen minutes is just over the free period and within the first hour, so it costs $3. Zero minutes is free. A negative duration is invalid input, so the function throws instead of returning a fee. The first attempt would return 0 for -5 and hide the mistake.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>-1,000,000 &lt;= minutes &lt;= 1,000,000</code></li>
+<li>Check for the negative argument first, before computing anything.</li>
+<li>Do not print anything from the function.</li>
+</ul></div>
+  <div class="vs" data-vs="24-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Two boundary conditions are wrong in the first attempt, and both show up at "exactly" values: exactly 15 minutes and exactly 60 minutes. For "hours, rounded up" with integer division, add 59 to the minutes before dividing by 60 (or compute the quotient and add 1 only if there is a remainder).</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">ParkingFee</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">minutes</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">minutes</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"minutes cannot be negative"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">minutes</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">15</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">hours</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">minutes</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">59</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">hours</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The first attempt has three problems. <code>minutes &lt; 15</code> should be <code>minutes &lt;= 15</code>, because exactly 15 minutes is free. <code>minutes / 60 + 1</code> rounds up incorrectly: for 60 minutes it gives 2 hours instead of 1. Integer division truncates, so rounding <em>up</em> needs <code>(minutes + 59) / 60</code>, which gives 1 for 16 through 60, 2 for 61 through 120, and so on. The third problem is the missing precondition check, which lets a negative duration slip through as a free stay. The negative check comes first so a bad argument is reported before any other rule applies.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="24-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Score Intake</h3>
+    <label class="solved"><input type="checkbox" data-solved="24-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A quiz system receives scores as plain text, and the text cannot be trusted. Write a program that reads records from standard input until the input ends. Each record is two whitespace-separated words: an id and a score text.</p>
+<p>A score text is <strong>well formed</strong> if it consists only of the digits <code>0</code> to <code>9</code>. Leading zeros are fine, so <code>007</code> is 7. Anything else (letters, a minus sign, a plus sign, a decimal point) is malformed. A well-formed score is <strong>valid</strong> if its value is between 0 and 100 inclusive. A well-formed score can be enormous, such as <code>99999999999</code>, and that is simply out of range.</p>
+<p>For each record, in input order:</p>
+<ul>
+<li>If the score text is malformed, print <code>bad score for &lt;id&gt;: &lt;score text&gt;</code>.</li>
+<li>If it is well formed but greater than 100, print <code>score out of range for &lt;id&gt;: &lt;score text&gt;</code>.</li>
+<li>Otherwise the record is accepted and nothing is printed for it.</li>
+</ul>
+<p>After all records, print one summary line: <code>accepted &lt;A&gt; of &lt;N&gt; records, total score &lt;T&gt;</code>, where <code>A</code> is the number of accepted records, <code>N</code> is the number of records read, and <code>T</code> is the sum of the accepted scores.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><p>Zero or more records, each an id (no spaces) followed by a score text, separated by whitespace. Records may be on separate lines or share a line. The input always contains an even number of words.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>One line for each rejected record, in input order, followed by the summary line. If there are no records, the output is just <code>accepted 0 of 0 records, total score 0</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>A1 85
+A2 92
+A3 70</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>accepted 3 of 3 records, total score 247</pre></div></div></div><div class="why"><p>All three score texts are made only of digits and are at most 100, so all are accepted. No rejection lines are printed, and the total is 85 + 92 + 70 = 247.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>A1 85
+A2 9x
+A3 140
+A4 -4
+A5 99999999999
+A6 007</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>bad score for A2: 9x
+score out of range for A3: 140
+bad score for A4: -4
+score out of range for A5: 99999999999
+accepted 2 of 6 records, total score 92</pre></div></div></div><div class="why"><p><code>9x</code> and <code>-4</code> contain a character that is not a digit, so they are malformed, even though a lenient conversion function would read the <code>9</code> and <code>-4</code> from them. <code>140</code> and <code>99999999999</code> are well formed but exceed 100. <code>007</code> is well formed and equals 7. Only <code>A1</code> and <code>A6</code> are accepted, so the total is 85 + 7 = 92 out of 6 records.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>At most 1,000 records; each id and score text has at most 20 characters.</li>
+<li>Score texts are non-empty (every word is separated by whitespace).</li>
+<li>The program must never crash, whatever the score text contains, and must end normally with status 0.</li>
+<li>Read the score as text first. Do not read it directly into an <code>int</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="24-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Reading the score straight into an <code>int</code> loses information: you cannot tell <code>9x</code> from <code>9</code>, and a huge number puts the stream in a failed state. Read it into a <code>std::string</code>, check every character yourself, and only then convert it. Conversion with <code>std::stoi</code> can still throw <code>std::out_of_range</code> for a very long digit string, so decide what that situation means and handle it.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">id</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">score_text</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">records</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">accepted</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">score_text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">++</span><span class="n">records</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">bool</span><span class="w"> </span><span class="n">all_digits</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">char</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">score_text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="sc">'0'</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="sc">'9'</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">all_digits</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">all_digits</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"bad score for "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">score_text</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">      </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">score_text</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"score out of range for "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">score_text</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">      </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">score</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">100</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"score out of range for "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">score_text</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">      </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="o">++</span><span class="n">accepted</span><span class="p">;</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">score</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"accepted "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">accepted</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" of "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">records</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" records, total score "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The program reads two words at a time until reading fails at the end of the input. It checks each character before converting anything, which is what separates "malformed" from "valid but too big". Once all characters are digits, <code>std::stoi</code> cannot throw <code>std::invalid_argument</code>, but it can throw <code>std::out_of_range</code> when the number does not even fit in an <code>int</code>; that case is simply another way of being greater than 100, so the handler prints the same out-of-range message and skips the record. The <code>continue</code> statements keep rejected records out of the totals.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="24-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>ISBN Checker</h3>
+    <label class="solved"><input type="checkbox" data-solved="24-4"><span>Solved</span></label></header>
+  <div class="prose"><p>Books carry a 10-character ISBN whose last character is a check value. Write a function that decides whether an ISBN is valid, and that distinguishes two different situations: a string that is not even shaped like an ISBN (a mistake in the caller's data, which must be reported with an exception) and a well-shaped ISBN whose check value is wrong (an ordinary "no" answer, returned as <code>false</code>).</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">bool</span><span class="w"> </span><span class="nf">IsValidIsbn10</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">isbn</span><span class="p">);</span></code></pre></div>
+<p><strong>Shape rules.</strong> A well-shaped ISBN-10 has exactly 10 characters. The first nine must be digits <code>0</code> to <code>9</code>. The tenth must be a digit or the capital letter <code>X</code>, which stands for the value 10. A lowercase <code>x</code>, or an <code>X</code> anywhere but the last position, is not allowed.</p>
+<p><strong>Check rule.</strong> Give each position <code>i</code> (counting from 0) the weight <code>10 - i</code>, so the first character has weight 10 and the last has weight 1. Multiply each character's value by its weight and add everything up. The ISBN is valid exactly when that sum is divisible by 11.</p>
+<p><strong>Errors.</strong> Do all the shape checking as described, and throw <code>std::invalid_argument</code> as soon as you find a problem:</p>
+<ul>
+<li>If the length is not 10: message <code>"ISBN must have 10 characters"</code>. This check comes first.</li>
+<li>Otherwise, for the first offending character, scanning left to right: message <code>"bad character at position &lt;i&gt;"</code>, where <code>&lt;i&gt;</code> is its position counting from 0.</li>
+</ul>
+<p>Return <code>true</code> or <code>false</code> only for well-shaped input.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>isbn</code>: any string, from empty up to 30 characters.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>true</code> if the ISBN is well shaped and its weighted sum is divisible by 11, <code>false</code> if it is well shaped but the sum is not divisible by 11. Otherwise an exception. The examples print <code>true</code> or <code>false</code>, or <code>std::invalid_argument: &lt;message&gt;</code> when the call throws.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>IsValidIsbn10(&quot;0306406152&quot;)
+IsValidIsbn10(&quot;0306406153&quot;)
+IsValidIsbn10(&quot;030640615X&quot;)</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>true
+false
+false</pre></div></div></div><div class="why"><p>For <code>0306406152</code> the weighted sum is 0<em>10 + 3</em>9 + 0<em>8 + 6</em>7 + 4<em>6 + 0</em>5 + 6<em>4 + 1</em>3 + 5<em>2 + 2</em>1 = 132, which is 11 * 12, so it is valid. Changing the last digit to 3 raises the sum to 133, which leaves a remainder of 1. Ending in <code>X</code> is allowed in the last position and counts as 10, giving a sum of 140, which leaves a remainder of 8. All three strings are well shaped, so none of them throws.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>IsValidIsbn10(&quot;080442957X&quot;)
+IsValidIsbn10(&quot;03064O6152&quot;)
+IsValidIsbn10(&quot;12345&quot;)
+IsValidIsbn10(&quot;X306406152&quot;)</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>true
+std::invalid_argument: bad character at position 5
+std::invalid_argument: ISBN must have 10 characters
+std::invalid_argument: bad character at position 0</pre></div></div></div><div class="why"><p><code>080442957X</code> has a weighted sum of 209, which is 11 * 19, so it is valid and shows the <code>X</code> working as 10. The second string has the letter <code>O</code> (not the digit zero) at position 5. The third is too short, which is reported before any characters are examined. The fourth has an <code>X</code> in the first position, where only digits are allowed.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>isbn</code> has at most 30 characters and may be empty.</li>
+<li>Report the length problem first, then the first bad character from the left.</li>
+<li>A well-shaped input never throws, and an ill-shaped input never returns.</li>
+<li>Use only <code>std::invalid_argument</code> for shape errors.</li>
+</ul></div>
+  <div class="vs" data-vs="24-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Treat the two kinds of failure separately. Shape problems are the caller's mistake, so they throw; a wrong check value is just a legitimate answer, so it returns <code>false</code>. Handle the length check first. In the loop, decide each character's value and throw at the first bad one; only after the loop ends should you look at the sum. The weight for position <code>i</code> is <code>10 - i</code>, and <code>X</code> is only legal when <code>i</code> is 9. <code>std::to_string(i)</code> builds the position text for the message.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">IsValidIsbn10</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">isbn</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">isbn</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">10</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"ISBN must have 10 characters"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">sum</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">isbn</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">char</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">isbn</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="sc">'0'</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="sc">'9'</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="sc">'0'</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="sc">'X'</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">9</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"bad character at position "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">i</span><span class="p">));</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">sum</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="p">(</span><span class="mi">10</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">i</span><span class="p">))</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">sum</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">11</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The length check is a precondition, so it runs first. The loop validates and accumulates in the same pass: because it scans left to right and throws immediately, the reported position is always the first bad character, and the sum is never used for malformed input. The <code>else if</code> branch accepts <code>X</code> only when <code>i == 9</code>, so an <code>X</code> anywhere else falls into the final <code>else</code> and is reported as a bad character. The last line is the postcondition-style answer for well-shaped input: remainders other than 0 return <code>false</code> rather than throwing, because a failed checksum is a legitimate outcome and not a misuse of the function. A common logic error here is using weights <code>i + 1</code> or weights 9 down to 0, which gives the wrong sum for every input.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="24-exceptions.html"><span>Previous</span><strong>Exceptions</strong></a><a class="next" href="26-pointers.html"><span>Next lesson</span><strong>Pointers</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/24.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

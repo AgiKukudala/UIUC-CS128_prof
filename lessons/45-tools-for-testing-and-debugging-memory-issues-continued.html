@@ -1,0 +1,736 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Tools for testing and debugging memory issues, continued · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="54">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#what-asan-does-not-see" data-marks=""><span>What ASan does not see</span></a></li><li><a href="#undefinedbehaviorsanitizer" data-marks="q:54.ubsan-keeps-going q:54.ubsan-sees-which q:54.no-recover c:54.saturating-add"><span>UndefinedBehaviorSanitizer</span></a></li><li><a href="#finding-leaks" data-marks="q:54.direct-indirect q:54.trace-is-allocation c:54.destroy-nested"><span>Finding leaks</span></a></li><li><a href="#valgrind" data-marks="q:54.valgrind-build"><span>Valgrind</span></a></li><li><a href="#reading-valgrinds-report" data-marks="q:54.read-valgrind q:54.lost-category"><span>Reading Valgrind's report</span></a></li><li><a href="#choosing-a-tool" data-marks="q:54.uninit-tool"><span>Choosing a tool</span></a></li><li><a href="#pairing-every-new-with-a-delete" data-marks="q:54.release-before-overwrite q:54.silencing"><span>Pairing every new with a delete</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:54.r-which-input-leaks q:54.r-index-from-valgrind q:54.r-shift-tool q:54.r-advanced-pointer q:54.r-mac-leaks"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="54-1"><span>Midpoint Without Overflow</span></a></li><li><a href="#problem-2" data-pmark="54-2"><span>Median on the Early Exit</span></a></li><li><a href="#problem-3" data-pmark="54-3"><span>The Row Left Behind</span></a></li><li><a href="#problem-4" data-pmark="54-4"><span>What Is Still Allocated?</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 9, lesson 45 of 76</p>
+      <h1>Tools for testing and debugging memory issues, continued</h1>
+      <p class="lede">Catch undefined behavior with UBSan, find leaks with ASan's leak checker and Valgrind, read Valgrind's report, and choose the right memory tool for each kind of bug.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="what-asan-does-not-see">What ASan does not see</h2>
+<p>AddressSanitizer checks every memory access and stops at the first illegal one. Two kinds of bugs slip past it. Some undefined behavior is not a memory access at all: adding 1 to the largest <code>int</code>, shifting by too many bits, dividing by zero. And a <strong>memory leak</strong> is not an access either. The program does nothing illegal while it runs; it just never gives a block back.</p>
+<p>This lesson adds three more tools to the kit. <strong>UndefinedBehaviorSanitizer</strong> catches the non-memory kinds of undefined behavior. <strong>Leak checking</strong> finds blocks that are still allocated when the program exits. <strong>Valgrind</strong> is a separate tool that does the work of several sanitizers without recompiling your program. You also learn how to choose among them.</p>
+<h2 id="undefinedbehaviorsanitizer">UndefinedBehaviorSanitizer</h2>
+<p><strong>UndefinedBehaviorSanitizer</strong>, or <strong>UBSan</strong>, is another compiler feature. You turn it on with <code>-fsanitize=undefined</code>, and the compiler adds checks for operations that the language says have no defined result. The ones you are most likely to hit:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Mistake</th>
+<th>What UBSan prints</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Signed integer overflow</td>
+<td><code>signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'</code></td>
+</tr>
+<tr>
+<td>Reading or writing through a null pointer</td>
+<td><code>load of null pointer of type 'int'</code></td>
+</tr>
+<tr>
+<td>Index past the end of an array whose size the compiler knows</td>
+<td><code>index 4 out of bounds for type 'int[4]'</code></td>
+</tr>
+<tr>
+<td>Shift by too many bits</td>
+<td><code>shift exponent 40 is too large for 32-bit type 'int'</code></td>
+</tr>
+<tr>
+<td>Division by zero</td>
+<td><code>division by zero</code></td>
+</tr>
+<tr>
+<td>Reaching the end of a non-<code>void</code> function without returning</td>
+<td><code>execution reached the end of a non-void function</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>A UBSan report is a single line, <code>file:line:column: runtime error: message</code>, and unlike ASan it <strong>keeps running</strong> by default. That makes it easy to miss in a program that prints a lot, so read the whole terminal output. Add <code>-fno-sanitize-recover=undefined</code> to make the first report stop the program with a nonzero exit status.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;climits&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">big</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">INT_MAX</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">big</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>ub_ovf.cc:6:18: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'</code></pre></div>
+<p>The report points at line 6, column 18, which is the <code>+</code>. Without the sanitizer this program usually prints a large negative number, but the language does not promise that, and an optimizing compiler may do something else entirely.</p>
+<p>A null dereference shows both tools working together. Compile with both sanitizers by listing them with a comma:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-g<span class="w"> </span>-fsanitize<span class="o">=</span>address,undefined<span class="w"> </span>-fno-omit-frame-pointer<span class="w"> </span>main.cc<span class="w"> </span>-o<span class="w"> </span>main</code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>ub_null.cc:5:16: runtime error: load of null pointer of type 'int'
+AddressSanitizer:DEADLYSIGNAL
+==81381==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000 (pc 0x000104b48998 ...)
+==81381==The signal is caused by a READ memory access.
+==81381==Hint: address points to the zero page.
+    #0 0x000104b48998 in main ub_null.cc:5</code></pre></div>
+<p>UBSan names the exact expression first. Then the program really does crash, and ASan reports the segmentation fault. "Unknown address 0x000000000000" and "zero page" are how you recognize a null pointer.</p>
+<p>UBSan and ASan overlap but do not replace each other. <code>grid[4]</code> on a stack array <code>int grid[4]</code> is flagged by UBSan, because the array's size is visible to the compiler. <code>scores[5]</code> on a <code>new int[5]</code> accessed through an <code>int*</code> is not, because the compiler cannot see the block's size. ASan knows the size, since it hands out the block, so it catches that one.</p>
+<section class="deck" data-deck="54.ubsan-keeps-going 54.ubsan-sees-which 54.no-recover" aria-label="Check yourself"></section><section class="exercise" id="ex-saturating-add" data-exercise="54.saturating-add" aria-label="Exercise"></section>
+<h2 id="finding-leaks">Finding leaks</h2>
+<p>A <strong>leak</strong>, in the language of the tools, is a block that is still allocated when the program exits and that nothing points to any more. The first clause of the contract (return what you borrow) is the one that is broken.</p>
+<p>On Linux, ASan includes a leak checker called <strong>LeakSanitizer</strong>. It needs no extra flag: build with <code>-fsanitize=address</code>, run the program, and when the program exits normally the leak report appears after its output. Here is a grid whose cleanup frees only the outer array:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="n">grid</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="p">[</span><span class="mi">3</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">r</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">grid</span><span class="p">[</span><span class="n">r</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">4</span><span class="p">]();</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">grid</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==4903==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 48 byte(s) in 3 object(s) allocated from:
+    #0 0x4f1c3d in operator new[](unsigned long)
+    #1 0x5026a1 in main leak.cc:4
+
+SUMMARY: AddressSanitizer: 48 byte(s) leaked in 3 allocation(s).</code></pre></div>
+<p>Read the numbers. Three objects of 16 bytes each is three <code>new int[4]</code>, the rows. The trace says they were allocated by <code>main</code> at line 4, which is the line inside the loop. The report tells you <strong>where the leaked block was allocated, not where the missing <code>delete</code> should go</strong>. To find that, ask who owned the block last. The rows were owned by the outer array, so whatever frees the outer array has to free the rows first.</p>
+<p>If the whole grid had been abandoned, with no <code>delete[]</code> at all, the report would list two kinds of leak:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>Direct leak of 24 byte(s) in 1 object(s) allocated from:
+    #0 0x4f1c3d in operator new[](unsigned long)
+    #1 0x5026a1 in main leak.cc:2
+
+Indirect leak of 48 byte(s) in 3 object(s) allocated from:
+    #0 0x4f1c3d in operator new[](unsigned long)
+    #1 0x5026a1 in main leak.cc:4
+
+SUMMARY: AddressSanitizer: 72 byte(s) leaked in 4 allocation(s).</code></pre></div>
+<p>A <strong>direct leak</strong> is a lost block that no other lost block points to. An <strong>indirect leak</strong> is lost only because the block that pointed to it was lost: the rows are reachable from the lost outer array, but the outer array is itself unreachable. Fix direct leaks first. Freeing a direct leak properly, with its own cleanup, usually removes its indirect leaks too.</p>
+<div class="admonition note">
+<p class="admonition-title">No leak checking on some platforms</p>
+<p>On some systems, including Apple-silicon Macs, <code>-fsanitize=address</code> runs but refuses to look for leaks: setting <code>ASAN_OPTIONS=detect_leaks=1</code> prints <code>detect_leaks is not supported on this platform</code>. On a Mac you can run <code>leaks --atExit -- ./main</code> instead, or use a Linux machine.</p>
+</div>
+<p>The usual causes of leaks are worth knowing, because each one suggests where to look:</p>
+<ul>
+<li><strong>A <code>delete[]</code> that was never written.</strong> Easy to find: the trace names the <code>new</code>.</li>
+<li><strong>A pointer overwritten while it still owned a block.</strong> <code>buf = new int[n];</code> run twice in a row leaks the first block.</li>
+<li><strong>An early <code>return</code> between a <code>new</code> and its <code>delete</code>.</strong> The normal path is correct; the exit you forgot is not.</li>
+<li><strong>Partial cleanup of a nested structure.</strong> Freeing the outer array and not the rows, as above, or stopping a loop one row early.</li>
+</ul>
+<section class="deck" data-deck="54.direct-indirect 54.trace-is-allocation" aria-label="Check yourself"></section><section class="exercise" id="ex-destroy-nested" data-exercise="54.destroy-nested" aria-label="Exercise"></section>
+<h2 id="valgrind">Valgrind</h2>
+<p><strong>Valgrind</strong> is a different kind of tool. You do not recompile with a special flag. Valgrind runs your finished program on a simulated processor and checks every memory operation at the machine-code level. Its default tool, <strong>Memcheck</strong>, reports invalid reads and writes, bad frees, uses of uninitialized values, and leaks.</p>
+<p>You still want line numbers, so compile with debugging information. The course uses <code>-gdwarf-4</code> instead of plain <code>-g</code>: recent versions of clang produce a newer debug-information format by default, and some Valgrind versions cannot read it. Then run the program under Valgrind with two options:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-gdwarf-4<span class="w"> </span>main.cc<span class="w"> </span>-o<span class="w"> </span>main
+<span class="gp">$ </span>valgrind<span class="w"> </span>--leak-check<span class="o">=</span>full<span class="w"> </span>--track-origins<span class="o">=</span>yes<span class="w"> </span>./main</code></pre></div>
+<ul>
+<li><code>--leak-check=full</code> lists every leaked block with the stack trace that allocated it. Without it you get only a count.</li>
+<li><code>--track-origins=yes</code> makes the report for an uninitialized value say where the value came from.</li>
+</ul>
+<p>Do not run Valgrind on a program built with <code>-fsanitize=address</code>; the two tools interfere. Valgrind makes your program run ten to fifty times slower. It is available on Linux; it does not run on Apple-silicon Macs.</p>
+<section class="deck" data-deck="54.valgrind-build" aria-label="Check yourself"></section>
+<h2 id="reading-valgrinds-report">Reading Valgrind's report</h2>
+<p>Every line of Valgrind's output starts with <code>==process-id==</code>. An <strong>error record</strong> has a headline, then the stack of the bad action (<code>at</code> is the innermost frame, <code>by</code> the callers), then a description of the address relative to a block, then the stacks for that block. Addresses, process ids, and the library line numbers in <code>vg_replace_malloc.c</code> differ from machine to machine; the lines to read are the ones with your file names. Here is the off-by-one loop from the last lesson:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==4821== Invalid write of size 4
+==4821==    at 0x109243: main (over.cc:6)
+==4821==  Address 0x4dd5054 is 0 bytes after a block of size 20 alloc'd
+==4821==    at 0x484A2F3: operator new[](unsigned long) (vg_replace_malloc.c:640)
+==4821==    by 0x10919E: main (over.cc:4)</code></pre></div>
+<p>It carries the same information as ASan's report: a write of 4 bytes by line 6, landing exactly after a 20-byte block that line 4 allocated. A use after free looks similar, but the address line says the block was freed and adds a third stack:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==4830== Invalid read of size 4
+==4830==    at 0x1091E5: main (uaf.cc:6)
+==4830==  Address 0x4dd5040 is 0 bytes inside a block of size 4 free'd
+==4830==    at 0x484B8E4: operator delete(void*, unsigned long) (vg_replace_malloc.c:...)
+==4830==    by 0x1091DC: main (uaf.cc:5)
+==4830==  Block was alloc'd at
+==4830==    at 0x4849013: operator new(unsigned long) (vg_replace_malloc.c:...)
+==4830==    by 0x1091C2: main (uaf.cc:4)</code></pre></div>
+<p>The headlines you will see:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Headline</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Invalid read of size N</code> / <code>Invalid write of size N</code></td>
+<td>An access outside any live block. The <code>Address</code> line says whether it was after a block (overflow) or inside a freed block (use after free).</td>
+</tr>
+<tr>
+<td><code>Invalid free() / delete / delete[] / realloc()</code></td>
+<td>A double free, or a free of an address that is not a block.</td>
+</tr>
+<tr>
+<td><code>Mismatched free() / delete / delete []</code></td>
+<td>The block came from <code>new[]</code> and was released with <code>delete</code>, or the reverse.</td>
+</tr>
+<tr>
+<td><code>Conditional jump or move depends on uninitialised value(s)</code></td>
+<td>An uninitialized value was used in a decision. With <code>--track-origins=yes</code>, a following line says <code>Uninitialised value was created by a heap allocation</code> and shows where.</td>
+</tr>
+</tbody>
+</table></div>
+<p>At exit, Valgrind prints a heap summary and, with <code>--leak-check=full</code>, one record for every leak. Here is the grid that was abandoned completely:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==5120== HEAP SUMMARY:
+==5120==     in use at exit: 72 bytes in 4 blocks
+==5120==
+==5120== 72 (24 direct, 48 indirect) bytes in 1 blocks are definitely lost in loss record 2 of 2
+==5120==    at 0x484A2F3: operator new[](unsigned long) (vg_replace_malloc.c:640)
+==5120==    by 0x10919E: main (leak.cc:2)
+==5120==
+==5120== LEAK SUMMARY:
+==5120==    definitely lost: 24 bytes in 1 blocks
+==5120==    indirectly lost: 48 bytes in 3 blocks
+==5120==      possibly lost: 0 bytes in 0 blocks
+==5120==    still reachable: 0 bytes in 0 blocks
+==5120==         suppressed: 0 bytes in 0 blocks</code></pre></div>
+<p>The four categories in the <code>LEAK SUMMARY</code> are the vocabulary of leak hunting:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Category</th>
+<th>Meaning</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>definitely lost</strong></td>
+<td>No pointer to the block exists anywhere.</td>
+<td>A real leak. Fix first.</td>
+</tr>
+<tr>
+<td><strong>indirectly lost</strong></td>
+<td>Reachable only from a definitely lost block (the rows of the lost grid).</td>
+<td>Goes away when you free the owner properly.</td>
+</tr>
+<tr>
+<td><strong>possibly lost</strong></td>
+<td>Only a pointer into the middle of the block exists, for example a pointer that was advanced past the start.</td>
+<td>Usually a bug as well.</td>
+</tr>
+<tr>
+<td><strong>still reachable</strong></td>
+<td>A pointer still exists at exit (for instance, in a global variable), but the block was never freed.</td>
+<td>Usually harmless, but untidy.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The record <code>72 (24 direct, 48 indirect) bytes in 1 blocks</code> matches LeakSanitizer's picture: one direct block of 24 bytes and three indirect blocks of 16. The totals can include a block or two from the C++ runtime on your machine.</p>
+<section class="deck" data-deck="54.read-valgrind 54.lost-category" aria-label="Check yourself"></section>
+<h2 id="choosing-a-tool">Choosing a tool</h2>
+<p>No tool finds everything, so match the tool to the bug:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Problem</th>
+<th>ASan</th>
+<th>UBSan</th>
+<th>Valgrind</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Out of bounds on the free store</td>
+<td>Yes</td>
+<td>No</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Out of bounds on a stack array</td>
+<td>Yes</td>
+<td>Yes, if the size is visible</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Use after free</td>
+<td>Yes</td>
+<td>No</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Double free, bad free</td>
+<td>Yes</td>
+<td>No</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>new[]</code> released with <code>delete</code></td>
+<td>Yes (default on Linux)</td>
+<td>No</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Signed overflow, bad shift, division by zero</td>
+<td>No</td>
+<td>Yes</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Use of an uninitialized value</td>
+<td>No</td>
+<td>No</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Leaks</td>
+<td>Yes, on Linux</td>
+<td>No</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Needs recompiling</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>No (but add <code>-gdwarf-4</code>)</td>
+</tr>
+<tr>
+<td>Slowdown</td>
+<td>About 2x</td>
+<td>Small</td>
+<td>10x to 50x</td>
+</tr>
+</tbody>
+</table></div>
+<p>A good default routine:</p>
+<ol>
+<li>Build everything with <code>-g -fsanitize=address,undefined</code> and run your tests.</li>
+<li>Fix the <strong>first</strong> report only, rebuild, and run again. Later reports may be consequences of the first.</li>
+<li>When the run is clean, look at the leak report at exit. Fix direct leaks before indirect ones.</li>
+<li>If you suspect an uninitialized value, or ASan is not available, run the plain build under Valgrind.</li>
+</ol>
+<section class="deck" data-deck="54.uninit-tool" aria-label="Check yourself"></section>
+<h2 id="pairing-every-new-with-a-delete">Pairing every new with a delete</h2>
+<p>Tools find leaks after you write them. A few habits stop you writing them:</p>
+<ul>
+<li><strong>Write the <code>delete</code> when you write the <code>new</code>.</strong> If a function allocates a scratch buffer, put the matching <code>delete[]</code> in the same function right away, then fill in the code between.</li>
+<li><strong>Check every exit.</strong> An early <code>return</code> between the <code>new</code> and the <code>delete</code> skips the cleanup. Either do the early checks before you allocate, or release before returning:</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// Leaks on the early return.</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">FirstBelow</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">limit</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">copy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">n</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">copy</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">copy</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">limit</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="n">copy</span><span class="p">[</span><span class="n">i</span><span class="p">];</span><span class="w">        </span><span class="c1">// copy is never freed on this path</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">copy</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// One exit, one delete[].</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">FirstBelow</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">limit</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">copy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">n</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">copy</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">answer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">copy</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">limit</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">answer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">copy</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">      </span><span class="k">break</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">copy</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">answer</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<ul>
+<li><strong>Release before you overwrite.</strong> Before <code>buf = new int[n];</code>, free the block <code>buf</code> currently points to. <code>delete[] nullptr</code> is safe, so initialize pointers to <code>nullptr</code>.</li>
+<li><strong>Free nested structures inside out.</strong> The loop that frees the rows must match the loop that allocated them, and the outer array goes last.</li>
+<li><strong>Verify, do not assume.</strong> A clean run under the sanitizers, with tests that exercise every path including the early exits, is the evidence that every <code>new</code> has its <code>delete</code>.</li>
+</ul>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: fixing the report by silencing it</p>
+<p>Setting <code>ASAN_OPTIONS=detect_leaks=0</code>, deleting a failing test, or enlarging an array until the overflow lands inside it makes the report go away and leaves the bug in place. The fix has to change the mistake the report describes.</p>
+</div>
+<section class="deck" data-deck="54.release-before-overwrite 54.silencing" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li><strong>UBSan</strong> (<code>-fsanitize=undefined</code>) catches undefined behavior that is not a memory access: signed overflow, bad shifts, division by zero, null dereference, and out-of-range indexes on arrays whose size the compiler knows. It prints <code>file:line:column: runtime error: ...</code> and keeps going unless you add <code>-fno-sanitize-recover=undefined</code>.</li>
+<li>Combine tools with <code>-fsanitize=address,undefined</code>.</li>
+<li>A <strong>leak</strong> is a block still allocated at exit with no pointer to it. ASan's leak checker reports <strong>direct</strong> and <strong>indirect</strong> leaks with the stack trace of the allocation, which shows where the block came from, not where the <code>delete</code> is missing.</li>
+<li><strong>Valgrind</strong> (Memcheck) checks an ordinary build. Compile with <code>-gdwarf-4</code> and run <code>valgrind --leak-check=full --track-origins=yes ./main</code>.</li>
+<li>A Valgrind error record has a headline, the stack of the bad action, an <code>Address</code> line relative to a block, and the stacks of the free and allocation.</li>
+<li>Leak categories: <strong>definitely lost</strong> (fix first), <strong>indirectly lost</strong> (follows from its owner), <strong>possibly lost</strong>, and <strong>still reachable</strong>.</li>
+<li>Match the tool to the bug: ASan for free store and stack memory errors, UBSan for undefined arithmetic and null, Valgrind for uninitialized values and for builds you cannot recompile.</li>
+<li>Write each <code>delete</code> with its <code>new</code>, check every exit path, release before overwriting, and free nested structures inside out. Then confirm with a clean sanitizer run.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="54.r-which-input-leaks 54.r-index-from-valgrind 54.r-shift-tool 54.r-advanced-pointer 54.r-mac-leaks"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="54-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Midpoint Without Overflow</h3>
+    <label class="solved"><input type="checkbox" data-solved="54-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A search routine repeatedly narrows a range <code>[low, high]</code> of non-negative positions and needs the middle of the range. It computes the midpoint as <code>(low + high) / 2</code>. On small ranges this works, but on a very large range the test program is stopped by UndefinedBehaviorSanitizer:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> 1  #include &lt;iostream&gt;
+ 2
+ 3  int Midpoint(int low, int high) {
+ 4    return (low + high) / 2;
+ 5  }
+ 6
+ 7  int main() {
+ 8    std::cout &lt;&lt; Midpoint(1500000000, 2100000000) &lt;&lt; "\n";
+ 9    return 0;
+10  }</code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>midpoint.cc:4:15: runtime error: signed integer overflow: 1500000000 + 2100000000 cannot be represented in type 'int'</code></pre></div>
+<p>Write a correct <code>Midpoint</code> that returns the midpoint rounded down, for every valid pair of arguments, without any signed overflow.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">Midpoint</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">low</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">high</span><span class="p">);</span></code></pre></div></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>low</code>, <code>high</code>: the ends of the range, with <code>0 &lt;= low &lt;= high &lt;= 2147483647</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return the integer <code>(low + high) / 2</code> rounded down, computed without forming a value that does not fit in an <code>int</code>. The examples print the returned value.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int mid = Midpoint(1500000000, 2100000000);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>1800000000</pre></div></div></div><div class="why"><p>The true sum is 3,600,000,000, which does not fit in an <code>int</code>, but the midpoint, 1,800,000,000, does. A correct function never computes the sum.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int mid = Midpoint(3, 4);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>3</pre></div></div></div><div class="why"><p>The exact midpoint of 3 and 4 is 3.5, and rounding down gives 3. The function must round down, not up.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= low &lt;= high &lt;= 2147483647</code>.</li>
+<li>No intermediate value may overflow <code>int</code>. The program is run with UndefinedBehaviorSanitizer.</li>
+<li>Do not use <code>long long</code>, floating point, or any library function.</li>
+</ul></div>
+  <div class="vs" data-vs="54-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The report says the addition overflowed. The difference <code>high - low</code> cannot overflow when both values are non-negative and <code>low &lt;= high</code>, so build the answer from that: start at <code>low</code> and move half of the distance toward <code>high</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">Midpoint</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">low</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">high</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">low</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="p">(</span><span class="n">high</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">low</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Because <code>0 &lt;= low &lt;= high</code>, the subtraction <code>high - low</code> is between 0 and <code>high</code>, so it fits. Half of it is smaller still, and adding it to <code>low</code> gives a value no larger than <code>high</code>, so the addition fits as well. For <code>low = 3</code> and <code>high = 4</code>, <code>high - low</code> is 1, half of 1 rounds down to 0, and the result is 3. UBSan's report named the exact expression, <code>1500000000 + 2100000000</code>, which is how you know the sum, not the division, is the problem.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="54-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Median on the Early Exit</h3>
+    <label class="solved"><input type="checkbox" data-solved="54-2"><span>Solved</span></label></header>
+  <div class="prose"><p><code>MedianOrNegativeOne</code> takes an array of readings and returns the median, with a safety rule: if any reading is zero or negative, the data is invalid and the function returns -1 instead.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">MedianOrNegativeOne</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">);</span></code></pre></div>
+<p>To find the median it makes a scratch copy of the array, sorts the copy, and returns the element at index <code>n / 2</code> (for an even <code>n</code> this is the upper of the two middle values). The original array must not be changed.</p>
+<p>The test program below prints the right answers, but LeakSanitizer reports a leak when it runs on the invalid input:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> 1  #include &lt;iostream&gt;
+ 2
+ 3  int MedianOrNegativeOne(const int* values, int n) {
+ 4    int* sorted = new int[n];
+ 5    for (int i = 0; i &lt; n; ++i) {
+ 6      if (values[i] &lt;= 0) {
+ 7        return -1;
+ 8      }
+ 9      sorted[i] = values[i];
+10    }
+11    for (int i = 1; i &lt; n; ++i) {
+12      int key = sorted[i];
+13      int j = i - 1;
+14      while (j &gt;= 0 &amp;&amp; sorted[j] &gt; key) {
+15        sorted[j + 1] = sorted[j];
+16        --j;
+17      }
+18      sorted[j + 1] = key;
+19    }
+20    int middle = sorted[n / 2];
+21    delete[] sorted;
+22    return middle;
+23  }
+24
+25  int main() {
+26    int values[4] = {5, 3, -2, 8};
+27    std::cout &lt;&lt; MedianOrNegativeOne(values, 4) &lt;&lt; "\n";
+28    return 0;
+29  }</code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>-1
+
+==5231==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 16 byte(s) in 1 object(s) allocated from:
+    #0 0x4f1c3d in operator new[](unsigned long)
+    #1 0x5026a1 in MedianOrNegativeOne(int const*, int) median.cc:4
+    #2 0x502790 in main median.cc:27
+
+SUMMARY: AddressSanitizer: 16 byte(s) leaked in 1 allocation(s).</code></pre></div>
+<p>Write a version with the same behavior that does not leak on any path.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>values</code>: a pointer to <code>n</code> ints. The function must not modify them.</li>
+<li><code>n</code>: the number of readings, at least 1.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return the median as described above, or -1 if any reading is <code>&lt;= 0</code>. The examples print the returned value after <code>median =</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int values[4] = {8, 2, 6, 4};
+int result = MedianOrNegativeOne(values, 4);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>median = 6</pre></div></div></div><div class="why"><p>Sorted, the readings are 2, 4, 6, 8. Index <code>n / 2 = 2</code> holds 6.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int values[4] = {5, 3, -2, 8};
+int result = MedianOrNegativeOne(values, 4);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>median = -1</pre></div></div></div><div class="why"><p>The third reading is negative, so the data is invalid and the function returns -1. This is the path that leaked in the original version: the function had already allocated <code>sorted</code> when it returned.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= n &lt;= 1000</code>.</li>
+<li><code>-1,000,000 &lt;= values[i] &lt;= 1,000,000</code>.</li>
+<li>Do not use <code>std::sort</code>, <code>std::vector</code>, or any other container. Use a free store array for the scratch copy.</li>
+<li>Every block the function allocates must be released on every path. The program is checked for leaks.</li>
+</ul></div>
+  <div class="vs" data-vs="54-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The report points at line 4, where the block was allocated, not at line 7, where the block is abandoned. Ask which <code>return</code> happens between the <code>new[]</code> and the <code>delete[]</code>. You can validate the readings before you allocate, or release the scratch array before that <code>return</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">MedianOrNegativeOne</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">sorted</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">n</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">sorted</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">sorted</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">j</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">j</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">sorted</span><span class="p">[</span><span class="n">j</span><span class="p">]</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">key</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">sorted</span><span class="p">[</span><span class="n">j</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">sorted</span><span class="p">[</span><span class="n">j</span><span class="p">];</span>
+<span class="w">      </span><span class="o">--</span><span class="n">j</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">sorted</span><span class="p">[</span><span class="n">j</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">key</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">middle</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">sorted</span><span class="p">[</span><span class="n">n</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="p">];</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">sorted</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">middle</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>This version checks every reading before it allocates anything, so the early <code>return -1</code> has nothing to clean up. After the allocation there is only one path, and it ends with <code>delete[]</code>. The alternative, adding <code>delete[] sorted;</code> just before <code>return -1;</code> in the original loop, is also correct but easier to forget the next time someone adds another early exit.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="54-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>The Row Left Behind</h3>
+    <label class="solved"><input type="checkbox" data-solved="54-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A table of readings is stored as an array of row pointers. <code>MakeTable</code> builds a zero-filled table, and <code>ReleaseTable</code> is supposed to return every block of it to the free store and report how many blocks it released. The count is the number of <code>delete[]</code> operations it performed.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="nf">MakeTable</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">rows</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">cols</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">ReleaseTable</span><span class="p">(</span><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="n">table</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">rows</span><span class="p">);</span></code></pre></div>
+<p><code>MakeTable</code> is correct. <code>ReleaseTable</code> leaks. Valgrind's report for the test program below shows what is left behind:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> 1  int** MakeTable(int rows, int cols) {
+ 2    int** table = new int*[rows];
+ 3    for (int r = 0; r &lt; rows; ++r) {
+ 4      table[r] = new int[cols]();
+ 5    }
+ 6    return table;
+ 7  }
+ 8
+ 9  int ReleaseTable(int** table, int rows) {
+10    int released = 0;
+11    for (int r = 0; r &lt; rows - 1; ++r) {
+12      delete[] table[r];
+13      ++released;
+14    }
+15    delete[] table;
+16    return released + 1;
+17  }
+18
+19  int main() {
+20    int** table = MakeTable(3, 4);
+21    ReleaseTable(table, 3);
+22    return 0;
+23  }</code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>==5340== HEAP SUMMARY:
+==5340==     in use at exit: 16 bytes in 1 blocks
+==5340==
+==5340== 16 bytes in 1 blocks are definitely lost in loss record 1 of 1
+==5340==    at 0x484A2F3: operator new[](unsigned long) (vg_replace_malloc.c:640)
+==5340==    by 0x109285: MakeTable(int, int) (table.cc:4)
+==5340==    by 0x1092F0: main (table.cc:20)
+==5340==
+==5340== LEAK SUMMARY:
+==5340==    definitely lost: 16 bytes in 1 blocks
+==5340==    indirectly lost: 0 bytes in 0 blocks
+==5340==      possibly lost: 0 bytes in 0 blocks
+==5340==    still reachable: 0 bytes in 0 blocks
+==5340==         suppressed: 0 bytes in 0 blocks</code></pre></div>
+<p>Work out from the report which block was lost, and write a correct <code>ReleaseTable</code>. Your answer must include <code>MakeTable</code> unchanged.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>rows</code>, <code>cols</code>: the dimensions of the table passed to <code>MakeTable</code>.</li>
+<li><code>table</code>, <code>rows</code> (for <code>ReleaseTable</code>): a table returned by <code>MakeTable</code> and its number of rows.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>MakeTable</code> returns the table. <code>ReleaseTable</code> returns the number of blocks it released, which is <code>rows + 1</code> for a correct version. The examples write one cell, print it as <code>last cell = ...</code>, call <code>ReleaseTable</code>, and print <code>released N blocks</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int** table = MakeTable(3, 4);
+table[2][3] = 9;
+int released = ReleaseTable(table, 3);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>last cell = 9
+released 4 blocks</pre></div></div></div><div class="why"><p>A 3-row table is four blocks: three rows and the outer array. All four are released, in that order of kind: rows first, then the outer array. The last row, the one the original code skipped, is the one written to here.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int** table = MakeTable(1, 1);
+table[0][0] = 5;
+int released = ReleaseTable(table, 1);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>last cell = 5
+released 2 blocks</pre></div></div></div><div class="why"><p>With a single row, the original loop <code>r &lt; rows - 1</code> runs zero times, so the only row leaked. A correct version releases the row and the outer array: two blocks.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= rows &lt;= 100</code> and <code>1 &lt;= cols &lt;= 100</code>.</li>
+<li>Use <code>new[]</code> and <code>delete[]</code>. Do not use <code>std::vector</code>.</li>
+<li>Every block that <code>MakeTable</code> allocates must be released by <code>ReleaseTable</code>, once. The program is checked for leaks and memory errors.</li>
+</ul></div>
+  <div class="vs" data-vs="54-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The report says one block of 16 bytes was lost, and that it came from the line inside <code>MakeTable</code>'s loop. A row is 4 ints, so one row was never released. Which iteration of the release loop never runs, and why?</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="nf">MakeTable</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">rows</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">cols</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="n">table</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="p">[</span><span class="n">rows</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">rows</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">r</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">table</span><span class="p">[</span><span class="n">r</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">cols</span><span class="p">]();</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">table</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">ReleaseTable</span><span class="p">(</span><span class="kt">int</span><span class="o">**</span><span class="w"> </span><span class="n">table</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">rows</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">released</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">rows</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">r</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">table</span><span class="p">[</span><span class="n">r</span><span class="p">];</span>
+<span class="w">    </span><span class="o">++</span><span class="n">released</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">table</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">released</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The report shows one definitely lost block of 16 bytes, which is exactly one row (<code>new int[4]</code>). The allocation trace names the line inside the allocation loop, so a row was lost, and only one of them. The bound <code>r &lt; rows - 1</code> stops the release loop one row early and skips the last row. The matching loops must run over the same range: <code>r &lt; rows</code> in both. The released count is <code>rows</code> row blocks plus one for the outer array.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="54-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>What Is Still Allocated?</h3>
+    <label class="solved"><input type="checkbox" data-solved="54-4"><span>Solved</span></label></header>
+  <div class="prose"><p>Each example is a small program that leaks on purpose. Before it exits, it calls <code>Report()</code>, which prints how many free store blocks are still allocated and how many bytes they hold, counting only blocks allocated after <code>Start()</code>. A leak checker would list exactly those blocks.</p>
+<p>Assume a 64-bit machine where an <code>int</code> is 4 bytes and a pointer is 8 bytes. A block's size is the number of bytes that was requested: <code>new int[3]</code> is 12 bytes and <code>new int*[2]</code> is 16 bytes. Work out what <code>Report()</code> prints.</p>
+<p>Every program begins with <code>#include "harness.h"</code>, which supplies <code>Start()</code> and <code>Report()</code>. The harness replaces <code>operator new</code> and <code>operator delete</code> so that it can count blocks:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstdlib&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;new&gt;</span>
+
+<span class="k">namespace</span><span class="w"> </span><span class="nn">harness</span><span class="w"> </span><span class="p">{</span>
+<span class="kt">int</span><span class="w"> </span><span class="n">live_blocks</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="kt">long</span><span class="w"> </span><span class="n">live_bytes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="kt">int</span><span class="w"> </span><span class="n">base_blocks</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="kt">long</span><span class="w"> </span><span class="n">base_bytes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span><span class="w">  </span><span class="c1">// namespace harness</span>
+
+<span class="kt">void</span><span class="o">*</span><span class="w"> </span><span class="k">operator</span><span class="w"> </span><span class="k">new</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">void</span><span class="o">*</span><span class="w"> </span><span class="n">raw</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">malloc</span><span class="p">(</span><span class="n">size</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">16</span><span class="p">);</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">raw</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">bad_alloc</span><span class="p">();</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">*</span><span class="k">static_cast</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="o">*&gt;</span><span class="p">(</span><span class="n">raw</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">size</span><span class="p">;</span>
+<span class="w">  </span><span class="o">++</span><span class="n">harness</span><span class="o">::</span><span class="n">live_blocks</span><span class="p">;</span>
+<span class="w">  </span><span class="n">harness</span><span class="o">::</span><span class="n">live_bytes</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">long</span><span class="o">&gt;</span><span class="p">(</span><span class="n">size</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">char</span><span class="o">*&gt;</span><span class="p">(</span><span class="n">raw</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">16</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="k">operator</span><span class="w"> </span><span class="k">delete</span><span class="p">(</span><span class="kt">void</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">p</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="o">*</span><span class="w"> </span><span class="n">raw</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">char</span><span class="o">*&gt;</span><span class="p">(</span><span class="n">p</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">16</span><span class="p">;</span>
+<span class="w">  </span><span class="o">--</span><span class="n">harness</span><span class="o">::</span><span class="n">live_blocks</span><span class="p">;</span>
+<span class="w">  </span><span class="n">harness</span><span class="o">::</span><span class="n">live_bytes</span><span class="w"> </span><span class="o">-=</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">long</span><span class="o">&gt;</span><span class="p">(</span><span class="o">*</span><span class="k">static_cast</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="o">*&gt;</span><span class="p">(</span><span class="n">raw</span><span class="p">));</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">free</span><span class="p">(</span><span class="n">raw</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="n">Start</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">harness</span><span class="o">::</span><span class="n">base_blocks</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">harness</span><span class="o">::</span><span class="n">live_blocks</span><span class="p">;</span>
+<span class="w">  </span><span class="n">harness</span><span class="o">::</span><span class="n">base_bytes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">harness</span><span class="o">::</span><span class="n">live_bytes</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="n">Report</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">blocks</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">harness</span><span class="o">::</span><span class="n">live_blocks</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">harness</span><span class="o">::</span><span class="n">base_blocks</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">long</span><span class="w"> </span><span class="n">bytes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">harness</span><span class="o">::</span><span class="n">live_bytes</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">harness</span><span class="o">::</span><span class="n">base_bytes</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"blocks still allocated: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">blocks</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"bytes still allocated: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">bytes</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><p>A C++ program that includes <code>harness.h</code>, calls <code>Start()</code>, allocates and releases memory, and calls <code>Report()</code> before returning from <code>main</code>. The program has no undefined behavior.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Two lines:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>blocks still allocated: &lt;number of blocks&gt;
+bytes still allocated: &lt;total bytes&gt;</code></pre></div></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>#include &quot;harness.h&quot;
+
+int* Make(int n) {
+  return new int[n];
+}
+
+int main() {
+  Start();
+  int* a = Make(4);
+  int* b = Make(2);
+  a = b;
+  int** rows = new int*[2];
+  rows[0] = Make(3);
+  rows[1] = Make(3);
+  delete[] rows;
+  delete[] a;
+  Report();
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>blocks still allocated: 3
+bytes still allocated: 40</pre></div></div></div><div class="why"><p>Six blocks are allocated: 16 bytes (<code>Make(4)</code>), 8 bytes (<code>Make(2)</code>), the 16-byte outer array, and two 12-byte rows. After <code>a = b</code>, nothing points to the 16-byte block, so it can never be freed. <code>delete[] rows</code> releases the outer array but not the two rows it pointed to. <code>delete[] a</code> releases the 8-byte block (<code>a</code> and <code>b</code> are the same block, freed once). The survivors are the lost 16-byte block and the two 12-byte rows: 3 blocks, 40 bytes.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>#include &quot;harness.h&quot;
+
+int** MakeGrid(int rows, int cols) {
+  int** grid = new int*[rows];
+  for (int r = 0; r &lt; rows; ++r) {
+    grid[r] = new int[cols];
+  }
+  return grid;
+}
+
+void FreeGrid(int** grid, int rows) {
+  for (int r = 0; r &lt; rows; ++r) {
+    delete[] grid[r];
+  }
+  delete[] grid;
+}
+
+int main() {
+  Start();
+  int** keep = MakeGrid(2, 3);
+  int** lose = MakeGrid(3, 4);
+  int** half = MakeGrid(2, 2);
+  FreeGrid(keep, 2);
+  lose = nullptr;
+  delete[] half;
+  Report();
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>blocks still allocated: 6
+bytes still allocated: 88</pre></div></div></div><div class="why"><p><code>keep</code> is freed completely. <code>lose</code> is a grid with a 24-byte outer array and three 16-byte rows (72 bytes in 4 blocks); setting the only pointer to <code>nullptr</code> abandons all of it. <code>half</code> has a 16-byte outer array, which <code>delete[] half</code> releases, and two 8-byte rows, which stay allocated (16 bytes in 2 blocks). That makes 4 + 2 = 6 blocks and 72 + 16 = 88 bytes.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Sizes are the requested sizes. Ignore any rounding the system's allocator does internally.</li>
+<li>Count a block as still allocated if it was allocated after <code>Start()</code> and has not been passed to <code>delete</code> or <code>delete[]</code> by the time <code>Report()</code> runs.</li>
+<li>Assume 8-byte pointers and 4-byte <code>int</code>s. No program deletes a block twice or uses a block after releasing it.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Make a table with one row per <code>new</code>: what was requested, and what ended its life (a <code>delete</code>, or nothing). A block is leaked when no <code>delete</code> ever reaches it. Do not count blocks that were freed, and watch for pointers that are reassigned or whose outer array is freed before the things it pointed to.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Example 1 needs a ledger of six allocations. <code>Make(4)</code> is 16 bytes and is lost when <code>a</code> is reassigned. <code>Make(2)</code> is 8 bytes and is freed through <code>delete[] a</code>, since <code>a</code> and <code>b</code> now hold the same address. <code>new int*[2]</code> is 16 bytes and is freed by <code>delete[] rows</code>. The two <code>Make(3)</code> rows are 12 bytes each and are never freed, because freeing the outer array does not free what it points to. Survivors: 16 + 12 + 12 = 40 bytes in 3 blocks.</p>
+<p>Example 2 is the same bookkeeping with <code>MakeGrid</code>. For <code>keep</code>: 1 outer block and 2 rows, all freed. For <code>lose</code>: 1 outer block of 24 bytes and 3 rows of 16 bytes, none freed (72 bytes, 4 blocks). For <code>half</code>: outer block of 16 bytes freed, 2 rows of 8 bytes not freed (16 bytes, 2 blocks). Total survivors: 6 blocks, 88 bytes.</p>
+<p>A leak checker would label these survivors. In Example 2, Valgrind would call the outer array of <code>lose</code> and the two rows of <code>half</code> <strong>definitely lost</strong>, since nothing points to them (24 + 16 = 40 bytes in 3 blocks), and the three rows of <code>lose</code> <strong>indirectly lost</strong>, because they were reachable only through the lost outer array (48 bytes in 3 blocks). LeakSanitizer would call those same blocks direct and indirect leaks. The two categories add up to the 88 bytes counted here.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="44-tools-for-testing-and-debugging-memory-issues.html"><span>Previous</span><strong>Tools for testing and debugging memory issues</strong></a><a class="next" href="46-raii-and-dynamic-memory-in-classes.html"><span>Next lesson</span><strong>RAII and dynamic memory in classes</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/54.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

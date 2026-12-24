@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Exceptions · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="23">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-exceptions" data-marks=""><span>Why exceptions</span></a></li><li><a href="#throwing-an-exception" data-marks="q:23.which-type c:23.seat-price"><span>Throwing an exception</span></a></li><li><a href="#catching-an-exception" data-marks="q:23.skip-rest q:23.try-scope q:23.message-call"><span>Catching an exception</span></a></li><li><a href="#stack-unwinding" data-marks="q:23.unwind-trace"><span>Stack unwinding</span></a></li><li><a href="#several-handlers" data-marks="q:23.first-match q:23.order-handlers"><span>Several handlers</span></a></li><li><a href="#rethrowing-and-adding-context" data-marks="q:23.bare-rethrow"><span>Rethrowing and adding context</span></a></li><li><a href="#exceptions-from-library-functions" data-marks="q:23.stoi-partial q:23.at-vs-index c:23.safe-get"><span>Exceptions from library functions</span></a></li><li><a href="#when-not-to-use-exceptions" data-marks="q:23.local-check"><span>When not to use exceptions</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:23.r-loop-placement q:23.r-self-catch q:23.r-base-catch q:23.r-wrong-handler q:23.r-try-inside"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="23-1"><span>Withdraw With Checks</span></a></li><li><a href="#problem-2" data-pmark="23-2"><span>Sum the Readable Numbers</span></a></li><li><a href="#problem-3" data-pmark="23-3"><span>Diagnose the Lookup</span></a></li><li><a href="#problem-4" data-pmark="23-4"><span>Port List Parser</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 5, lesson 24 of 76</p>
+      <h1>Exceptions</h1>
+      <p class="lede">Exceptions let a function report an error it cannot handle, so the code that called it can decide what to do. Covers throw, try and catch, stack unwinding, and rethrowing.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-exceptions">Why exceptions</h2>
+<p>Suppose you write a function that computes a speed from a distance and a time:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">double</span><span class="w"> </span><span class="nf">Speed</span><span class="p">(</span><span class="kt">double</span><span class="w"> </span><span class="n">distance</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">hours</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">distance</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">hours</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>What should it do when <code>hours</code> is zero or negative? You have a few options, and none of them is good enough.</p>
+<p><strong>Return the answer anyway.</strong> The caller gets garbage and may never notice. Worse, some bad inputs produce plausible answers:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">double</span><span class="w"> </span><span class="nf">Speed</span><span class="p">(</span><span class="kt">double</span><span class="w"> </span><span class="n">distance</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">hours</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">distance</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">hours</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Speed</span><span class="p">(</span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Speed</span><span class="p">(</span><span class="mi">-100</span><span class="p">,</span><span class="w"> </span><span class="mi">-2</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>50
+50</pre></div>
+<p>Two negative inputs multiply out to a positive speed, so the caller cannot detect the mistake by looking at the result.</p>
+<p><strong>Return a special value</strong> such as <code>-1</code>. The caller has to remember to check it, and nothing forces them to. If they forget, <code>-1</code> flows into the next calculation as if it were real data. A special value also cannot say <em>what</em> went wrong.</p>
+<p><strong>Handle it inside the function</strong>, by printing a message or ending the program. But the function does not know what its caller wants. A game might want to ask the player again, a batch job might want to skip the record, and a test might want to confirm that the error happens. The function was written once and is used in many places.</p>
+<p>This is the real difficulty. The code that <strong>detects</strong> a problem (the function) and the code that knows <strong>what to do</strong> about it (the caller) are different pieces of code, written by different people at different times. Think of the authors of <code>std::vector</code>: they can detect an out-of-range index, but they cannot know what your program should do about it. You know what to do, but you cannot detect the problem, because the check lives inside their code.</p>
+<p>C++ separates the two jobs:</p>
+<ul>
+<li><strong>Error reporting</strong> is the act of announcing that something went wrong. The function that notices the problem does it.</li>
+<li><strong>Error handling</strong> is deciding the response: recover, retry, use a default, or stop. The code that has enough context does it.</li>
+</ul>
+<p><strong>Exceptions</strong> are the language feature that connects them. The function reports by <em>throwing</em> an exception object, and some caller up the chain handles it by <em>catching</em> it. Exceptions work for almost any kind of error, and they cannot be ignored by accident: an exception nobody handles terminates the program.</p>
+<p>Exceptions are for <strong>non-local</strong> errors, where the code that detects the problem is not the code that can fix it. A <strong>local</strong> error, such as a user typing a negative number that your <code>main</code> is checking right there, needs only an <code>if</code>.</p>
+<h2 id="throwing-an-exception">Throwing an exception</h2>
+<p>To report an error, use a <code>throw</code> statement with an <strong>exception object</strong>. The standard library supplies ready-made exception types in the <code>&lt;stdexcept&gt;</code> header. Each is created with a message string:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">double</span><span class="w"> </span><span class="nf">Speed</span><span class="p">(</span><span class="kt">double</span><span class="w"> </span><span class="n">distance</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">hours</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">distance</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">hours</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"distance must be &gt;= 0 and hours &gt; 0"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">distance</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">hours</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Choose the type that describes the problem:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Use it when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>std::invalid_argument</code></td>
+<td>an argument has a value the function cannot accept</td>
+</tr>
+<tr>
+<td><code>std::out_of_range</code></td>
+<td>an index or value falls outside the allowed range</td>
+</tr>
+<tr>
+<td><code>std::runtime_error</code></td>
+<td>something fails while the program runs and the cause is not a bad argument (for example, not enough funds)</td>
+</tr>
+<tr>
+<td><code>std::logic_error</code></td>
+<td>the code's own logic has been violated</td>
+</tr>
+</tbody>
+</table></div>
+<p>When a <code>throw</code> executes, the function stops on the spot. The statements after it do not run and no value is returned. Control goes to whichever caller is prepared to handle the exception, which is the topic of the next section. Because the check comes first in <code>Speed</code>, the division never happens for bad input.</p>
+<section class="deck" data-deck="23.which-type" aria-label="Check yourself"></section><section class="exercise" id="ex-seat-price" data-exercise="23.seat-price" aria-label="Exercise"></section>
+<h2 id="catching-an-exception">Catching an exception</h2>
+<p>To handle an exception, wrap the code that might throw in a <strong>try block</strong> and follow it with a <strong>catch block</strong> (also called a handler) that names the type to catch:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">double</span><span class="w"> </span><span class="nf">Speed</span><span class="p">(</span><span class="kt">double</span><span class="w"> </span><span class="n">distance</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">hours</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">distance</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">hours</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"distance must be &gt;= 0 and hours &gt; 0"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">distance</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">hours</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"before</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">double</span><span class="w"> </span><span class="n">speed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Speed</span><span class="p">(</span><span class="mi">-100</span><span class="p">,</span><span class="w"> </span><span class="mi">-2</span><span class="p">);</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"speed: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">speed</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"caught: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"after</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>before
+caught: distance must be &gt;= 0 and hours &gt; 0
+after</pre></div>
+<p>The program prints <code>before</code> and calls <code>Speed</code>, which throws. The rest of the try block is skipped, which is why <code>speed:</code> never appears. Control jumps to the catch block, which prints the message, and then the program continues with the first statement after the whole try-catch.</p>
+<p>Read the catch line like a parameter list. <code>std::invalid_argument</code> is the type of exception this handler accepts. The name <code>e</code> refers to the exception object that was thrown, and <code>e.what()</code> returns the message the thrower supplied. Always write the type as <code>const std::invalid_argument&amp;</code>: the <code>&amp;</code> means <code>e</code> is the thrown object itself rather than a copy, and <code>const</code> promises you will only read it. (References are covered properly in a later lesson; for now treat this as the standard spelling.) If you do not need the object, leave out its name: <code>catch (const std::invalid_argument&amp;)</code>.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: a variable declared inside try is gone afterwards</p>
+<p>A try block is a scope, like any other braces. If you declare <code>double speed</code> inside it, you cannot use <code>speed</code> after the closing brace. Declare the variable before the <code>try</code>, give it a safe starting value, and assign to it inside:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">double</span><span class="w"> </span><span class="n">speed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span>
+<span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">speed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Speed</span><span class="p">(</span><span class="n">distance</span><span class="p">,</span><span class="w"> </span><span class="n">hours</span><span class="p">);</span>
+<span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">speed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span><span class="w">   </span><span class="c1">// the handler decides: fall back to zero</span>
+<span class="p">}</span>
+<span class="c1">// speed is usable here</span></code></pre></div>
+</div>
+<p>The handler is where <em>you</em> make the decision. This one uses a default value. Another program might ask the user again or give up. The thrower never had to know.</p>
+<div class="admonition tip">
+<p class="admonition-title">Where do error messages go?</p>
+<p>Real programs print diagnostics to <code>std::cerr</code>, the error stream, so they do not mix with normal output. The examples here use <code>std::cout</code> so that the output is visible next to each program.</p>
+</div>
+<section class="deck" data-deck="23.skip-rest 23.try-scope 23.message-call" aria-label="Check yourself"></section>
+<h2 id="stack-unwinding">Stack unwinding</h2>
+<p>The function that throws is often not the one the try block calls directly. Consider a chain: <code>main</code> calls <code>Middle</code>, which calls <code>Inner</code>, which throws.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Inner</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Inner start</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"negative"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Inner end</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Middle</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Middle start</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Inner</span><span class="p">(</span><span class="n">n</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Middle end</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Middle</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+<span class="w">    </span><span class="n">Middle</span><span class="p">(</span><span class="mi">-1</span><span class="p">);</span>
+<span class="w">    </span><span class="n">Middle</span><span class="p">(</span><span class="mi">2</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"caught: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"done</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Middle start
+Inner start
+Inner end
+Middle end
+Middle start
+Inner start
+caught: negative
+done</pre></div>
+<p>The first call, <code>Middle(1)</code>, runs normally. In the second call, <code>Inner</code> throws, so <code>Inner end</code> and <code>Middle end</code> never print. <code>Middle(2)</code> is never called at all, because the throw jumped out of the whole try block.</p>
+<p><code>Middle</code> has no try block, so it cannot handle the exception. The runtime therefore abandons <code>Middle</code> too and moves on to <code>main</code>, where the try block has a matching handler. This process is called <strong>stack unwinding</strong>: the runtime leaves functions one at a time, innermost first, and destroys their local variables as it goes, until it finds a handler that matches.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>main     try { Middle(-1); }  catch (out_of_range)   &lt;- handler found: control resumes here
+Middle   Inner(n);                                   &lt;- no handler: leave this function
+Inner    throw std::out_of_range(...)                &lt;- thrown here</code></pre></div>
+<p>Only handlers that are <strong>active on the current call path</strong> are considered. A try block in some unrelated function does not matter.</p>
+<p>If unwinding reaches the top of <code>main</code> without finding a matching handler, the program terminates. The failure is not silent, which is the point:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">values</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">values</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">   </span><span class="c1">// out_of_range, and nobody catches it</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>terminate called after throwing an instance of 'std::out_of_range'
+  what():  vector::_M_range_check: __n (which is 3) &gt;= this-&gt;size() (which is 3)
+Aborted (core dumped)</code></pre></div>
+<p>The exact wording of that message depends on your compiler and operating system. What does not vary: the program ends abnormally and reports a non-zero exit status.</p>
+<section class="deck" data-deck="23.unwind-trace" aria-label="Check yourself"></section>
+<h2 id="several-handlers">Several handlers</h2>
+<p>One try block can have several catch blocks. The runtime checks them from top to bottom and runs the <strong>first</strong> one that matches. Only one handler runs.</p>
+<p>What counts as a match? The standard exception types form a family tree, and a handler for a type also catches everything below it in the tree.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>std::exception
+  std::logic_error
+    std::invalid_argument
+    std::out_of_range
+  std::runtime_error</code></pre></div>
+<p><code>std::exception</code> is the base of all of them, and <code>what()</code> is defined there, which is why every standard exception has it. A handler for <code>std::logic_error</code> catches both <code>std::invalid_argument</code> and <code>std::out_of_range</code>, because each of those <em>is a</em> <code>std::logic_error</code>. This makes order matter: put the specific handlers first and the general ones last.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Fail</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">code</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">code</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"bad argument"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">code</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">2</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"bad index"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">code</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"disk full"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">code</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">code</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">code</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">Fail</span><span class="p">(</span><span class="n">code</span><span class="p">);</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">code</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": ok</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">code</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": invalid_argument ("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">logic_error</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">code</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": other logic_error ("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">exception</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">code</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": exception ("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>0: ok
+1: invalid_argument (bad argument)
+2: other logic_error (bad index)
+3: exception (disk full)</pre></div>
+<p>Code 1 matches the first handler. Code 2 is an <code>out_of_range</code>, which is not an <code>invalid_argument</code> but is a <code>logic_error</code>, so it reaches the second handler. Code 3 is a <code>runtime_error</code>, which is neither, so only the <code>std::exception</code> handler catches it. If you swapped the first two handlers, code 1 would be caught by the <code>logic_error</code> handler and the specific one would never run. Clang warns about this ("will be caught by earlier handler").</p>
+<p>Writing <code>catch (const std::exception&amp; e)</code> is the usual way to say "any standard exception, and I want its message". There is also a handler that catches literally anything, including non-standard exceptions: <code>catch (...)</code>. It cannot tell you what was thrown, so use it sparingly, and it must come last.</p>
+<section class="deck" data-deck="23.first-match 23.order-handlers" aria-label="Check yourself"></section>
+<h2 id="rethrowing-and-adding-context">Rethrowing and adding context</h2>
+<p>When a handler runs, ask: <em>do I have enough information here to decide how to respond?</em></p>
+<p>If yes, handle it. If not, you have two ways to pass the problem on. The simplest is to not catch it at all and let it unwind further. If you want to do something first, such as logging, catch it and then use a bare <code>throw;</code> to rethrow the <strong>same</strong> exception. You can also throw a <strong>different</strong> exception from a handler to add context.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Step</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">2</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"n too big"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Process</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Step</span><span class="p">(</span><span class="n">n</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Process: step failed ("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"), passing it on</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">throw</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Wrap</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Process</span><span class="p">(</span><span class="n">n</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="s">"while wrapping "</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">": "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">());</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Wrap</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+<span class="w">    </span><span class="n">Wrap</span><span class="p">(</span><span class="mi">5</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"main: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Process: step failed (n too big), passing it on
+main: while wrapping 5: n too big</pre></div>
+<p><code>Wrap(1)</code> succeeds and prints nothing. For <code>Wrap(5)</code>, <code>Step</code> throws, <code>Process</code> prints and then rethrows with <code>throw;</code>, and <code>Wrap</code> catches that same exception and throws a new one whose message names the value that failed. <code>main</code> finally handles it. (<code>std::to_string</code> converts a number to a <code>std::string</code>.)</p>
+<p>Notice that <code>Process</code> did not recover from anything; it only added a log line. That is a good use of rethrow. A handler that catches an exception and does nothing, <code>catch (...) {}</code>, is a bug magnet: it throws away the only evidence that something went wrong.</p>
+<section class="deck" data-deck="23.bare-rethrow" aria-label="Check yourself"></section>
+<h2 id="exceptions-from-library-functions">Exceptions from library functions</h2>
+<p>The standard library reports errors by throwing, too. Two you will use constantly:</p>
+<ul>
+<li><code>std::vector::at(i)</code> throws <code>std::out_of_range</code> if <code>i</code> is not a valid index. Plain <code>v[i]</code> does no check at all; an invalid index there is undefined behavior, not an exception.</li>
+<li><code>std::stoi(text)</code> converts a <code>std::string</code> to an <code>int</code>. It throws <code>std::invalid_argument</code> if there are no digits to convert and <code>std::out_of_range</code> if the value does not fit in an <code>int</code>.</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">scores</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">90</span><span class="p">,</span><span class="w"> </span><span class="mi">85</span><span class="p">,</span><span class="w"> </span><span class="mi">77</span><span class="p">};</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">scores</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">scores</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"no such index</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">words</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="s">"42"</span><span class="p">,</span><span class="w"> </span><span class="s">"-7"</span><span class="p">,</span><span class="w"> </span><span class="s">"abc"</span><span class="p">,</span><span class="w"> </span><span class="s">"99999999999"</span><span class="p">,</span><span class="w"> </span><span class="s">"12abc"</span><span class="p">};</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">word</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">words</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">word</span><span class="p">);</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">word</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" -&gt; "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">word</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" -&gt; not a number</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">word</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" -&gt; too large for int</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>85
+no such index
+42 -&gt; 42
+-7 -&gt; -7
+abc -&gt; not a number
+99999999999 -&gt; too large for int
+12abc -&gt; 12</pre></div>
+<p>Notice the try block <em>inside</em> the loop. A bad word is handled and the loop moves on to the next one. Had the try block surrounded the loop, the first bad word would have ended it.</p>
+<p>Also notice the last line. <code>std::stoi</code> converts as many characters as it can from the front of the string and silently ignores the rest, so <code>"12abc"</code> gives <code>12</code>. If your program must reject such input, you have to check the characters yourself before or after converting.</p>
+<section class="deck" data-deck="23.stoi-partial 23.at-vs-index" aria-label="Check yourself"></section><section class="exercise" id="ex-safe-get" data-exercise="23.safe-get" aria-label="Exercise"></section>
+<h2 id="when-not-to-use-exceptions">When not to use exceptions</h2>
+<p>Exceptions separate reporting from handling. If one function does both, the exception is pointless:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">double</span><span class="w"> </span><span class="nf">Speed</span><span class="p">(</span><span class="kt">double</span><span class="w"> </span><span class="n">distance</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">hours</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">speed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">hours</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"hours must be positive"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">speed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">distance</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">hours</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">speed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span><span class="w">   </span><span class="c1">// throws, then immediately catches its own exception</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">speed</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>This is slower and more confusing than an <code>if</code>/<code>else</code>, and worse, it decides on behalf of every caller that bad input means a speed of zero. If the function cannot decide, it should throw and leave the catching to its caller. If it can decide, it should use an ordinary <code>if</code>.</p>
+<p>Likewise, do not use exceptions for ordinary outcomes that a caller routinely expects, such as "this search found nothing". Return a value that says so. Reserve exceptions for conditions where the function cannot do what it promised.</p>
+<section class="deck" data-deck="23.local-check" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li><strong>Error reporting</strong> (noticing a problem and announcing it) and <strong>error handling</strong> (deciding what to do) are different jobs, usually done by different code. Exceptions separate them.</li>
+<li><code>throw std::some_error("message");</code> reports an error. The function stops immediately and control goes to the nearest matching handler up the call chain.</li>
+<li>Standard exception types live in <code>&lt;stdexcept&gt;</code>: <code>std::invalid_argument</code>, <code>std::out_of_range</code>, <code>std::runtime_error</code>, and <code>std::logic_error</code>, all derived from <code>std::exception</code>.</li>
+<li>Put code that may throw in a <code>try</code> block, and handle it with <code>catch (const Type&amp; e)</code>. <code>e.what()</code> returns the message. The rest of the try block is skipped, and execution continues after the last catch block.</li>
+<li>An exception that no handler catches ends the program abnormally.</li>
+<li>The runtime searches by <strong>stack unwinding</strong>: it leaves functions one by one, innermost first, until a handler matches.</li>
+<li>Handlers are checked in order and the first match wins. A handler for a type also catches types derived from it, so list specific handlers first. <code>catch (...)</code> catches anything and goes last.</li>
+<li>Ask whether you have enough information to handle the error. If not, let it propagate, or use <code>throw;</code> to rethrow, or throw a new exception that adds context.</li>
+<li><code>std::vector::at</code> and <code>std::stoi</code> report errors with exceptions. <code>std::stoi("12abc")</code> returns <code>12</code> without complaint.</li>
+<li>Do not throw and catch within the same function to handle a local error; use an <code>if</code>. Do not use <code>catch (...) {}</code> to hide problems.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="23.r-loop-placement 23.r-self-catch 23.r-base-catch 23.r-wrong-handler 23.r-try-inside"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="23-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Withdraw With Checks</h3>
+    <label class="solved"><input type="checkbox" data-solved="23-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A savings account keeps its balance in whole dollars. Write a function that withdraws money and reports two different kinds of mistake with two different exception types, so that the code calling it can respond to each one differently.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">Withdraw</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">balance</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">amount</span><span class="p">);</span></code></pre></div>
+<p>The function returns the new balance. It must check the arguments in this order:</p>
+<ol>
+<li>If <code>amount</code> is zero or negative, throw <code>std::invalid_argument</code> with the message <code>"amount must be positive"</code>.</li>
+<li>If <code>amount</code> is larger than <code>balance</code>, throw <code>std::runtime_error</code> with the message <code>"insufficient funds"</code>.</li>
+<li>Otherwise return <code>balance - amount</code>.</li>
+</ol></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>balance</code>: the current balance, never negative.</li>
+<li><code>amount</code>: the amount to withdraw.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns the new balance, or throws. The examples print the returned value, or <code>&lt;exception type&gt;: &lt;message&gt;</code> when the call throws.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Withdraw(100, 30)
+Withdraw(100, 100)</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>70
+0</pre></div></div></div><div class="why"><p>Both withdrawals are positive and no larger than the balance. Taking out exactly the whole balance is allowed, because <code>100 &gt; 100</code> is false, so the second call returns 0.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Withdraw(50, 80)
+Withdraw(50, -5)</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>std::runtime_error: insufficient funds
+std::invalid_argument: amount must be positive</pre></div></div></div><div class="why"><p>80 is more than the balance of 50, so the first call reports <code>std::runtime_error</code>. The second call has a negative amount. If the function skipped the first check, <code>-5 &gt; 50</code> would be false and it would return 55, so the order of the checks matters.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= balance &lt;= 1,000,000</code></li>
+<li><code>-1,000,000 &lt;= amount &lt;= 1,000,000</code></li>
+<li>Throw the exact exception types and messages given above.</li>
+<li>Do not print anything and do not catch your own exceptions inside <code>Withdraw</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="23-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Report each problem with <code>throw</code> as soon as you find it, before you compute anything. Only <code>&lt;stdexcept&gt;</code> is needed. Remember that <code>std::invalid_argument</code> is for a bad argument value, while <code>std::runtime_error</code> is for a problem that only shows up when the request is carried out.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Withdraw</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">balance</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">amount</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">amount</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"amount must be positive"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">amount</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">balance</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"insufficient funds"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">balance</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">amount</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Each check throws as soon as it finds a problem, so the subtraction runs only when both checks pass. A <code>throw</code> leaves the function immediately, so there is no need for <code>else</code>. The positivity check comes first: it describes a bad argument that would be wrong whatever the balance was, while "insufficient funds" depends on the balance.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="23-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Sum the Readable Numbers</h3>
+    <label class="solved"><input type="checkbox" data-solved="23-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A sensor log is read in as text, one <code>std::string</code> per reading. Some readings are garbled. Write a function that adds up every reading that <code>std::stoi</code> can convert and quietly skips the rest, so one bad reading does not lose the others.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">SumValid</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">tokens</span><span class="p">);</span></code></pre></div>
+<p>A token counts if <code>std::stoi(token)</code> returns normally. If <code>std::stoi</code> throws (<code>std::invalid_argument</code> when there is nothing to convert, <code>std::out_of_range</code> when the number does not fit in an <code>int</code>), skip that token and carry on with the next. Use <code>std::stoi</code> exactly as it behaves: it ignores leading spaces, and it converts the digits at the front of the token and ignores whatever follows them.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>tokens</code>: the readings, each an arbitrary <code>std::string</code>, possibly empty. The vector itself may be empty.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return the sum, as an <code>int</code>, of the values of all tokens that <code>std::stoi</code> accepted. Return 0 if none were accepted.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::string&gt; tokens = {&quot;10&quot;, &quot;x&quot;, &quot;5&quot;, &quot;99999999999&quot;, &quot;-3&quot;};
+SumValid(tokens);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>12</pre></div></div></div><div class="why"><p><code>"x"</code> has no digits and <code>"99999999999"</code> is too large for an <code>int</code>, so both are skipped. The sum is 10 + 5 + (-3) = 12. A function that put one try block around the whole loop would stop at <code>"x"</code> and return only 10.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::string&gt; tokens = {&quot;7x&quot;, &quot; 4&quot;, &quot;&quot;};
+SumValid(tokens);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>11</pre></div></div></div><div class="why"><p><code>std::stoi("7x")</code> returns 7 and ignores the <code>x</code>, and <code>std::stoi(" 4")</code> skips the leading space and returns 4. The empty string has no digits, so <code>std::stoi</code> throws and it is skipped. The sum is 7 + 4 = 11.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>At most 1,000 tokens, each at most 20 characters long.</li>
+<li>The sum of the accepted values always fits in an <code>int</code>.</li>
+<li>Do not print anything. The function must not let any exception escape.</li>
+</ul></div>
+  <div class="vs" data-vs="23-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Where the <code>try</code> block sits is the whole problem. If an exception ends a block, everything after the throwing statement in that block is skipped. Decide whether you want one failure to end the whole loop or only one pass of it.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">SumValid</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">tokens</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">sum</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">token</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">tokens</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">sum</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">token</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="c1">// nothing to convert: skip this token</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="c1">// does not fit in an int: skip this token</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">sum</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The <code>try</code> is inside the loop, so an exception ends only that pass: control jumps to the handler and the loop moves on to the next token. <code>sum += std::stoi(token)</code> evaluates <code>std::stoi</code> before adding, so when it throws, <code>sum</code> is untouched. Since <code>std::invalid_argument</code> and <code>std::out_of_range</code> are both <code>std::logic_error</code>, a single <code>catch (const std::logic_error&amp;)</code> would also work here.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="23-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Diagnose the Lookup</h3>
+    <label class="solved"><input type="checkbox" data-solved="23-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A program stores a table of numbers and lets the user look one up by typing its position as text. Several different things can go wrong, and the user should get a different message for each. Write a function that returns either the table entry as text or a short description of what went wrong.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Lookup</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">table</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">index_text</span><span class="p">);</span></code></pre></div>
+<p>Convert <code>index_text</code> to an <code>int</code> with <code>std::stoi</code>, then use that value as a position in <code>table</code>. Return:</p>
+<ul>
+<li><code>"not a number"</code> if <code>std::stoi</code> finds nothing to convert.</li>
+<li><code>"number too large"</code> if the number does not fit in an <code>int</code>.</li>
+<li><code>"no such entry"</code> if the number converts but is not a valid position in <code>table</code> (it is negative, or at least <code>table.size()</code>).</li>
+<li>Otherwise the table entry at that position, converted to text.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>table</code>: the numbers to look up in. It may be empty.</li>
+<li><code>index_text</code>: the text the user typed. It may be empty.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return one <code>std::string</code>: the entry in decimal, or one of the three messages above. The function must never throw.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;int&gt; table = {10, 20, 30};
+Lookup(table, &quot;1&quot;);
+Lookup(table, &quot;abc&quot;);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>20
+not a number</pre></div></div></div><div class="why"><p><code>"1"</code> converts to 1, which is a valid position, and <code>table[1]</code> is 20. <code>"abc"</code> has nothing to convert.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;int&gt; table = {10, 20, 30};
+Lookup(table, &quot;5&quot;);
+Lookup(table, &quot;99999999999&quot;);
+Lookup(table, &quot;-1&quot;);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>no such entry
+number too large
+no such entry</pre></div></div></div><div class="why"><p>5 is a valid number but only positions 0 to 2 exist. <code>"99999999999"</code> overflows <code>int</code>, which is a different failure from the first one, even though <code>std::stoi</code> and the table lookup can both throw <code>std::out_of_range</code>. <code>-1</code> converts fine but is not a position.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= table.size() &lt;= 1,000</code></li>
+<li><code>index_text</code> has at most 20 characters.</li>
+<li>Entries are between <code>-1,000,000</code> and <code>1,000,000</code>.</li>
+<li>Both <code>std::stoi</code> and <code>std::vector::at</code> throw <code>std::out_of_range</code>; the function must report them differently.</li>
+</ul></div>
+  <div class="vs" data-vs="23-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>One <code>try</code> block cannot tell the two <code>std::out_of_range</code> exceptions apart, because they have the same type. Convert the text in one <code>try</code> block, and do the table lookup separately, either with a second <code>try</code> around <code>at()</code> or with a plain <code>if</code> that checks the position yourself. <code>std::to_string</code> turns an <code>int</code> into a <code>std::string</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Lookup</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">table</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">index_text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">index</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">index_text</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="s">"not a number"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="s">"number too large"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">table</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="k">static_cast</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="o">&gt;</span><span class="p">(</span><span class="n">index</span><span class="p">)));</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="s">"no such entry"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span></code></pre></div>
+<p>The first try block covers only the conversion, so any exception that reaches its handlers must have come from <code>std::stoi</code>, and the two handlers can tell the causes apart by type. The second try block covers only the lookup, so an <code>out_of_range</code> there can only mean a bad position. Casting a negative <code>index</code> to <code>std::size_t</code> gives a huge number, which <code>at()</code> also rejects, so <code>-1</code> is reported as <code>"no such entry"</code>. Putting both operations in one try block would make it impossible to know which <code>std::out_of_range</code> had been thrown.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="23-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Port List Parser</h3>
+    <label class="solved"><input type="checkbox" data-solved="23-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A server configuration lists network port numbers as text. Write two functions: one that parses a single port, and one that parses a whole list and tells the caller <em>which item</em> was bad.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">ParsePort</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">text</span><span class="p">);</span>
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ParsePorts</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">items</span><span class="p">);</span></code></pre></div>
+<p><code>ParsePort</code> rules:</p>
+<ul>
+<li>If <code>text</code> is empty or contains any character other than the digits <code>0</code> to <code>9</code>, throw <code>std::invalid_argument</code> with the message <code>"not a number"</code>. (A sign or a space counts as a bad character.)</li>
+<li>Otherwise, if the number is less than 1 or greater than 65535, throw <code>std::out_of_range</code> with the message <code>"port out of range"</code>. Leading zeros are allowed, so <code>"0080"</code> is 80.</li>
+<li>Otherwise return the number.</li>
+</ul>
+<p><code>ParsePorts</code> calls <code>ParsePort</code> on each item in order and returns the parsed ports in the same order. It stops at the first item that fails. It must not handle the problem; it must report it to its own caller, with context added. It throws an exception of the <strong>same type</strong> as the one <code>ParsePort</code> threw, with the message <code>"item &lt;i&gt;: &lt;original message&gt;"</code>, where <code>&lt;i&gt;</code> is the position of the failing item, counting from 0.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>text</code>: one port as text. It is at most 12 characters long.</li>
+<li><code>items</code>: a list of such texts. It may be empty.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>ParsePort</code> returns the port. <code>ParsePorts</code> returns the vector of ports. On failure each function throws the exception described above. The examples print the ports separated by single spaces (or <code>none</code> for an empty list), or <code>&lt;exception type&gt;: &lt;message&gt;</code> when a call throws.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>ParsePorts({&quot;80&quot;, &quot;443&quot;, &quot;8080&quot;})
+ParsePorts({&quot;22&quot;, &quot;x1&quot;, &quot;70000&quot;})</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>80 443 8080
+std::invalid_argument: item 1: not a number</pre></div></div></div><div class="why"><p>The first list is all valid. In the second, <code>"x1"</code> is the first bad item, at position 1, and it fails the digits check, so the exception is an <code>std::invalid_argument</code>. The function stops there, so <code>"70000"</code> (which would be out of range) is never examined.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>ParsePorts({&quot;22&quot;, &quot;99999999999&quot;})
+ParsePorts({&quot;0&quot;})
+ParsePorts({})</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>std::out_of_range: item 1: port out of range
+std::out_of_range: item 0: port out of range
+none</pre></div></div></div><div class="why"><p><code>"99999999999"</code> is all digits, so it passes the first check, but it is far above 65535, so the exception is an <code>std::out_of_range</code> and keeps its type. <code>"0"</code> is below the smallest allowed port. An empty list has no items to fail, so the result is an empty vector.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Items are at most 12 characters, so a long string of digits can be larger than an <code>int</code> can hold. Make sure that case reports <code>"port out of range"</code> and not some other message.</li>
+<li><code>ParsePorts</code> must keep the exception type: do not turn everything into one type.</li>
+<li>Only the first failing item is reported.</li>
+</ul></div>
+  <div class="vs" data-vs="23-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Check the characters first, so the digits check always takes priority over the range check. For a number as long as 12 digits, a <code>long long</code> can hold it, or you can catch what <code>std::stoi</code> throws and throw your own exception instead. In <code>ParsePorts</code>, you need one handler per exception type, because each handler must throw a new exception of the matching type. <code>std::to_string</code> converts the position to text, and <code>e.what()</code> gives you the original message.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">ParsePort</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">text</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"not a number"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">char</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="sc">'0'</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="sc">'9'</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"not a number"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">long</span><span class="w"> </span><span class="kt">long</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">char</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">10</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="sc">'0'</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">65535</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"port out of range"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">value</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ParsePorts</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">items</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ports</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">items</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">ports</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">ParsePort</span><span class="p">(</span><span class="n">items</span><span class="p">[</span><span class="n">i</span><span class="p">]));</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"item "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">": "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">());</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"item "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">": "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">());</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">ports</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p><code>ParsePort</code> validates all characters before it computes anything, so a string such as <code>"12x"</code> is reported as not a number rather than being half-converted. Twelve digits fit in a <code>long long</code>, so the accumulation cannot overflow. <code>ParsePorts</code> is a function that cannot decide what to do about a bad item, but it can add useful information. Each handler catches one type, builds a new exception of that same type, and prepends the position. Exceptions thrown inside a catch block propagate to the caller just like any other. A single <code>catch (const std::exception&amp; e)</code> could add the position, but it could not preserve the type, because it would not know which type to throw.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="23-version-control-git.html"><span>Previous</span><strong>Version control: git</strong></a><a class="next" href="25-software-and-errors.html"><span>Next lesson</span><strong>Software and errors</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/23.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

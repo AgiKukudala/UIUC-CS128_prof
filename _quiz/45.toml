@@ -1,0 +1,581 @@
+[[mcq]]
+id = "current-writes"
+after = "Traversing with current"
+ask = '''The list is `1 -> 2 -> 3`. What is it after this code runs?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node c(3), b(2), a(1);
+  a.next = &b;
+  b.next = &c;
+  Node* head = &a;
+  Node* current = head;
+  current = current->next;
+  current->value = 9;
+  std::cout << head->value << " -> " << head->next->value << " -> " << c.value;
+}
+'''
+verify = "output"
+prints = '''1 -> 9 -> 3'''
+right = ['''`1 -> 9 -> 3`''', '''Moving `current` only changes a local pointer. Writing through `current->value` changes the node it has reached, which is the second.''']
+wrong = [
+  ['''`1 -> 2 -> 3`''', '''`current` starts as a copy of the pointer, not a copy of the list. It refers to the real nodes.'''],
+  ['''`9 -> 2 -> 3`''', '''`current` advanced once before the write, so it no longer names the first node.'''],
+  ['''`9 -> 3`''', '''Advancing `current` removes nothing. `head` still points at node 1, which still links to the next.'''],
+]
+
+[[mcq]]
+id = "sum-misses-last"
+after = "Traversing with current"
+ask = '''This should add all the values. What does it print?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node c(6), b(5), a(4);
+  a.next = &b;
+  b.next = &c;
+  int total = 0;
+  for (Node* current = &a; current->next != nullptr; current = current->next) {
+    total += current->value;
+  }
+  std::cout << total;
+}
+'''
+verify = "output"
+right = ['''`9`''', '''The loop stops while `current` is still on the last node, so 6 is never added. Use `current != nullptr`.''']
+wrong = [
+  ['''`15`''', '''On the last node `current->next` is `nullptr`, so the body does not run for it.'''],
+  ['''`11`''', '''The first node is included: `current` starts at `head` and adds 4 before moving.'''],
+  ['''`4`''', '''The body runs twice, once on each node that has a successor.'''],
+]
+
+[[type]]
+id = "visit-all"
+after = "Traversing with current"
+ask = '''Fill in the loop condition so that every node is visited and an empty list is safe.'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node b(2), a(1);
+  a.next = &b;
+  Node* current = &a;
+  while (____) {
+    std::cout << current->value;
+    current = current->next;
+  }
+}
+'''
+verify = "fill"
+prints = "12"
+answers = ["current != nullptr", "current", "nullptr != current"]
+why = '''The loop ends only after `current` has moved past the last node, and with a null start the body never runs.'''
+
+[[mcq]]
+id = "clear-no-reset"
+after = "Freeing every node"
+ask = '''`Clear` frees every node but does not reset `head_` or `tail_`. What happens on the next `PushBack`?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node* head = new Node(1);
+  Node* tail = head;
+  delete head;                  // Clear() without the reset
+  if (head != nullptr) {
+    tail->next = new Node(2);   // PushBack(2)
+  }
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''It writes into a freed node''', '''`head_` is not null, so the list looks non-empty and `tail_->next` writes into memory that was deleted.''']
+wrong = [
+  ['''It starts a fresh one-node list''', '''That needs `head_ == nullptr`. `delete` does not change the pointer.'''],
+  ['''It crashes on a null `tail_`''', '''`tail_` is not null. It still holds the old address, which is now dangling.'''],
+  ['''The old nodes come back to life''', '''Freed nodes are gone. Their memory may be reused for anything.'''],
+]
+
+[[mcq]]
+id = "clear-no-advance"
+after = "Freeing every node"
+ask = '''This `Clear` loop has lost its `current = following;` line. What happens on a two-node list?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node* current = new Node(1);
+  current->next = new Node(2);
+  while (current != nullptr) {
+    Node* following = current->next;
+    delete current;
+  }
+}
+'''
+verify = "sanitizer"
+right = ['''It uses the first node after freeing it''', '''`current` never changes, so the second pass reads `current->next` from the node just deleted, and would then delete it again.''']
+wrong = [
+  ['''It frees both nodes and then stops''', '''Only `current = following` moves to the second node. `following` alone changes nothing about the loop.'''],
+  ['''It frees one node and then stops''', '''`delete` does not set `current` to `nullptr`, so the condition stays true.'''],
+  ['''It loops forever and does no harm''', '''Each pass touches freed memory. That is undefined behavior, not a harmless spin.'''],
+]
+
+[[mcq]]
+id = "tail-not-moved"
+after = "Inserting after a node"
+ask = '''`InsertAfter` here forgets to move `tail`. What does the walk print?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node one(1), three(3), five(5), four(4);
+  one.next = &three;
+  Node* tail = &three;
+
+  five.next = three.next;   // InsertAfter(3, 5)
+  three.next = &five;
+
+  tail->next = &four;       // PushBack(4)
+  tail = &four;
+
+  for (Node* c = &one; c != nullptr; c = c->next) {
+    std::cout << c->value;
+  }
+}
+'''
+verify = "output"
+right = ['''`134`''', '''Node 5 went in after the tail, but `tail` still names node 3. `PushBack(4)` then overwrites `3->next`, losing node 5.''']
+wrong = [
+  ['''`1354`''', '''This is the intended list. It needs `tail = five` after inserting at the end.'''],
+  ['''`1345`''', '''`PushBack` does not search for the real end. It writes through `tail`, which is node 3.'''],
+  ['''`135`''', '''`PushBack` does link node 4, directly after node 3.'''],
+]
+
+[[mcq]]
+id = "alloc-before-search"
+after = "Inserting after a node"
+ask = '''This version allocates before searching. What is wrong when `target` is not in the list?'''
+code = '''
+struct Node { int value; Node* next; };
+
+bool InsertAfter(Node* head, int target, int value) {
+  Node* new_node = new Node{value, nullptr};
+  Node* current = head;
+  while (current != nullptr && current->value != target) {
+    current = current->next;
+  }
+  if (current == nullptr) {
+    return false;
+  }
+  new_node->next = current->next;
+  current->next = new_node;
+  return true;
+}
+
+int main() {
+  Node only{1, nullptr};
+  InsertAfter(&only, 99, 5);
+}
+'''
+verify = "leak"
+right = ['''The new node is leaked''', '''The function returns without linking or deleting `new_node`, so its address is lost. Search first, then allocate.''']
+wrong = [
+  ['''The new node is added at the end''', '''Nothing links it anywhere. The function returns as soon as the search fails.'''],
+  ['''A null pointer is dereferenced''', '''The loop stops at null and the `if` returns before anything reads through `current`.'''],
+  ['''The new node is freed too early''', '''Nothing frees it at all. A raw pointer going out of scope does not call `delete`.'''],
+]
+
+[[mcq]]
+id = "remove-head-bug"
+after = "Removing a node"
+ask = '''Why does this removal crash for `value == 1`?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node* head = new Node(1);
+  head->next = new Node(2);
+  int value = 1;
+  Node* previous = nullptr;
+  Node* current = head;
+  while (current != nullptr && current->value != value) {
+    previous = current;
+    current = current->next;
+  }
+  previous->next = current->next;
+  delete current;
+}
+'''
+verify = "sanitizer"
+right = ['''`previous` is still null there''', '''The loop never runs when the first node matches. Removing the head must move `head` itself.''']
+wrong = [
+  ['''`current` is null there''', '''`current` is the head, which holds 1. It is `previous` that was never set.'''],
+  ['''`current` is deleted too early''', '''`current->next` is read before the `delete`, so that order is fine.'''],
+  ['''The loop runs past the node''', '''The condition is false immediately, so `current` stays on the matching node.'''],
+]
+
+[[mcq]]
+id = "tail-equals-previous"
+after = "Removing a node"
+ask = '''`Remove` does `if (current == tail_) { tail_ = previous; }`. What does this leave in `tail_` when the only node is removed?'''
+right = ['''`nullptr`''', '''With one node the search stops at the head, so `previous` was never moved from `nullptr`. So the same line works for the only node and for the last node of a longer list.''']
+wrong = [
+  ['''The address of the removed node''', '''`current == tail_` is true for the only node, so `tail_` is reassigned.'''],
+  ['''The address held by `head_` before''', '''That was the removed node. The value assigned is `previous`, which is null.'''],
+  ['''An uninitialized garbage address''', '''`previous` is initialized to `nullptr` before the walk.'''],
+]
+
+[[mcq]]
+id = "shallow-copy"
+after = "The rule of three for a list"
+ask = '''This struct copies the way a list with no copy constructor does. What does it print?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+struct List {
+  Node* head = nullptr;
+};
+
+int main() {
+  List a;
+  a.head = new Node(1);
+  List b = a;
+  b.head->value = 7;
+  std::cout << a.head->value << b.head->value;
+  delete a.head;
+}
+'''
+verify = "output"
+right = ['''`77`''', '''The default copy duplicates the `head` pointer, not the nodes. Both objects reach the same node.''']
+wrong = [
+  ['''`17`''', '''This is what a deep copy would print. The default copy allocates no new nodes.'''],
+  ['''`11`''', '''The write goes through `b.head` into a real node, so it cannot be lost.'''],
+  ['''`71`''', '''`b.head` reaches the very node that was just written, so the second digit is 7, not 1.'''],
+]
+
+[[mcq]]
+id = "self-assign"
+after = "The rule of three for a list"
+ask = '''Copy assignment calls `Clear()` and then copies from `other`, with no self-check. What does `list = list;` leave in a 3-node list?'''
+right = ['''Nothing: the list is empty''', '''`other` is this same object, so `Clear()` empties the source too. The copy loop then finds no nodes.''']
+wrong = [
+  ['''The same three values''', '''This needs the `this == &other` check, which returns before `Clear()`.'''],
+  ['''Six nodes, the values twice''', '''`Clear()` runs first, so there is nothing left to append to or from.'''],
+  ['''Three leaked, three new nodes''', '''No new nodes are made: by the time of the loop, `other.head_` is null.'''],
+]
+
+[[code]]
+id = "pop-back"
+after = "Removing a node"
+title = "Remove the last node"
+kind = "function"
+prompt = '''
+Define `List::PopBack`, which removes and frees the last node. It does nothing on an empty list. `head_` and `tail_` must stay correct.
+'''
+given = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+class List {
+ public:
+  List() = default;
+  List(const List&) = delete;
+  List& operator=(const List&) = delete;
+  ~List() {
+    while (head_ != nullptr) {
+      Node* following = head_->next;
+      delete head_;
+      head_ = following;
+    }
+  }
+  void PushBack(int value) {
+    Node* n = new Node(value);
+    if (head_ == nullptr) {
+      head_ = n;
+    } else {
+      tail_->next = n;
+    }
+    tail_ = n;
+  }
+  void Print() const {
+    for (const Node* c = head_; c != nullptr; c = c->next) {
+      std::cout << c->value << " ";
+    }
+    std::cout << "|";
+  }
+  void PopBack();
+
+ private:
+  Node* head_ = nullptr;
+  Node* tail_ = nullptr;
+};
+'''
+starter = '''
+void List::PopBack() {
+  // your code here
+}
+'''
+solution = '''
+void List::PopBack() {
+  if (head_ == nullptr) {
+    return;
+  }
+  if (head_ == tail_) {
+    delete head_;
+    head_ = nullptr;
+    tail_ = nullptr;
+    return;
+  }
+  Node* current = head_;
+  while (current->next != tail_) {
+    current = current->next;
+  }
+  delete tail_;
+  tail_ = current;
+  tail_->next = nullptr;
+}
+'''
+hint = '''Handle no nodes and one node first. Otherwise walk until `current->next` is the tail.'''
+takeaway = '''A singly linked list has to walk to the second-to-last node to remove the last one.'''
+leaks = true
+[[code.tests]]
+run = '''List a;
+a.PushBack(1);
+a.PushBack(2);
+a.PushBack(3);
+a.PopBack();
+a.Print();'''
+expect = "1 2 |"
+[[code.tests]]
+run = '''List a;
+a.PushBack(1);
+a.PushBack(2);
+a.PopBack();
+a.PushBack(9);
+a.Print();'''
+expect = "1 9 |"
+[[code.tests]]
+run = '''List a;
+a.PushBack(1);
+a.PopBack();
+a.PushBack(5);
+a.Print();'''
+expect = "5 |"
+[[code.tests]]
+run = '''List a;
+a.PopBack();
+a.Print();'''
+expect = "|"
+
+[[code]]
+id = "reverse-list"
+after = "Removing a node"
+title = "Reverse in place"
+kind = "function"
+prompt = '''
+Define `List::Reverse`, which reverses the order of the nodes by changing links only: no `new`, no `delete`, no copying values. Update both `head_` and `tail_`.
+'''
+given = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+class List {
+ public:
+  List() = default;
+  List(const List&) = delete;
+  List& operator=(const List&) = delete;
+  ~List() {
+    while (head_ != nullptr) {
+      Node* following = head_->next;
+      delete head_;
+      head_ = following;
+    }
+  }
+  void PushBack(int value) {
+    Node* n = new Node(value);
+    if (head_ == nullptr) {
+      head_ = n;
+    } else {
+      tail_->next = n;
+    }
+    tail_ = n;
+  }
+  void Print() const {
+    for (const Node* c = head_; c != nullptr; c = c->next) {
+      std::cout << c->value << " ";
+    }
+    std::cout << "|";
+  }
+  void Reverse();
+
+ private:
+  Node* head_ = nullptr;
+  Node* tail_ = nullptr;
+};
+'''
+starter = '''
+void List::Reverse() {
+  // your code here
+}
+'''
+solution = '''
+void List::Reverse() {
+  tail_ = head_;
+  Node* previous = nullptr;
+  Node* current = head_;
+  while (current != nullptr) {
+    Node* following = current->next;
+    current->next = previous;
+    previous = current;
+    current = following;
+  }
+  head_ = previous;
+}
+'''
+hint = '''Walk once, turning each `next` to point backward. Save the old `next` before you overwrite it, and remember the node behind you.'''
+takeaway = '''Save the way forward before redirecting a link.'''
+leaks = true
+[[code.tests]]
+run = '''List a;
+a.PushBack(1);
+a.PushBack(2);
+a.PushBack(3);
+a.Reverse();
+a.Print();'''
+expect = "3 2 1 |"
+[[code.tests]]
+run = '''List a;
+a.PushBack(1);
+a.PushBack(2);
+a.Reverse();
+a.PushBack(7);
+a.Print();'''
+expect = "2 1 7 |"
+[[code.tests]]
+run = '''List a;
+a.PushBack(4);
+a.Reverse();
+a.Print();'''
+expect = "4 |"
+[[code.tests]]
+run = '''List a;
+a.Reverse();
+a.Print();'''
+expect = "|"
+
+# ---- recall
+
+[[mcq]]
+id = "r-insert-order"
+recall = true
+ask = '''`current` is node 1 in the chain `1 -> 3`, and `fresh` holds 2. What can a walk from node 1 reach after these lines?'''
+code = '''
+struct Node {
+  int value;
+  Node* next = nullptr;
+  Node(int value) : value(value) {}
+};
+
+int main() {
+  Node three(3), one(1), two(2);
+  one.next = &three;
+  Node* current = &one;
+  Node* fresh = &two;
+  current->next = fresh;
+  fresh->next = current->next;
+  std::cout << (fresh->next == fresh);
+}
+'''
+verify = "output"
+prints = '''1'''
+right = ['''1, then 2 over and over''', '''The first line drops the only link to 3, and the second reads `current->next`, which is already `fresh`.''']
+wrong = [
+  ['''1, 2 and 3, in order''', '''That needs `fresh->next = current->next;` to run first.'''],
+  ['''1 and 2, then it ends''', '''`fresh->next` is not left null. It is set to `fresh` itself, so the walk never ends.'''],
+  ['''1 and 3 only''', '''`current->next` was changed to `fresh`, so 3 is no longer the successor.'''],
+]
+
+[[mcq]]
+id = "r-assign-no-clear"
+recall = true
+ask = '''`operator=` checks for self-assignment, then `PushBack`s each value of `other` without calling `Clear()`. `b` holds 9, `a` holds 1, 2. What is `b` after `b = a`?'''
+right = ['''`9 1 2`''', '''`PushBack` appends to whatever is there. Assignment must first free the old contents of the left side.''']
+wrong = [
+  ['''`1 2`''', '''Nothing removes the 9. That is the job of the missing `Clear()`.'''],
+  ['''`1 2 9`''', '''`PushBack` adds after the existing nodes, so the 9 stays at the front.'''],
+  ['''`9`''', '''The loop does run over `a` and appends both values.'''],
+]
+
+[[mcq]]
+id = "r-head-walk"
+recall = true
+ask = '''A non-`const` `Size()` counts nodes using `while (head_ != nullptr)` and advances `head_`. The count is right. What is the lasting damage?'''
+right = ['''The list now looks empty and leaks''', '''`head_` ends as null and nothing else reaches the first node, so later operations and the destructor cannot find the chain.''']
+wrong = [
+  ['''The nodes are freed during the count''', '''Following links frees nothing. The nodes are all still allocated.'''],
+  ['''`tail_` is set to `nullptr` as well''', '''`tail_` is never assigned, so it still points at the last node, which leaves the invariants broken.'''],
+  ['''Nothing, `head_` is restored on return''', '''A member keeps its new value after the function returns. Only local variables vanish.'''],
+]
+
+[[mcq]]
+id = "r-remove-first-match"
+recall = true
+ask = '''`Remove(value)` deletes only the **first** matching node. The list is `4 -> 7 -> 4 -> 7`. What is left after `Remove(7)` and then `Remove(4)`?'''
+right = ['''`4 -> 7`''', '''The first call leaves `4 -> 4 -> 7`. The second takes the 4 at the head, so `head_` moves to the other 4.''']
+wrong = [
+  ['''`7 -> 4`''', '''This removes the second 7 first. The walk starts at the head and stops at the first match.'''],
+  ['''`4 -> 4`''', '''The second call looks for 4, not for another 7.'''],
+  ['''`7`''', '''Each call deletes one node, so two calls on four nodes leave two.'''],
+]
+
+[[mcq]]
+id = "r-empty-conditions"
+recall = true
+ask = '''`current` starts as `head`. Which loop condition is safe when `head` is `nullptr`?'''
+right = ['''`while (current != nullptr)`''', '''The test reads only the pointer itself, finds it null, and skips the body.''']
+wrong = [
+  ['''`while (current->next != nullptr)`''', '''Reading `next` through a null pointer is undefined behavior.'''],
+  ['''`while (current->value != target)`''', '''Reading `value` needs a real node. There is none here.'''],
+  ['''`while (current->next->next != nullptr)`''', '''This follows two links from a pointer that is null, failing at the very first one.'''],
+]
+

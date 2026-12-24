@@ -1,0 +1,481 @@
+[[mcq]]
+id = "loop-caller-owes"
+after = "Returning an array from a function"
+ask = '''This loop leaks. Which change releases every array that `MakeRow` creates?'''
+code = '''
+int* MakeRow(int n) {
+  int* row = new int[n]{};
+  return row;
+}
+
+int main() {
+  int total = 0;
+  for (int i = 0; i < 3; ++i) {
+    int* seats = MakeRow(8);
+    total += seats[0];
+  }
+  std::cout << total;
+}
+'''
+verify = "leak"
+right = ['''`delete[] seats;` at the end of the loop body''', '''Each call makes a new array and each pass has its own `seats`, so each array must be released before that pointer goes away.''']
+wrong = [
+  ['''`delete[] seats;` once, after the loop''', '''`seats` is declared inside the loop body, so it does not exist there. Even if it did, it would reach only the last array.'''],
+  ['''`delete seats;` at the end of the loop body''', '''The block came from `new int[n]`. It must be released with `delete[]`.'''],
+  ['''`delete[] row;` before the `return` line''', '''That releases the array before the caller ever sees it, so `seats[0]` would read released memory.'''],
+]
+
+[[mcq]]
+id = "sizeof-pointer"
+after = "A pointer does not know its length"
+ask = '''On a 64-bit Mac, where `int` is 4 bytes, what does this print?'''
+code = '''
+int* t = new int[6]{};
+std::cout << sizeof(t) / sizeof(t[0]);
+delete[] t;
+'''
+verify = "output"
+right = ['''`2`''', '''`sizeof(t)` measures the pointer, 8 bytes, not the array it points to. 8 divided by the 4 bytes of one `int` is 2, whatever the length.''']
+wrong = [
+  ['''`6`''', '''This trick works on a real array declared with `int t[6]`. A pointer carries no length.'''],
+  ['''`24`''', '''24 would be the total bytes of six `int`s, which `sizeof` cannot see through a pointer.'''],
+  ['''`8`''', '''8 is `sizeof(t)` alone. The expression then divides it by the size of one element.'''],
+]
+
+[[mcq]]
+id = "copy-struct"
+after = "A pointer does not know its length"
+ask = '''What does this print?'''
+code = '''
+struct Buf {
+  int* data;
+  int size;
+};
+
+int main() {
+  Buf a{new int[3]{1, 2, 3}, 3};
+  Buf b = a;
+  b.data[0] = 9;
+  b.size = 1;
+  std::cout << a.data[0] << " " << a.size;
+  delete[] a.data;
+}
+'''
+verify = "output"
+right = ['''`9 3`''', '''Copying the struct copies each member. `size` becomes a separate `int`, but the copied pointer still leads to the same single array.''']
+wrong = [
+  ['''`1 3`''', '''This assumes the elements were copied too. Only the address in `data` was copied.'''],
+  ['''`9 1`''', '''This treats `b` as another name for `a`. `b.size` is its own member, so changing it leaves `a.size` alone.'''],
+  ['''`1 1`''', '''The sharing is the other way round: the array is shared and the `size` members are separate.'''],
+]
+
+[[mcq]]
+id = "append-slot"
+after = "Size versus capacity"
+ask = '''The buffer has room for 5 and uses 2. Which line appends 6, so the program prints `6`?'''
+code = '''
+int* data = new int[5]{4, 8};
+int size = 2;
+int capacity = 5;
+____
+size++;
+std::cout << data[size - 1];
+delete[] data;
+'''
+verify = "fill"
+prints = "6"
+right = ['''`data[size] = 6;`''', '''The elements in use are indices 0 to `size - 1`, so index `size` is the first free slot.''']
+wrong = [
+  ['''`data[size - 1] = 6;`''', '''That is the last element in use. It replaces the 8, and after `size++` the new last slot was never written.'''],
+  ['''`data[size + 1] = 6;`''', '''This skips a slot. Index 2 stays unwritten, and it is the one counted as the new last element.'''],
+  ['''`data[capacity] = 6;`''', '''`capacity` is the number of slots, so index 5 is one past the end of the whole array.'''],
+]
+
+[[mcq]]
+id = "delete-too-early"
+after = "Growing an array"
+ask = '''What is wrong with this resize?'''
+code = '''
+int main() {
+  int size = 3;
+  int* data = new int[3]{1, 2, 3};
+  int* bigger = new int[6]{};
+  delete[] data;
+  for (int i = 0; i < size; ++i) {
+    bigger[i] = data[i];
+  }
+  data = bigger;
+  delete[] data;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''The copy reads a released array''', '''`delete[] data;` runs before the loop. The old elements must be copied out first and released afterwards.''']
+wrong = [
+  ['''The old array is never released''', '''It is released, just too soon. The final `delete[]` then releases the new array.'''],
+  ['''`data` is deleted twice over''', '''The two `delete[]` lines see different arrays, because `data` is pointed at `bigger` in between.'''],
+  ['''The loop should run to 6''', '''Only `size` elements exist in the old array. Running to 6 would read past its end.'''],
+]
+
+[[mcq]]
+id = "grow-by-value"
+after = "Growing an array"
+ask = '''Why is reading `buf.data[0]` in `main` undefined behavior?'''
+code = '''
+struct Buf {
+  int* data;
+  int capacity;
+};
+
+void Grow(Buf buf) {
+  int* bigger = new int[buf.capacity * 2]{};
+  bigger[0] = buf.data[0];
+  delete[] buf.data;
+  buf.data = bigger;
+  buf.capacity *= 2;
+}
+
+int main() {
+  Buf buf{new int[2]{5, 6}, 2};
+  Grow(buf);
+  std::cout << buf.data[0];
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''`Grow` updated only a copy of the struct''', '''The old array is really released, but the new address is stored in the parameter. The caller still holds the old pointer. `Grow` needs `Buf&`.''']
+wrong = [
+  ['''`Grow` released the new array on return''', '''Returning destroys the copy `buf`, which frees nothing. The new array is leaked, not released.'''],
+  ['''`Grow` never copied the first element''', '''`bigger[0] = buf.data[0];` copies it before the old array is released.'''],
+  ['''`Grow` deleted before it allocated''', '''The order inside `Grow` is allocate, copy, release, which is correct.'''],
+]
+
+[[mcq]]
+id = "dangling-after-push"
+after = "Growing an array"
+ask = '''`buf` has size 3 and capacity 4, and `int* first = buf.data;`. `PushBack` doubles the array only when it is full. Which call makes `first` dangle?'''
+right = ['''The second call''', '''The first call just uses the free fourth slot. The second finds `size == capacity`, so it moves the elements to a new array and releases the old one.''']
+wrong = [
+  ['''The first call''', '''With size 3 and capacity 4 there is still room, so nothing is moved and `first` stays valid.'''],
+  ['''The fifth call''', '''This reads capacity 4 as four more free slots. Three of the four are already in use.'''],
+  ['''None of the calls''', '''`first` is a copy of the old address. Updating `buf.data` cannot update it.'''],
+]
+
+[[mcq]]
+id = "count-resizes"
+after = "How much to grow by"
+ask = '''An array starts with capacity 1 and doubles when a push finds it full. What does this print?'''
+code = '''
+int capacity = 1;
+int resizes = 0;
+for (int size = 0; size < 9; ++size) {
+  if (size == capacity) {
+    capacity *= 2;
+    resizes++;
+  }
+}
+std::cout << resizes << " " << capacity;
+'''
+verify = "output"
+right = ['''`4 16`''', '''Resizes happen when the size is 1, 2, 4 and 8. The last one is needed for the ninth element and takes the capacity from 8 to 16.''']
+wrong = [
+  ['''`3 8`''', '''Capacity 8 holds only eight values. The ninth push finds it full and doubles once more.'''],
+  ['''`8 9`''', '''This is growth by one slot each time. Doubling leaves spare room, so most pushes do not resize.'''],
+  ['''`9 512`''', '''This doubles on every push. It only doubles when `size == capacity`.'''],
+]
+
+[[mcq]]
+id = "shift-wrong-way"
+after = "Inserting and removing in the middle"
+ask = '''This tries to open a gap at index 0. What does it print?'''
+code = '''
+int a[4] = {1, 2, 3, 0};
+for (int i = 0; i < 3; ++i) {
+  a[i + 1] = a[i];
+}
+std::cout << a[0] << a[1] << a[2] << a[3];
+'''
+verify = "output"
+right = ['''`1111`''', '''Going front to back overwrites `a[1]` before it has been moved. Each pass then copies the same 1 one step further.''']
+wrong = [
+  ['''`1123`''', '''This is what shifting from the end gives. This loop starts at the front, so the 2 and 3 are lost.'''],
+  ['''`0123`''', '''Nothing wraps around and `a[0]` is never written, so it keeps its 1.'''],
+  ['''`1230`''', '''The loop does write to the array: indices 1, 2 and 3 are all assigned.'''],
+]
+
+[[mcq]]
+id = "leftover-slot"
+after = "Inserting and removing in the middle"
+ask = '''The value at index 1 is removed by shifting. All four slots are then printed. What appears?'''
+code = '''
+int data[4] = {5, 6, 7, 8};
+int size = 4;
+for (int i = 1; i + 1 < size; ++i) {
+  data[i] = data[i + 1];
+}
+size--;
+std::cout << data[0] << data[1] << data[2] << data[3];
+'''
+verify = "output"
+right = ['''`5788`''', '''The 7 and 8 move left one place. Nothing clears the last slot: `size--` only says that it is no longer in use.''']
+wrong = [
+  ['''`5780`''', '''Lowering `size` does not reset any element. The old 8 is still stored there.'''],
+  ['''`578` and nothing more''', '''The array still has four slots, and the print statement names all four.'''],
+  ['''`5678`''', '''The loop copies `data[2]` into `data[1]`, so the 6 is overwritten.'''],
+]
+
+[[type]]
+id = "full-test"
+after = "Size versus capacity"
+ask = '''Using `size` and `capacity`, complete the test for "there is no free slot".'''
+code = '''
+int size = 4;
+int capacity = 4;
+if (____) {
+  std::cout << "grow";
+}
+'''
+verify = "fill"
+prints = "grow"
+answers = ["size == capacity", "capacity == size", "size >= capacity", "capacity <= size"]
+why = '''`size` counts the slots in use and `capacity` counts the slots that exist. When they are equal, the next value has nowhere to go.'''
+
+[[code]]
+id = "keep-evens"
+after = "A pointer does not know its length"
+title = "Collect the even numbers"
+kind = "function"
+prompt = '''
+Return an `IntList` holding the even values of `v` (`n` of them), in their original order. Its `data` is a new array on the free store and its `size` is the number of values stored.
+
+Make the array exactly as long as needed. The caller does `delete[]` on `data`. If there are no even values, the size is 0.
+'''
+given = '''
+struct IntList {
+  int* data;
+  int size;
+};
+
+void Print(const IntList& list) {
+  std::cout << list.size << ":";
+  for (int i = 0; i < list.size; ++i) {
+    std::cout << " " << list.data[i];
+  }
+}
+'''
+starter = '''
+IntList Evens(const int* v, int n) {
+  // your code here
+  return IntList{nullptr, 0};
+}
+'''
+solution = '''
+IntList Evens(const int* v, int n) {
+  int count = 0;
+  for (int i = 0; i < n; ++i) {
+    if (v[i] % 2 == 0) {
+      count++;
+    }
+  }
+  IntList result{new int[count], 0};
+  for (int i = 0; i < n; ++i) {
+    if (v[i] % 2 == 0) {
+      result.data[result.size] = v[i];
+      result.size++;
+    }
+  }
+  return result;
+}
+'''
+hint = '''Pass over the input twice: once to count, so you know how big to make the array, and once to fill it.'''
+takeaway = '''Return the pointer and its count together, because the pointer alone cannot tell the caller how many elements there are.'''
+leaks = true
+[[code.tests]]
+run = '''int v[5] = {4, 7, 2, 9, -6};
+IntList e = Evens(v, 5);
+Print(e);
+delete[] e.data;'''
+expect = "3: 4 2 -6"
+[[code.tests]]
+run = '''int v[2] = {1, 3};
+IntList e = Evens(v, 2);
+Print(e);
+delete[] e.data;'''
+expect = "0:"
+[[code.tests]]
+run = '''int v[3] = {0, 0, 8};
+IntList e = Evens(v, 3);
+Print(e);
+delete[] e.data;'''
+expect = "3: 0 0 8"
+
+[[code]]
+id = "shrink-to-fit"
+after = "Growing an array"
+title = "Give back the spare room"
+kind = "function"
+prompt = '''
+Write `ShrinkToFit`. It replaces the array with one that has exactly `size` slots, keeps the elements, releases the old array, and updates `capacity`.
+
+The buffer always has `size` of at least 1.
+'''
+given = '''
+struct IntBuffer {
+  int* data;
+  int size;
+  int capacity;
+};
+
+void Show(const IntBuffer& buf) {
+  for (int i = 0; i < buf.size; ++i) {
+    std::cout << buf.data[i] << " ";
+  }
+  std::cout << "cap " << buf.capacity;
+}
+'''
+starter = '''
+void ShrinkToFit(IntBuffer& buf) {
+  // your code here
+}
+'''
+solution = '''
+void ShrinkToFit(IntBuffer& buf) {
+  int* smaller = new int[buf.size];
+  for (int i = 0; i < buf.size; ++i) {
+    smaller[i] = buf.data[i];
+  }
+  delete[] buf.data;
+  buf.data = smaller;
+  buf.capacity = buf.size;
+}
+'''
+hint = '''The same four steps as growing, with a smaller number: allocate, copy, release, update.'''
+takeaway = '''An array never changes length. You replace it: allocate, copy, release the old one, then update the pointer and capacity.'''
+leaks = true
+[[code.tests]]
+run = '''IntBuffer b{new int[8]{3, 1, 4}, 3, 8};
+ShrinkToFit(b);
+Show(b);
+delete[] b.data;'''
+expect = "3 1 4 cap 3"
+[[code.tests]]
+run = '''IntBuffer b{new int[2]{5, 9}, 2, 2};
+ShrinkToFit(b);
+Show(b);
+delete[] b.data;'''
+expect = "5 9 cap 2"
+[[code.tests]]
+run = '''IntBuffer b{new int[100]{-2}, 1, 100};
+ShrinkToFit(b);
+Show(b);
+delete[] b.data;'''
+expect = "-2 cap 1"
+
+# ---- recall
+
+[[mcq]]
+id = "r-double-zero"
+recall = true
+ask = '''The buffer starts empty, with capacity 0. What goes wrong on this first append?'''
+code = '''
+int main() {
+  int size = 0;
+  int capacity = 0;
+  int* data = nullptr;
+  if (size == capacity) {
+    capacity = capacity * 2;
+    delete[] data;
+    data = new int[capacity];
+  }
+  data[size] = 7;
+  delete[] data;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-buffer-overflow"
+right = ['''The new array has no slots''', '''Twice 0 is still 0, so `data[0]` is outside the array. Growth needs a special case, such as going from 0 to 1.''']
+wrong = [
+  ['''`delete[]` of a null pointer''', '''Deleting `nullptr` is allowed and does nothing.'''],
+  ['''`new int[0]` is not allowed''', '''A zero-length `new[]` is legal and returns a pointer. You just may not access any element through it.'''],
+  ['''The growth test never succeeds''', '''`0 == 0` is true, so the block does run. The problem is the size it computes.'''],
+]
+
+[[mcq]]
+id = "r-copy-count"
+recall = true
+ask = '''The array is full. Which count completes the copy loop so it prints `3`?'''
+code = '''
+int size = 3;
+int new_capacity = 6;
+int* data = new int[3]{1, 2, 3};
+int* bigger = new int[new_capacity]{};
+for (int i = 0; i < ____; ++i) {
+  bigger[i] = data[i];
+}
+std::cout << bigger[2];
+delete[] data;
+delete[] bigger;
+'''
+verify = "fill"
+prints = "3"
+right = ['''`size`''', '''Only `size` elements of the old array are in use, and they are all that needs to move.''']
+wrong = [
+  ['''`new_capacity`''', '''That is the length of the new array. The old one is shorter, so the loop reads past its end.'''],
+  ['''`size + 1`''', '''The last pass reads `data[3]`, one past the end of a full three-element array.'''],
+  ['''`size - 1`''', '''The last element is left behind, so `bigger[2]` keeps its 0.'''],
+]
+
+[[mcq]]
+id = "r-missing-release"
+recall = true
+ask = '''This runs and prints correctly. What is still wrong with it?'''
+code = '''
+int main() {
+  int* data = new int[2]{1, 2};
+  int* bigger = new int[4]{};
+  bigger[0] = data[0];
+  bigger[1] = data[1];
+  data = bigger;
+  std::cout << data[1];
+  delete[] data;
+}
+'''
+verify = "leak"
+right = ['''The old array is leaked''', '''`data = bigger;` overwrites the only pointer to the two-element array. It had to be released with `delete[]` before that line.''']
+wrong = [
+  ['''The new array is leaked''', '''The final `delete[] data;` releases it, since `data` now points there.'''],
+  ['''The new array is deleted twice''', '''`bigger` and `data` share one address, but only one `delete[]` is run on it.'''],
+  ['''`data` dangles when printed''', '''When it prints, `data` points to the new array, which is still allocated.'''],
+]
+
+[[mcq]]
+id = "r-stale-twin"
+recall = true
+ask = '''Why is the last line undefined behavior?'''
+code = '''
+struct Buf {
+  int* data;
+};
+
+void Replace(Buf& buf) {
+  int* bigger = new int[4]{};
+  delete[] buf.data;
+  buf.data = bigger;
+}
+
+int main() {
+  Buf a{new int[2]{1, 2}};
+  Buf b = a;
+  Replace(a);
+  std::cout << b.data[0];
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''`b.data` still holds the released address''', '''`b` was copied while both shared one array. `Replace` released it and updated only `a`, so the pointer in `b` now dangles.''']
+wrong = [
+  ['''`Replace` changed only a copy of `a`''', '''The parameter is `Buf&`, so it is `a` itself and `a.data` really is updated.'''],
+  ['''`Replace` set `b.data` to `nullptr`''', '''`Replace` never touches `b`. Its pointer keeps the old address, and that is exactly the problem.'''],
+  ['''The new array is shorter than needed''', '''Index 0 is inside any array of four. The trouble is which array `b` points to.'''],
+]
+

@@ -1,0 +1,1005 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>The derived object · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="63">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-copies-need-care" data-marks=""><span>Why copies need care</span></a></li><li><a href="#slicing" data-marks="q:63.slice-value-param q:63.slice-which-line"><span>Slicing</span></a></li><li><a href="#what-the-compiler-generates" data-marks="q:63.generated-delegate q:63.when-write-none"><span>What the compiler generates</span></a></li><li><a href="#when-the-defaults-are-wrong" data-marks="q:63.shallow-result"><span>When the defaults are wrong</span></a></li><li><a href="#rule-of-three-for-derived-classes" data-marks="q:63.dtor-delegation q:63.copy-ctor-blank q:63.assign-prefix q:63.base-assign q:63.call-order-assign"><span>Rule of Three for derived classes</span></a></li><li><a href="#skipping-the-delegation" data-marks="q:63.forgot-base-copy c:63.fix-delegation"><span>Skipping the delegation</span></a></li><li><a href="#putting-it-together" data-marks="q:63.keep-whole c:63.no-slice-collect"><span>Putting it together</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:63.r-vector-slice q:63.r-full-copy-order q:63.r-self-assign q:63.r-no-default-base"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="63-1"><span>Strip the Glow</span></a></li><li><a href="#problem-2" data-pmark="63-2"><span>Counting Edits Safely</span></a></li><li><a href="#problem-3" data-pmark="63-3"><span>Order of the Copy Calls</span></a></li><li><a href="#problem-4" data-pmark="63-4"><span>Weighted Samples Copy Control</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 14, lesson 69 of 76</p>
+      <h1>The derived object</h1>
+      <p class="lede">Copying a derived object by value can slice off its derived part, and a derived class that owns memory must delegate its copy and assignment work to its base.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-copies-need-care">Why copies need care</h2>
+<p>Last lesson you saw that a derived object is a base subobject with the derived members laid out after it, and that a base reference or pointer is a narrow window onto the whole object:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>ImagePost object
++----------------------+
+| Post subobject       |   &lt;-- a Post&amp; or Post* sees this part
+|   author_, likes_    |
++----------------------+
+| url_                 |
++----------------------+</code></pre></div>
+<p>Copying is a different matter. A reference or pointer <em>looks at</em> the existing object. A copy builds a <strong>new</strong> one, and the type you copy into decides how much of the original survives. Two questions follow, and this lesson answers both:</p>
+<ul>
+<li>What happens when you copy a derived object into a base-type variable?</li>
+<li>When a derived class owns memory on the free store, how do the destructor, copy constructor, and copy assignment operator work together with the base class's versions?</li>
+</ul>
+<h2 id="slicing">Slicing</h2>
+<p>Writing <code>Post plain = image;</code>, where <code>image</code> is an <code>ImagePost</code>, declares a <code>Post</code> and initializes it from the <code>Post</code> part of <code>image</code>. The constructor that runs is <code>Post</code>'s copy constructor. It knows how to copy the data members that <code>Post</code> declares and knows nothing about <code>url_</code>, so the URL is not copied. <code>plain</code> is an ordinary <code>Post</code>, and the <code>ImagePost</code> data does not exist in it anywhere. This is <strong>object slicing</strong>: copying a derived object into a base-type object keeps only the base portion.</p>
+<p>Slicing is not a language bug. You asked for a <code>Post</code>, and you got one. The following program shows it happening in four different places, with copy functions that announce themselves:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">author_</span><span class="p">(</span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Post</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">author_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">author_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  Post copy constructor</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">author_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">author_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  Post copy assignment</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">ImagePost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">url</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">author</span><span class="p">),</span><span class="w"> </span><span class="n">url_</span><span class="p">(</span><span class="n">url</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">ImagePost</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">other</span><span class="p">),</span><span class="w"> </span><span class="n">url_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">url_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  ImagePost copy constructor</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetUrl</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">url_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">url_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">ShowByValue</span><span class="p">(</span><span class="n">Post</span><span class="w"> </span><span class="k">post</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  by value: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">post</span><span class="p">.</span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">ShowByRef</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="k">post</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  by reference: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="k">post</span><span class="p">.</span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="w"> </span><span class="n">image</span><span class="p">(</span><span class="s">"bob"</span><span class="p">,</span><span class="w"> </span><span class="s">"sunset.jpg"</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"pass by value:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">ShowByValue</span><span class="p">(</span><span class="n">image</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"pass by reference:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">ShowByRef</span><span class="p">(</span><span class="n">image</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"push into a vector&lt;Post&gt;:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Post</span><span class="o">&gt;</span><span class="w"> </span><span class="n">feed</span><span class="p">;</span>
+<span class="w">  </span><span class="n">feed</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">image</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"initialize a Post:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Post</span><span class="w"> </span><span class="n">plain</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">image</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"assign to a Post:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Post</span><span class="w"> </span><span class="n">other</span><span class="p">(</span><span class="s">"zed"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">other</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">image</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">boolalpha</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Post smaller than ImagePost: "</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="k">sizeof</span><span class="p">(</span><span class="n">Post</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="k">sizeof</span><span class="p">(</span><span class="n">ImagePost</span><span class="p">))</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">plain</span><span class="p">.</span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">feed</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>pass by value:
+  Post copy constructor
+  by value: bob
+pass by reference:
+  by reference: bob
+push into a vector&lt;Post&gt;:
+  Post copy constructor
+initialize a Post:
+  Post copy constructor
+assign to a Post:
+  Post copy assignment
+Post smaller than ImagePost: true
+bob bob bob</pre></div>
+<p><code>ImagePost</code>'s copy constructor never runs. Every copy goes through <code>Post</code>'s, because the destination is always a <code>Post</code>. The <code>ImagePost</code> argument binds to the <code>const Post&amp;</code> parameter of those functions through an upcast, and only the base portion is read. The last lines of output make the loss concrete: a <code>Post</code> object is physically smaller than an <code>ImagePost</code>, so there is no room in it for <code>url_</code>. Passing by reference, in contrast, makes no copy at all, and the <code>ImagePost</code> stays whole.</p>
+<p>The four cases are:</p>
+<ol>
+<li><strong>Passing by value.</strong> A parameter of type <code>Post</code> is initialized by copying the argument.</li>
+<li><strong>Storing in a container of values.</strong> A <code>std::vector&lt;Post&gt;</code> holds <code>Post</code> objects. Every push copies the argument into a <code>Post</code>, whatever its real type.</li>
+<li><strong>Initializing a base variable.</strong> <code>Post plain = image;</code> copies the base part.</li>
+<li><strong>Assigning to a base variable.</strong> <code>other = image;</code> calls <code>Post</code>'s assignment operator with the base part of <code>image</code>. The URL is not assigned anywhere, because <code>other</code> has no place to put it.</li>
+</ol>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: slicing happens silently</p>
+<p>The compiler does not warn about slicing, because the code does exactly what it says: it builds a <code>Post</code> from something that is a <code>Post</code>. You have to notice it yourself. Take parameters by <code>const Post&amp;</code> rather than <code>Post</code>. For a collection that must hold different kinds of posts, store pointers to objects that live elsewhere (for example <code>std::vector&lt;const Post*&gt;</code>) rather than <code>Post</code> values. Copying by value is right only when you really want the base part and nothing else.</p>
+</div>
+<section class="deck" data-deck="63.slice-value-param 63.slice-which-line" aria-label="Check yourself"></section>
+<h2 id="what-the-compiler-generates">What the compiler generates</h2>
+<p>If a derived class declares no destructor, copy constructor, or copy assignment operator, the compiler writes all three. The generated versions do the sensible thing in both portions of the object:</p>
+<ul>
+<li>The generated copy constructor calls the base class's copy constructor, then copies each derived data member.</li>
+<li>The generated copy assignment calls the base class's assignment operator, then assigns each derived data member.</li>
+<li>The generated destructor destroys the derived data members, and then the base destructor runs.</li>
+</ul>
+<p>You can watch this happen with a <code>TextPost</code> that declares none of the three, derived from a <code>Post</code> whose copy functions print:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">author_</span><span class="p">(</span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Post("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">author_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Post</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">author_</span><span class="p">(</span><span class="n">rhs</span><span class="p">.</span><span class="n">author_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Post copy of "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">author_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">author_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">author_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Post assign from "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">author_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Post</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"~Post("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">author_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="c1">// No destructor, copy constructor, or copy assignment written here.</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">TextPost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">body</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">author</span><span class="p">),</span><span class="w"> </span><span class="n">body_</span><span class="p">(</span><span class="n">body</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetBody</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">body_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">body_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="w"> </span><span class="n">a</span><span class="p">(</span><span class="s">"alice"</span><span class="p">,</span><span class="w"> </span><span class="s">"first"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="w"> </span><span class="n">b</span><span class="p">(</span><span class="s">"bob"</span><span class="p">,</span><span class="w"> </span><span class="s">"second"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"-- copy construct</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">TextPost</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"-- assign</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"-- result: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">GetBody</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">c</span><span class="p">.</span><span class="n">GetBody</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"-- end</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Post(alice)
+Post(bob)
+-- copy construct
+Post copy of alice
+-- assign
+Post assign from alice
+-- result: first first
+-- end
+~Post(alice)
+~Post(alice)
+~Post(alice)</pre></div>
+<p><code>TextPost</code> has no copy code of its own, yet copying and assigning it ran <code>Post</code>'s copy functions, and the body was copied too. At the end, each <code>TextPost</code> destructor ran and then <code>Post</code>'s destructor ran (by then all three authors read <code>alice</code>). When every data member of the derived class is a value type that copies itself correctly, such as <code>int</code>, <code>std::string</code>, and <code>std::vector</code>, <strong>you write none of the three</strong>, even if the base class owns memory and has its own versions.</p>
+<section class="deck" data-deck="63.generated-delegate 63.when-write-none" aria-label="Check yourself"></section>
+<h2 id="when-the-defaults-are-wrong">When the defaults are wrong</h2>
+<p>The generated functions copy pointers as pointers. If the derived class owns memory on the free store through a raw pointer, the copy shares that memory with the original:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Album</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Album</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">author</span><span class="p">),</span><span class="w"> </span><span class="n">ratings_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">]())</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Album</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">ratings_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">ratings_</span><span class="p">;</span><span class="w">   </span><span class="c1">// owns a free-store array</span>
+<span class="p">};</span>
+
+<span class="c1">// Album a("alice", 3);</span>
+<span class="c1">// Album b = a;   // generated copy: b.ratings_ and a.ratings_ hold the same address</span></code></pre></div>
+<p>Both objects now point to one array. When <code>b</code> goes out of scope it deletes the array, and then <code>a</code> deletes it again. That is a double free. Under AddressSanitizer the report looks like this (the addresses vary); without a sanitizer the program may crash with a different message or keep running on corrupted memory:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>ERROR: AddressSanitizer: attempting double-free on 0x602000000950 in thread T0</code></pre></div>
+<p>This is the shallow-copy problem from the Rule of Three, and it can appear independently in the base class and in the derived class. Whichever class owns free-store data needs its own destructor, copy constructor, and copy assignment operator, all three together. A base class that owns memory writes its own set. A derived class that adds <em>another</em> owned resource writes its own set as well, and then has to connect it to the base's set.</p>
+<section class="deck" data-deck="63.shallow-result" aria-label="Check yourself"></section>
+<h2 id="rule-of-three-for-derived-classes">Rule of Three for derived classes</h2>
+<p>There is one difference from a stand-alone class, and it is the whole subject of this section. <strong>As soon as you write your own copy constructor or copy assignment operator, the compiler stops delegating to the base class for you.</strong> The base portion is not copied unless you copy it yourself. The three functions delegate in three different ways:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Who calls the base version</th>
+<th>What your derived code does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Destructor</td>
+<td>The compiler, automatically, after your body finishes</td>
+<td>Deletes only the derived class's own resources</td>
+</tr>
+<tr>
+<td>Copy constructor</td>
+<td>You, by naming <code>Base(rhs)</code> in the initializer list</td>
+<td>Deep-copies the derived class's own resources</td>
+</tr>
+<tr>
+<td>Copy assignment</td>
+<td>You, by writing <code>Base::operator=(rhs)</code> in the body</td>
+<td>Replaces the derived class's own resources with copies</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="destructor">Destructor</h3>
+<p>Write the destructor as if the base class did not exist. It deletes what the derived class allocated. When its body ends, the compiler runs the base destructor, so the base's memory is released with no call from you. This is the derived-first, base-second order from the last lesson.</p>
+<section class="deck" data-deck="63.dtor-delegation" aria-label="Check yourself"></section>
+<h3 id="copy-constructor">Copy constructor</h3>
+<p>The initializer list names the base class's copy constructor, <code>Post(rhs)</code>, and then initializes the derived members with deep copies:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">ImagePost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">ImagePost</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span>
+<span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">rhs</span><span class="p">),</span><span class="w"> </span><span class="n">url_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="o">*</span><span class="n">rhs</span><span class="p">.</span><span class="n">url_</span><span class="p">))</span><span class="w"> </span><span class="p">{}</span></code></pre></div>
+<p><code>rhs</code> is an <code>ImagePost</code>, but <code>Post</code>'s copy constructor takes a <code>const Post&amp;</code>, and the upcast you learned last lesson makes it fit. Nothing is lost here: the base constructor copies the base portion, and the entries after it in the list copy the derived members. The base portion is built first, as always.</p>
+<section class="deck" data-deck="63.copy-ctor-blank" aria-label="Check yourself"></section>
+<h3 id="copy-assignment">Copy assignment</h3>
+<p>Assignment is the one you must write out by hand. Call the base class's <code>operator=</code> by its qualified name, then deal with the derived members:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">ImagePost</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">ImagePost</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Post</span><span class="o">::</span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">rhs</span><span class="p">);</span><span class="w">   </span><span class="c1">// assign the base portion</span>
+<span class="w">    </span><span class="o">*</span><span class="n">url_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">rhs</span><span class="p">.</span><span class="n">url_</span><span class="p">;</span><span class="w">      </span><span class="c1">// assign the derived portion</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The <code>Post::</code> prefix is required. A bare <code>operator=(rhs)</code> inside <code>ImagePost::operator=</code> would find <code>ImagePost</code>'s own function and call itself forever. The self-assignment check comes first so that <code>x = x</code> does not release or overwrite data before it is read.</p>
+<section class="deck" data-deck="63.assign-prefix 63.base-assign" aria-label="Check yourself"></section>
+<h3 id="all-three-together">All three together</h3>
+<p>This program gives both <code>Post</code> and <code>ImagePost</code> an owned <code>std::string</code> on the free store (standing in for any resource), and every special function prints a line so that you can see the order:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">author_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="n">author</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  Post("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">author_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Post</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">author_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="o">*</span><span class="n">rhs</span><span class="p">.</span><span class="n">author_</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  Post copy of "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">author_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Post</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  Post assign</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">*</span><span class="n">author_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">rhs</span><span class="p">.</span><span class="n">author_</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Post</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  ~Post("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">author_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">delete</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="n">author_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">*</span><span class="w"> </span><span class="n">author_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">ImagePost</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Post</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">author</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">url</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">author</span><span class="p">),</span><span class="w"> </span><span class="n">url_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="n">url</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  ImagePost("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">url_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">ImagePost</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Post</span><span class="p">(</span><span class="n">rhs</span><span class="p">),</span><span class="w"> </span><span class="n">url_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="o">*</span><span class="n">rhs</span><span class="p">.</span><span class="n">url_</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  ImagePost copy of "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">url_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">ImagePost</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  ImagePost assign</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">Post</span><span class="o">::</span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">      </span><span class="o">*</span><span class="n">url_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">rhs</span><span class="p">.</span><span class="n">url_</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">ImagePost</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  ~ImagePost("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">url_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">delete</span><span class="w"> </span><span class="n">url_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetUrl</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="n">url_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">*</span><span class="w"> </span><span class="n">url_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"create a and b:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="w"> </span><span class="n">a</span><span class="p">(</span><span class="s">"alice"</span><span class="p">,</span><span class="w"> </span><span class="s">"cat.jpg"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="w"> </span><span class="n">b</span><span class="p">(</span><span class="s">"bob"</span><span class="p">,</span><span class="w"> </span><span class="s">"dog.jpg"</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"copy construct c from a:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">ImagePost</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"assign a to b:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  b is now "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">GetAuthor</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">GetUrl</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"end of main:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>create a and b:
+  Post(alice)
+  ImagePost(cat.jpg)
+  Post(bob)
+  ImagePost(dog.jpg)
+copy construct c from a:
+  Post copy of alice
+  ImagePost copy of cat.jpg
+assign a to b:
+  ImagePost assign
+  Post assign
+  b is now alice cat.jpg
+end of main:
+  ~ImagePost(cat.jpg)
+  ~Post(alice)
+  ~ImagePost(cat.jpg)
+  ~Post(alice)
+  ~ImagePost(cat.jpg)
+  ~Post(alice)</pre></div>
+<p>Read the output against the table:</p>
+<ul>
+<li><strong>Construction.</strong> <code>Post(alice)</code> appears before <code>ImagePost(cat.jpg)</code>, because the base is built first.</li>
+<li><strong>Copy construction.</strong> <code>Post copy of alice</code> comes before <code>ImagePost copy of cat.jpg</code>, because the initializer list ran <code>Post(rhs)</code> before the derived member.</li>
+<li><strong>Assignment.</strong> <code>ImagePost assign</code> prints first, since that function is entered first, and then <code>Post assign</code> prints from the explicit <code>Post::operator=(rhs)</code> call. <code>b</code> ends up with both its author and its URL replaced.</li>
+<li><strong>Destruction.</strong> Each object prints its <code>ImagePost</code> line, then its <code>Post</code> line, for <code>c</code>, <code>b</code>, and <code>a</code> in reverse order of declaration. No code in <code>ImagePost</code>'s destructor calls <code>~Post</code>.</li>
+</ul>
+<section class="deck" data-deck="63.call-order-assign" aria-label="Check yourself"></section>
+<h2 id="skipping-the-delegation">Skipping the delegation</h2>
+<p>Leaving out either call is a silent bug. The code compiles, and the base portion is simply wrong. Here the base has a default constructor, and the two derived classes differ only in whether they delegate:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Base</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Base</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">tag_</span><span class="p">(</span><span class="s">"default"</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Base</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">tag</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">tag_</span><span class="p">(</span><span class="n">tag</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetTag</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">tag_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">tag_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Careful</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Base</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Careful</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">tag</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Base</span><span class="p">(</span><span class="n">tag</span><span class="p">),</span><span class="w"> </span><span class="n">n_</span><span class="p">(</span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Careful</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Careful</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Base</span><span class="p">(</span><span class="n">rhs</span><span class="p">),</span><span class="w"> </span><span class="n">n_</span><span class="p">(</span><span class="n">rhs</span><span class="p">.</span><span class="n">n_</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Careful</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Careful</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">Base</span><span class="o">::</span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">      </span><span class="n">n_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">n_</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetN</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">n_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">n_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Forgetful</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Base</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Forgetful</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">tag</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Base</span><span class="p">(</span><span class="n">tag</span><span class="p">),</span><span class="w"> </span><span class="n">n_</span><span class="p">(</span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Forgetful</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Forgetful</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">n_</span><span class="p">(</span><span class="n">rhs</span><span class="p">.</span><span class="n">n_</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Forgetful</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Forgetful</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">n_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">n_</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetN</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">n_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">n_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Careful</span><span class="w"> </span><span class="n">good</span><span class="p">(</span><span class="s">"alpha"</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Careful</span><span class="w"> </span><span class="n">good_copy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">good</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Forgetful</span><span class="w"> </span><span class="n">bad</span><span class="p">(</span><span class="s">"beta"</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Forgetful</span><span class="w"> </span><span class="n">bad_copy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">bad</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"careful copy:   "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">good_copy</span><span class="p">.</span><span class="n">GetTag</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">good_copy</span><span class="p">.</span><span class="n">GetN</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"forgetful copy: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">bad_copy</span><span class="p">.</span><span class="n">GetTag</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">bad_copy</span><span class="p">.</span><span class="n">GetN</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">Careful</span><span class="w"> </span><span class="n">good_target</span><span class="p">(</span><span class="s">"old"</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">);</span>
+<span class="w">  </span><span class="n">good_target</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">good</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Forgetful</span><span class="w"> </span><span class="n">bad_target</span><span class="p">(</span><span class="s">"old"</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">);</span>
+<span class="w">  </span><span class="n">bad_target</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">bad</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"careful assign:   "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">good_target</span><span class="p">.</span><span class="n">GetTag</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">good_target</span><span class="p">.</span><span class="n">GetN</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"forgetful assign: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">bad_target</span><span class="p">.</span><span class="n">GetTag</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">bad_target</span><span class="p">.</span><span class="n">GetN</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>careful copy:   alpha 1
+forgetful copy: default 2
+careful assign:   alpha 1
+forgetful assign: old 2</pre></div>
+<p><code>Forgetful</code>'s copy constructor did not name the base, so the base portion was built with <code>Base()</code> and its tag is <code>default</code>. Its assignment never touched the base portion, so the tag stayed <code>old</code>. In both cases the derived part (<code>n_</code>) was copied correctly, which is what makes the bug easy to miss. If the base has no default constructor, the omitted <code>Base(rhs)</code> becomes a compile error instead, which is the better outcome.</p>
+<div class="admonition tip">
+<p class="admonition-title">Both halves, every time</p>
+<p>Whenever you write a derived copy constructor or copy assignment operator, the first thing in it is the base delegation: <code>Base(rhs)</code> in the initializer list, or <code>Base::operator=(rhs);</code> in the body. Then handle the derived class's own members.</p>
+</div>
+<section class="deck" data-deck="63.forgot-base-copy" aria-label="Check yourself"></section><section class="exercise" id="ex-fix-delegation" data-exercise="63.fix-delegation" aria-label="Exercise"></section>
+<h2 id="putting-it-together">Putting it together</h2>
+<p>Slicing and the Rule of Three answer the same question: what happens to each portion of a derived object when it is passed, stored, or copied? A reference or pointer keeps the whole object. A copy into a base object keeps only the base portion. A copy into a derived object keeps everything, provided each class looks after its own portion and the derived class's code delegates to the base. The next lesson picks up the other side of the base-reference story: what happens when the base and derived classes define functions with the same name.</p>
+<section class="deck" data-deck="63.keep-whole" aria-label="Check yourself"></section><section class="exercise" id="ex-no-slice-collect" data-exercise="63.no-slice-collect" aria-label="Exercise"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Copying a derived object into a base-type object is <strong>slicing</strong>: only the base portion is copied, and the derived data is gone. It happens when you pass by value, store in a <code>std::vector&lt;Base&gt;</code>, initialize a base variable, or assign to one.</li>
+<li>Slicing is silent. Pass <code>const Base&amp;</code> and store pointers to objects owned elsewhere to keep the full object.</li>
+<li>If the derived class declares none of the three copy-control functions, the compiler generates them, and they call the base class's versions. That is correct when all derived members are value types.</li>
+<li>A derived class that owns free-store memory through a raw pointer needs its own destructor, copy constructor, and copy assignment operator together. Otherwise copies share one allocation and delete it twice.</li>
+<li>The destructor deletes only the derived class's own resources. The compiler calls the base destructor afterward.</li>
+<li>The copy constructor delegates through the initializer list: <code>Base(rhs)</code>. If you omit it, the base portion is default-constructed.</li>
+<li>The copy assignment operator delegates with an explicit call: <code>Base::operator=(rhs);</code>. If you omit it, the base portion is not assigned. The <code>Base::</code> prefix prevents infinite recursion.</li>
+<li>Guard against self-assignment, and keep the base delegation inside the guard.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="63.r-vector-slice 63.r-full-copy-order 63.r-self-assign 63.r-no-default-base"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="63-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Strip the Glow</h3>
+    <label class="solved"><input type="checkbox" data-solved="63-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A sticker app stores plain stickers, and a glowing sticker is a plain sticker with a brightness level. Printing a sticker sheet only needs the plain part, so the app sometimes wants to turn a glowing sticker into an ordinary one.</p>
+<p>Here is the provided base class. Its copy constructor announces itself so that you can see when a <code>Sticker</code> is copied. You do not write it, and you must not change it.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Sticker</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Sticker</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">label_</span><span class="p">(</span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Sticker</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Sticker</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">label_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">label_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"[Sticker copy]</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetLabel</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">label_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">label_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write the derived class <code>GlowSticker</code> and the function <code>Strip</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">GlowSticker</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Sticker</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">GlowSticker</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">brightness</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">GetBrightness</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">brightness_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Sticker</span><span class="w"> </span><span class="nf">Strip</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">GlowSticker</span><span class="o">&amp;</span><span class="w"> </span><span class="n">glow</span><span class="p">);</span></code></pre></div>
+<ul>
+<li>The <code>GlowSticker</code> constructor passes <code>label</code> up to <code>Sticker</code> and stores <code>brightness</code>.</li>
+<li><code>GlowSticker</code> declares <strong>no</strong> destructor, copy constructor, or copy assignment operator. It has only value members, so the compiler-generated ones are correct.</li>
+<li><code>Strip</code> returns a plain <code>Sticker</code> made by copying the <code>Sticker</code> part of <code>glow</code>. It must copy that part, not rebuild a new sticker from the label.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>label</code>: the sticker's label.</li>
+<li><code>brightness</code>: how bright the glow is.</li>
+<li><code>glow</code>: the glowing sticker given to <code>Strip</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>Strip</code> returns a <code>Sticker</code>. The only text the classes print is the line <code>[Sticker copy]</code> each time a <code>Sticker</code> is copy-constructed. The examples then print values from the objects.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>GlowSticker glow(&quot;star&quot;, 9);
+Sticker plain = Strip(glow);
+std::cout &lt;&lt; &quot;plain: &quot; &lt;&lt; plain.GetLabel() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>[Sticker copy]
+plain: star</pre></div></div></div><div class="why"><p><code>Strip</code> initializes a <code>Sticker</code> from a <code>GlowSticker</code>. That runs <code>Sticker</code>'s copy constructor once, which prints the line and copies the label. The brightness is not part of a <code>Sticker</code>, so the returned object does not have it.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>GlowSticker glow(&quot;moon&quot;, 4);
+GlowSticker twin = glow;
+std::cout &lt;&lt; &quot;twin: &quot; &lt;&lt; twin.GetLabel() &lt;&lt; &quot;, brightness &quot; &lt;&lt; twin.GetBrightness() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>[Sticker copy]
+twin: moon, brightness 4</pre></div></div></div><div class="why"><p>Copying a <code>GlowSticker</code> uses the compiler-generated copy constructor. It calls <code>Sticker</code>'s copy constructor for the base portion, which prints the line, and then copies <code>brightness_</code> itself. Nothing is lost, because the destination is a <code>GlowSticker</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>GlowSticker</code> inherits publicly from <code>Sticker</code>.</li>
+<li><code>1 &lt;= brightness &lt;= 100</code>, and <code>label</code> is not empty.</li>
+<li>Do not write any copy-control function (destructor, copy constructor, copy assignment operator) for <code>GlowSticker</code>.</li>
+<li><code>Strip</code> must make exactly one <code>Sticker</code> copy per call.</li>
+</ul></div>
+  <div class="vs" data-vs="63-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>A <code>GlowSticker</code> is a <code>Sticker</code>, so a function that returns a <code>Sticker</code> can return a <code>GlowSticker</code> object directly. The compiler then builds the return value with <code>Sticker</code>'s copy constructor, and that is the slicing you want here.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Sticker</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Sticker</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">label_</span><span class="p">(</span><span class="n">label</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Sticker</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Sticker</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">label_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">label_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"[Sticker copy]</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetLabel</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">label_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">label_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">GlowSticker</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Sticker</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">GlowSticker</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">label</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">brightness</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Sticker</span><span class="p">(</span><span class="n">label</span><span class="p">),</span><span class="w"> </span><span class="n">brightness_</span><span class="p">(</span><span class="n">brightness</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetBrightness</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">brightness_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">brightness_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Sticker</span><span class="w"> </span><span class="nf">Strip</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">GlowSticker</span><span class="o">&amp;</span><span class="w"> </span><span class="n">glow</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">glow</span><span class="p">;</span><span class="w"> </span><span class="p">}</span></code></pre></div>
+<p><code>return glow;</code> converts a <code>GlowSticker</code> to the function's return type, <code>Sticker</code>. The only way to build a <code>Sticker</code> from something that is already one is <code>Sticker</code>'s copy constructor, and it reads just the base portion of <code>glow</code>. That is object slicing, done on purpose. <code>Sticker(glow.GetLabel())</code> would also give the right label, but it would call the other constructor, so no <code>[Sticker copy]</code> line would print. <code>GlowSticker</code> needs no copy code of its own: the generated copy constructor delegates the base portion to <code>Sticker</code>'s.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="63-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Counting Edits Safely</h3>
+    <label class="solved"><input type="checkbox" data-solved="63-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A notes app keeps a title for each note. A <code>Note</code> base class is provided. You will write <code>CountedNote</code>, which also counts how many times its title has been edited. For this exercise the edit counter must live in its own <code>int</code> on the <strong>free store</strong>, so <code>CountedNote</code> owns a raw pointer and needs a destructor, copy constructor, and copy assignment operator that all work with the base class.</p>
+<p>Here is the provided base class. You do not write it, and you must not change it. It has only value members, so the compiler-generated copy functions are correct for it, and it has a default constructor that sets the title <code>"untitled"</code>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Note</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Note</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">title_</span><span class="p">(</span><span class="s">"untitled"</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Note</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">title</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">title_</span><span class="p">(</span><span class="n">title</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetTitle</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">title_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">SetTitle</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">title</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">title_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">title</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">title_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write <code>CountedNote</code>, which inherits publicly from <code>Note</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">CountedNote</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Note</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">CountedNote</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">title</span><span class="p">);</span>
+<span class="w">  </span><span class="n">CountedNote</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">CountedNote</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">  </span><span class="n">CountedNote</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">CountedNote</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">  </span><span class="o">~</span><span class="n">CountedNote</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Edit</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">new_title</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">GetEdits</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">edits_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<ul>
+<li>The constructor passes <code>title</code> to <code>Note</code> and allocates <code>edits_</code> with <code>new int(0)</code>.</li>
+<li><code>Edit</code> replaces the title with <code>new_title</code> (use the inherited <code>SetTitle</code>) and adds 1 to the count stored at <code>edits_</code>.</li>
+<li><code>GetEdits</code> returns the count.</li>
+<li>The copy constructor and copy assignment operator must copy <strong>both</strong> the title and the edit count, and each <code>CountedNote</code> must have its own separate <code>int</code> on the free store.</li>
+<li>The destructor releases the <code>int</code>.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>title</code>, <code>new_title</code>: note titles.</li>
+<li><code>rhs</code>: the note being copied or assigned from.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The class prints nothing. The examples print each note's title and edit count after the operations, as shown in their input blocks.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>CountedNote a(&quot;plan&quot;);
+a.Edit(&quot;plan v2&quot;);
+a.Edit(&quot;plan v3&quot;);
+CountedNote b = a;
+b.Edit(&quot;plan v4&quot;);
+std::cout &lt;&lt; &quot;a: &quot; &lt;&lt; a.GetTitle() &lt;&lt; &quot; (edits: &quot; &lt;&lt; a.GetEdits() &lt;&lt; &quot;)\n&quot;;
+std::cout &lt;&lt; &quot;b: &quot; &lt;&lt; b.GetTitle() &lt;&lt; &quot; (edits: &quot; &lt;&lt; b.GetEdits() &lt;&lt; &quot;)\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>a: plan v3 (edits: 2)
+b: plan v4 (edits: 3)</pre></div></div></div><div class="why"><p><code>b</code> starts as a copy of <code>a</code>: title <code>plan v3</code> and 2 edits. Its own edit then makes the count 3 without changing <code>a</code>, which shows that they do not share one <code>int</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>CountedNote a(&quot;alpha&quot;);
+a.Edit(&quot;alpha 2&quot;);
+CountedNote b(&quot;beta&quot;);
+b = a;
+a.Edit(&quot;alpha 3&quot;);
+CountedNote&amp; same = b;
+b = same;
+std::cout &lt;&lt; &quot;a: &quot; &lt;&lt; a.GetTitle() &lt;&lt; &quot; (edits: &quot; &lt;&lt; a.GetEdits() &lt;&lt; &quot;)\n&quot;;
+std::cout &lt;&lt; &quot;b: &quot; &lt;&lt; b.GetTitle() &lt;&lt; &quot; (edits: &quot; &lt;&lt; b.GetEdits() &lt;&lt; &quot;)\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>a: alpha 3 (edits: 2)
+b: alpha 2 (edits: 1)</pre></div></div></div><div class="why"><p>The assignment <code>b = a</code> copies the title <code>alpha 2</code> and the count 1 into <code>b</code>. The later edit to <code>a</code> does not reach <code>b</code>. Assigning <code>b</code> to itself through the alias <code>same</code> must leave it unchanged.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>CountedNote</code> inherits publicly from <code>Note</code>.</li>
+<li>Each object owns its own <code>int</code> on the free store. Do not share it between objects, and do not leak it.</li>
+<li>Do not modify <code>Note</code>. The base class's title is private, so reach it with <code>SetTitle</code> and <code>GetTitle</code>.</li>
+<li>Titles are non-empty, and a note is edited at most 1,000 times.</li>
+</ul></div>
+  <div class="vs" data-vs="63-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>In the copy constructor, <code>Note(rhs)</code> in the initializer list copies the title. If you forget it, the compiler quietly builds the base portion with <code>Note()</code> and every copy is titled <code>untitled</code>. In the assignment operator, call <code>Note::operator=(rhs)</code> by its qualified name inside the self-assignment check, then copy the count through the pointers (<code>*edits_ = *rhs.edits_</code>), not the pointers themselves.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Note</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Note</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">title_</span><span class="p">(</span><span class="s">"untitled"</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Note</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">title</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">title_</span><span class="p">(</span><span class="n">title</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetTitle</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">title_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">SetTitle</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">title</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">title_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">title</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">title_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">CountedNote</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Note</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">CountedNote</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">title</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Note</span><span class="p">(</span><span class="n">title</span><span class="p">),</span><span class="w"> </span><span class="n">edits_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">CountedNote</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">CountedNote</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Note</span><span class="p">(</span><span class="n">rhs</span><span class="p">),</span><span class="w"> </span><span class="n">edits_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">(</span><span class="o">*</span><span class="n">rhs</span><span class="p">.</span><span class="n">edits_</span><span class="p">))</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">CountedNote</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">CountedNote</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">Note</span><span class="o">::</span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">      </span><span class="o">*</span><span class="n">edits_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">rhs</span><span class="p">.</span><span class="n">edits_</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">CountedNote</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="w"> </span><span class="n">edits_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Edit</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">new_title</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">SetTitle</span><span class="p">(</span><span class="n">new_title</span><span class="p">);</span>
+<span class="w">    </span><span class="o">++*</span><span class="n">edits_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetEdits</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="n">edits_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">edits_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>The derived class's own resource is the <code>int</code> behind <code>edits_</code>. The copy constructor allocates a fresh <code>int</code> holding the same value, so the two notes never share it, and <code>Note(rhs)</code> hands the base portion to <code>Note</code>'s generated copy constructor. The assignment operator delegates the title with the explicit <code>Note::operator=(rhs)</code> and then copies the value into the <code>int</code> that <code>edits_</code> already points to; because <code>edits_</code> is never null, no reallocation is needed. The destructor deletes only <code>edits_</code>, and the compiler runs <code>Note</code>'s destructor afterward. If you relied on the generated copy functions instead, two notes would share one <code>int</code> and delete it twice.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="63-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Order of the Copy Calls</h3>
+    <label class="solved"><input type="checkbox" data-solved="63-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A parts-tracking tool logs every construction, copy, assignment, and destruction of its objects. A base class <code>Part</code> is provided, and each of its special functions prints a line. You write the derived class <code>Gadget</code>, and its special functions must print a line as well, so that the combined log shows exactly which base and derived functions ran, and in what order.</p>
+<p><code>Gadget</code> only holds a <code>std::string</code>, so it would not normally need custom copy functions. Here you write them anyway so that each step announces itself, and so that the delegation to <code>Part</code> is visible in the log.</p>
+<p>Here is the base class. You do not write it, and you must not change it. It has a default constructor, so leaving out a base call is a silent mistake.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Part</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Part</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="s">"none"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Part()</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Part</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Part("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Part</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Part</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">rhs</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Part copy "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Part</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Part</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">id_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">id_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Part assign "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Part</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"~Part("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetId</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">id_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">id_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write <code>Gadget</code>, which inherits publicly from <code>Part</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Gadget</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Part</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Gadget</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">id</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">color</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Gadget</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Gadget</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Gadget</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Gadget</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Gadget</span><span class="p">();</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="nf">GetColor</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">color_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Each of the four special functions prints exactly one line, after the base portion has been handled:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Line it prints</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Constructor</td>
+<td><code>Gadget(&lt;color&gt;)</code></td>
+</tr>
+<tr>
+<td>Copy constructor</td>
+<td><code>Gadget copy &lt;color&gt;</code></td>
+</tr>
+<tr>
+<td>Copy assignment</td>
+<td><code>Gadget assign &lt;color&gt;</code></td>
+</tr>
+<tr>
+<td>Destructor</td>
+<td><code>~Gadget(&lt;color&gt;)</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>In each line, <code>&lt;color&gt;</code> is the gadget's own color after the operation. The copy constructor and the copy assignment operator must delegate the <code>Part</code> portion to <code>Part</code>'s own copy constructor and assignment operator. When an object is assigned to itself, the assignment operator must do nothing and print nothing.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>id</code>: the part id, forwarded to <code>Part</code>.</li>
+<li><code>color</code>: the gadget's color.</li>
+<li><code>rhs</code>: the gadget being copied or assigned from.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The log lines printed by the special functions, in the order the objects run them. The examples show the complete log.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>{
+  Gadget a(&quot;A1&quot;, &quot;red&quot;);
+  Gadget b = a;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Part(A1)
+Gadget(red)
+Part copy A1
+Gadget copy red
+~Gadget(red)
+~Part(A1)
+~Gadget(red)
+~Part(A1)</pre></div></div></div><div class="why"><p><code>a</code> is built base first: <code>Part(A1)</code>, then <code>Gadget(red)</code>. Copying <code>a</code> runs <code>Part</code>'s copy constructor before <code>Gadget</code>'s body, so <code>Part copy A1</code> comes first. At the closing brace, <code>b</code> is destroyed before <code>a</code>. Each gadget's own destructor line comes before its base's line.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>{
+  Gadget a(&quot;A1&quot;, &quot;red&quot;);
+  Gadget b(&quot;B2&quot;, &quot;blue&quot;);
+  b = a;
+  Gadget&amp; alias = b;
+  b = alias;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Part(A1)
+Gadget(red)
+Part(B2)
+Gadget(blue)
+Part assign A1
+Gadget assign red
+~Gadget(red)
+~Part(A1)
+~Gadget(red)
+~Part(A1)</pre></div></div></div><div class="why"><p>In <code>b = a</code>, the base assignment runs first (<code>Part assign A1</code>), then the gadget's own line prints. After that, <code>b</code> has the id <code>A1</code> and the color <code>red</code>, which is why both destructor lines for <code>b</code> show the copied values. The self-assignment <code>b = alias</code> prints nothing at all. Neither the base nor the derived assignment runs.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>Gadget</code> inherits publicly from <code>Part</code>.</li>
+<li>Print with <code>std::cout</code> and end each line with <code>"\n"</code>.</li>
+<li>Do not change <code>Part</code>. Use <code>Part(rhs)</code> and <code>Part::operator=(rhs)</code> to delegate.</li>
+<li>Do not write any code that calls <code>~Part</code> yourself.</li>
+<li>A self-assignment check is required, and it must come before any base call.</li>
+</ul></div>
+  <div class="vs" data-vs="63-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Think about what each function must call, and what it gets for free. The compiler runs <code>~Part</code> after your destructor body without being asked. The copy constructor needs <code>Part(rhs)</code> in its initializer list; otherwise the log would show <code>Part()</code>. The assignment operator needs an explicit <code>Part::operator=(rhs)</code>, and the print comes after it.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Part</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Part</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="s">"none"</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Part()</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Part</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Part("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Part</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Part</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">rhs</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Part copy "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Part</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Part</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">id_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">id_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Part assign "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Part</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"~Part("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetId</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">id_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">id_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Gadget</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Part</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Gadget</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">id</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">color</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Part</span><span class="p">(</span><span class="n">id</span><span class="p">),</span><span class="w"> </span><span class="n">color_</span><span class="p">(</span><span class="n">color</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Gadget("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">color_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Gadget</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Gadget</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Part</span><span class="p">(</span><span class="n">rhs</span><span class="p">),</span><span class="w"> </span><span class="n">color_</span><span class="p">(</span><span class="n">rhs</span><span class="p">.</span><span class="n">color_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Gadget copy "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">color_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Gadget</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Gadget</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">Part</span><span class="o">::</span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">      </span><span class="n">color_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">color_</span><span class="p">;</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Gadget assign "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">color_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Gadget</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"~Gadget("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">color_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">GetColor</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">color_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">color_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>The three functions delegate in three different ways. The constructor and the copy constructor name the base in the initializer list: <code>Part(id)</code> and <code>Part(rhs)</code>. The copy assignment operator calls <code>Part::operator=(rhs)</code> explicitly in its body, inside the self-assignment check. The destructor calls nothing: its body prints one line, and the compiler then destroys <code>color_</code> and runs <code>~Part</code>. In the logs, the copy constructor prints <code>Part copy</code> first only because the base is constructed before the body runs. In assignment, the order comes from your code: the base call is written first, so its line prints first.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="63-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Weighted Samples Copy Control</h3>
+    <label class="solved"><input type="checkbox" data-solved="63-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A lab records integer measurements in a <code>Samples</code> object, which owns an array of them on the free store. A subclass, <code>WeightedSamples</code>, adds a second free-store array: one weight for each sample. Both classes own memory, so both need a destructor, a copy constructor, and a copy assignment operator, and the derived versions have to cooperate with the base versions. Two objects may have different sizes, so assignment can change how big an object's arrays are.</p>
+<p>Here is the provided base class. It has a complete Rule of Three. You do not write it, and you must not change it. Note that it has no default constructor.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Samples</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Samples</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">count_</span><span class="p">(</span><span class="n">count</span><span class="p">),</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">]())</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Samples</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Samples</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">count_</span><span class="p">(</span><span class="n">rhs</span><span class="p">.</span><span class="n">count_</span><span class="p">),</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">rhs</span><span class="p">.</span><span class="n">count_</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Samples</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Samples</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">fresh</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">rhs</span><span class="p">.</span><span class="n">count_</span><span class="p">];</span>
+<span class="w">      </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">fresh</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="w">      </span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">fresh</span><span class="p">;</span>
+<span class="w">      </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">count_</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Samples</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Count</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Get</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Set</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write <code>WeightedSamples</code>, which inherits publicly from <code>Samples</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">WeightedSamples</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Samples</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">WeightedSamples</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">);</span>
+<span class="w">  </span><span class="n">WeightedSamples</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">WeightedSamples</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">  </span><span class="n">WeightedSamples</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">WeightedSamples</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">  </span><span class="o">~</span><span class="n">WeightedSamples</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">GetWeight</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">SetWeight</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">weight</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">WeightedSum</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">weights_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<ul>
+<li><code>weights_</code> points to a free-store array with exactly <code>Count()</code> entries. The constructor creates <code>count</code> samples (all 0, through the base class) and <code>count</code> weights, <strong>all equal to 1</strong>.</li>
+<li><code>GetWeight</code> and <code>SetWeight</code> read and write one weight. <code>WeightedSum</code> returns the sum over every index <code>i</code> of <code>Get(i) * GetWeight(i)</code>.</li>
+<li>The copy constructor makes a full, independent copy of the samples and the weights.</li>
+<li>The copy assignment operator makes the left object an independent copy of the right one, including when the two have different counts. Afterwards the weights array must again have exactly <code>Count()</code> entries. Assigning an object to itself must leave it unchanged.</li>
+<li>The destructor releases the weights.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>count</code>: how many samples (and weights) to create.</li>
+<li><code>i</code>, <code>value</code>, <code>weight</code>: an index, a sample value, and a weight.</li>
+<li><code>rhs</code>: the object being copied or assigned from.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The class prints nothing. The examples print each object's size and weighted sum.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>WeightedSamples a(3);
+a.Set(0, 1);
+a.Set(1, 2);
+a.Set(2, 3);
+a.SetWeight(0, 10);
+a.SetWeight(1, 20);
+a.SetWeight(2, 30);
+WeightedSamples b = a;
+b.Set(0, 99);
+b.SetWeight(2, 0);
+std::cout &lt;&lt; &quot;a: &quot; &lt;&lt; a.Count() &lt;&lt; &quot; samples, weighted sum &quot; &lt;&lt; a.WeightedSum() &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;b: &quot; &lt;&lt; b.Count() &lt;&lt; &quot; samples, weighted sum &quot; &lt;&lt; b.WeightedSum() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>a: 3 samples, weighted sum 140
+b: 3 samples, weighted sum 1030</pre></div></div></div><div class="why"><p>For <code>a</code>, the sum is <code>1*10 + 2*20 + 3*30 = 140</code>. <code>b</code> starts as a full copy. Changing its first sample to 99 and its last weight to 0 gives <code>99*10 + 2*20 + 3*0 = 1030</code>, and <code>a</code> is unaffected because neither array is shared.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>WeightedSamples small(1);
+small.Set(0, 5);
+WeightedSamples big(4);
+for (int i = 0; i &lt; 4; ++i) {
+  big.Set(i, i + 1);
+  big.SetWeight(i, 2);
+}
+small = big;
+big.Set(3, 100);
+WeightedSamples&amp; alias = small;
+small = alias;
+std::cout &lt;&lt; &quot;small: &quot; &lt;&lt; small.Count() &lt;&lt; &quot; samples, weighted sum &quot; &lt;&lt; small.WeightedSum() &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;big: &quot; &lt;&lt; big.Count() &lt;&lt; &quot; samples, weighted sum &quot; &lt;&lt; big.WeightedSum() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>small: 4 samples, weighted sum 20
+big: 4 samples, weighted sum 212</pre></div></div></div><div class="why"><p><code>small</code> started with one sample, and assignment grows it to four. The weights array must grow with it, or <code>WeightedSum</code> would read past the end. <code>small</code> copied the values 1, 2, 3, 4 with weight 2 each, so its sum is <code>2*(1+2+3+4) = 20</code>. The later change to <code>big</code> makes its sum <code>2*(1+2+3+100) = 212</code> and does not affect <code>small</code>. The self-assignment through <code>alias</code> must be harmless.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>WeightedSamples</code> inherits publicly from <code>Samples</code>.</li>
+<li><code>1 &lt;= count &lt;= 1000</code>, <code>-1000 &lt;= value, weight &lt;= 1000</code>, and indices are always in range.</li>
+<li>Do not modify <code>Samples</code>. In <code>WeightedSamples</code>, use its public interface (<code>Count</code>, <code>Get</code>, <code>Set</code>) and its Rule-of-Three functions.</li>
+<li>No memory may leak and no array may be shared or freed twice. The tests run under a memory checker.</li>
+<li>Do not use <code>std::vector</code> or any other container for the weights.</li>
+</ul></div>
+  <div class="vs" data-vs="63-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The copy constructor needs <code>Samples(rhs)</code> in its initializer list. The base class has no default constructor, so omitting it will not compile. The assignment operator has an order problem: call <code>Samples::operator=(rhs)</code> first, and then <code>Count()</code> is already the new size, so you can allocate a weights array of that size, copy <code>rhs.weights_</code> into it, delete the old array, and switch pointers. Do all of this inside a self-assignment check; deleting <code>weights_</code> and then copying from it would read freed memory.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Samples</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Samples</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">count_</span><span class="p">(</span><span class="n">count</span><span class="p">),</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">]())</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Samples</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Samples</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">count_</span><span class="p">(</span><span class="n">rhs</span><span class="p">.</span><span class="n">count_</span><span class="p">),</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">rhs</span><span class="p">.</span><span class="n">count_</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Samples</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Samples</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">fresh</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">rhs</span><span class="p">.</span><span class="n">count_</span><span class="p">];</span>
+<span class="w">      </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">fresh</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="w">      </span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">fresh</span><span class="p">;</span>
+<span class="w">      </span><span class="n">count_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">count_</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Samples</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Count</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Get</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Set</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">WeightedSamples</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Samples</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">WeightedSamples</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Samples</span><span class="p">(</span><span class="n">count</span><span class="p">),</span><span class="w"> </span><span class="n">weights_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">weights_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">WeightedSamples</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">WeightedSamples</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">Samples</span><span class="p">(</span><span class="n">rhs</span><span class="p">),</span><span class="w"> </span><span class="n">weights_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">rhs</span><span class="p">.</span><span class="n">Count</span><span class="p">()])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">Count</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">weights_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">weights_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">WeightedSamples</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">WeightedSamples</span><span class="o">&amp;</span><span class="w"> </span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">rhs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">Samples</span><span class="o">::</span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">rhs</span><span class="p">);</span>
+<span class="w">      </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">fresh</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">Count</span><span class="p">()];</span>
+<span class="w">      </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">Count</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">fresh</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">rhs</span><span class="p">.</span><span class="n">weights_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">weights_</span><span class="p">;</span>
+<span class="w">      </span><span class="n">weights_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">fresh</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">WeightedSamples</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">weights_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">GetWeight</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">weights_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">SetWeight</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">weight</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">weights_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">weight</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">WeightedSum</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">sum</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">Count</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">sum</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">Get</span><span class="p">(</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">GetWeight</span><span class="p">(</span><span class="n">i</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">sum</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">weights_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Each class manages its own array, and the derived functions connect to the base functions in the three standard ways. The copy constructor passes <code>rhs</code> to <code>Samples(rhs)</code> through the initializer list, so the base portion is deep-copied first, and <code>Count()</code> is already correct when the derived body runs. The assignment operator calls <code>Samples::operator=(rhs)</code> explicitly. After that call <code>Count()</code> equals <code>rhs.Count()</code>, which is the size the new weights array needs. The new array is filled before the old one is released, and everything sits inside the self-assignment check. The destructor frees only <code>weights_</code>, and the compiler then runs <code>~Samples</code>, which frees the samples.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="68-inheritance.html"><span>Previous</span><strong>Inheritance</strong></a><a class="next" href="70-inclusion-polymorphism.html"><span>Next lesson</span><strong>Inclusion polymorphism</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/63.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

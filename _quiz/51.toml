@@ -1,0 +1,458 @@
+[[mcq]]
+id = "which-member-is-t"
+after = "Defining a class template"
+ask = '''This class is being turned into a template that can queue any type. Which `int` should **not** become `T`?'''
+code = '''
+class IntQueue {
+ public:
+  void Push(int value);
+  int Front() const;
+  int Size() const;
+
+ private:
+  std::vector<int> items_;
+};
+'''
+verify = "compiles"
+right = ['''The return type of `Size`''', '''A count of elements is a whole number whatever is stored. `T` belongs only where the stored type appears.''']
+wrong = [
+  ['''The parameter of `Push`''', '''`Push` receives an element to store, so its type must follow the element type.'''],
+  ['''The return type of `Front`''', '''`Front` hands back a stored element, so it has to return the element type.'''],
+  ['''The one in `std::vector<int>`''', '''This is the storage for the elements. Left as `int`, the queue could only ever hold integers.'''],
+]
+
+[[mcq]]
+id = "box-conversion"
+after = "Defining a class template"
+ask = '''What does this print?'''
+code = '''
+template <typename T>
+class Box {
+ public:
+  explicit Box(const T& value) : value_(value) {}
+  T Twice() const { return value_ + value_; }
+
+ private:
+  T value_;
+};
+
+int main() {
+  Box<int> a(2.7);
+  Box<std::string> b("ha");
+  std::cout << a.Twice() << " " << b.Twice();
+}
+'''
+verify = "output"
+right = ['''`4 haha`''', '''In `Box<int>` the parameter is `const int&`, so 2.7 is converted to 2 on the way in. In `Box<std::string>`, `+` appends.''']
+wrong = [
+  ['''`5.4 haha`''', '''The type in angle brackets decides `T`, not the argument. The fraction is gone before `value_` stores it.'''],
+  ['''`5 haha`''', '''The conversion happens once, to 2, before any addition. 2 + 2 is 4.'''],
+  ['''It does not compile''', '''The constructor parameter has a known type once `T` is given, so ordinary conversions apply.'''],
+]
+
+[[mcq]]
+id = "outside-header"
+after = "Members outside the class"
+ask = '''Which is the correct way to start the out-of-class definition of this member?'''
+code = '''
+template <typename T>
+class Stack {
+ public:
+  Stack& Push(const T& value);
+};
+'''
+verify = "compiles"
+right = ['''
+template <typename T>
+Stack<T>& Stack<T>::Push(const T& value)
+''', '''The header is repeated, and both the qualifier and the return type need `<T>` because the return type comes before the class scope is known.''']
+wrong = [
+  ['''
+template <typename T>
+Stack& Stack<T>::Push(const T& value)
+''', '''Before `Stack<T>::` has been read, the bare name `Stack` is only a template, not a type.'''],
+  ['''
+template <typename T>
+Stack<T>& Stack::Push(const T& value)
+''', '''`Stack::` names nothing, since `Stack` is a template. The class is `Stack<T>`.'''],
+  ['''
+Stack<T>& Stack<T>::Push(const T& value)
+''', '''The class's `template <typename T>` does not carry over, so `T` is undeclared here.'''],
+]
+
+[[type]]
+id = "ctor-name"
+after = "Members outside the class"
+ask = '''Fill in the start of this constructor definition, up to the `(`.'''
+code = '''
+template <typename T>
+class Cell {
+ public:
+  explicit Cell(const T& value);
+  T value_;
+};
+
+template <typename T>
+____(const T& value) : value_(value) {}
+
+int main() {
+  Cell<int> c(8);
+  std::cout << c.value_;
+}
+'''
+verify = "fill"
+prints = "8"
+answers = ["Cell<T>::Cell"]
+why = '''The scope is `Cell<T>`, and the constructor's own name is just `Cell`, with no angle brackets.'''
+
+[[mcq]]
+id = "mixed-boxes"
+after = "Each instantiation is a type"
+ask = '''Which line stops this from compiling?'''
+code = '''
+template <typename T>
+struct Box {
+  T value;
+};
+
+int main() {
+  Box<int> a{1};
+  Box<int> b{2};
+  Box<long> c{3};
+  a = b;
+  c.value = a.value;
+  a = c;
+}
+'''
+verify = "error"
+error_line = 12
+right = ['''`a = c;`''', '''`Box<int>` and `Box<long>` are unrelated classes. No assignment from one to the other exists, even though `long` and `int` convert.''']
+wrong = [
+  ['''`a = b;`''', '''Both are `Box<int>`, the same class, so the ordinary copy assignment applies.'''],
+  ['''`c.value = a.value;`''', '''The members are plain `long` and `int`, which convert as usual.'''],
+  ['''`Box<long> c{3};`''', '''Each type argument makes its own class. Using `long` alongside `int` is fine.'''],
+]
+
+[[mcq]]
+id = "lazy-members"
+after = "Members are checked on use"
+ask = '''`Plain` has no `operator<`. Which line is the first to cause a compile error?'''
+code = '''
+template <typename T>
+struct Pairing {
+  T first;
+  T second;
+  bool Ordered() const { return first < second; }
+  T First() const { return first; }
+};
+
+struct Plain { int n; };
+
+int main() {
+  Pairing<Plain> p{{1}, {2}};
+  std::cout << p.First().n;
+  std::cout << p.Ordered();
+}
+'''
+verify = "error"
+error_has = "invalid operands"
+right = ['''The call `p.Ordered()`''', '''A member's body is instantiated only when that member is used. This call is the first thing that needs `<` for `Plain`.''']
+wrong = [
+  ['''The declaration of `p`''', '''Creating the object instantiates the class layout, not every member function body.'''],
+  ['''The call `p.First()`''', '''`First` only copies a `Plain`, which needs nothing special.'''],
+  ['''The template itself''', '''`first < second` depends on `T`, so it cannot be judged until `Ordered` is used with a real type.'''],
+]
+
+[[mcq]]
+id = "pair-types"
+after = "Two type parameters"
+ask = '''What does this print?'''
+code = '''
+template <typename T, typename U>
+struct Duo {
+  T left;
+  U right;
+  U Total() const { return left + right; }
+};
+
+int main() {
+  Duo<int, double> a{1, 2.5};
+  Duo<double, int> b{2.5, 1};
+  std::cout << a.Total() << " " << b.Total();
+}
+'''
+verify = "output"
+right = ['''`3.5 3`''', '''Both add to 3.5, but `Total` returns `U`. In `b`, `U` is `int`, so the fraction is cut off on return.''']
+wrong = [
+  ['''`3.5 3.5`''', '''The two objects are different types. Swapping the arguments changes what `Total` returns.'''],
+  ['''`3 3`''', '''In `a`, `U` is `double`, and `1 + 2.5` keeps its fraction.'''],
+  ['''`3 3.5`''', '''The return type is the second parameter, `U`, not the first.'''],
+]
+
+[[mcq]]
+id = "shallow-template"
+after = "Owning memory in a template"
+ask = '''This template has a destructor but no copy operations. What goes wrong?'''
+code = '''
+template <typename T>
+class Holder {
+ public:
+  explicit Holder(const T& value) : data_(new T(value)) {}
+  ~Holder() { delete data_; }
+
+ private:
+  T* data_;
+};
+
+int main() {
+  Holder<int> a(5);
+  Holder<int> b = a;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "double-free"
+right = ['''Both destructors delete one `int`''', '''The default copy duplicates the pointer. Every instantiation of the template gets this same bug.''']
+wrong = [
+  ['''`b` is left with no value''', '''`b.data_` holds the same address as `a.data_`, so it sees the value. The trouble comes at destruction.'''],
+  ['''The `int` owned by `a` is leaked''', '''Nothing is left undeleted. The same object is deleted once too often.'''],
+  ['''It does not compile''', '''The compiler happily generates the copy constructor, which copies each member.'''],
+]
+
+[[code]]
+id = "holder-copy"
+after = "Owning memory in a template"
+title = "Make copies deep"
+kind = "function"
+prompt = '''
+`Holder<T>` owns one value on the free store. Define its **copy constructor** and **copy assignment operator** outside the class so each object owns its own value. Self-assignment must be safe.
+'''
+given = '''
+template <typename T>
+class Holder {
+ public:
+  explicit Holder(const T& value) : data_(new T(value)) {}
+  Holder(const Holder& other);
+  Holder& operator=(const Holder& other);
+  ~Holder() { delete data_; }
+
+  const T& Get() const { return *data_; }
+  void Set(const T& value) { *data_ = value; }
+
+ private:
+  T* data_;
+};
+'''
+starter = '''
+template <typename T>
+Holder<T>::Holder(const Holder& other) : data_(nullptr) {
+  // your code here
+}
+
+template <typename T>
+Holder<T>& Holder<T>::operator=(const Holder& other) {
+  // your code here
+  return *this;
+}
+'''
+solution = '''
+template <typename T>
+Holder<T>::Holder(const Holder& other) : data_(new T(*other.data_)) {}
+
+template <typename T>
+Holder<T>& Holder<T>::operator=(const Holder& other) {
+  *data_ = *other.data_;
+  return *this;
+}
+'''
+hint = '''The constructor needs a new allocation. Assignment already has one, so think about copying the value rather than the pointer.'''
+takeaway = '''A deep copy copies what the pointer points at, and you write it once for every `T`.'''
+leaks = true
+[[code.tests]]
+run = '''Holder<int> a(5);
+Holder<int> b = a;
+b.Set(9);
+std::cout << a.Get() << " " << b.Get();'''
+expect = "5 9"
+[[code.tests]]
+run = '''Holder<std::string> a("red");
+Holder<std::string> b("blue");
+b = a;
+a.Set("green");
+std::cout << a.Get() << " " << b.Get();'''
+expect = "green red"
+[[code.tests]]
+run = '''Holder<int> a(3);
+Holder<int>& same = a;
+a = same;
+std::cout << a.Get();'''
+expect = "3"
+
+[[mcq]]
+id = "where-definitions"
+after = "Definitions live in headers"
+ask = '''`box.hpp` holds the whole `Box<T>` template: a constructor and the members `Get`, `Set` and `Print`. `main.cc` only constructs a `Box<int>` and calls `Get`. Which member code is generated?'''
+right = ['''The constructor and `Get`, for `int`''', '''Code is made only for members that are used, and only for the types used. The header makes every body available when needed.''']
+wrong = [
+  ['''All four members, for `int`''', '''Instantiating a class does not instantiate every member function. `Set` and `Print` are never used.'''],
+  ['''All four members, for every type''', '''There is no list of every type. Only the types a file names are instantiated.'''],
+  ['''None, since it is all in a header''', '''Putting it in a header is what lets `main.cc` generate the code it needs.'''],
+]
+
+[[code]]
+id = "stack-members"
+after = "Definitions live in headers"
+title = "Finish a stack template"
+kind = "function"
+prompt = '''
+Define the three members of `Stack<T>` outside the class. `Push` adds a value on top. `Pop` removes and returns the top value. `Size` returns how many values it holds. `Pop` is only called on a non-empty stack.
+'''
+given = '''
+template <typename T>
+class Stack {
+ public:
+  void Push(const T& value);
+  T Pop();
+  int Size() const;
+
+ private:
+  std::vector<T> items_;
+};
+'''
+starter = '''
+template <typename T>
+void Stack<T>::Push(const T& value) {
+}
+
+template <typename T>
+T Stack<T>::Pop() {
+  return T();
+}
+
+template <typename T>
+int Stack<T>::Size() const {
+  return 0;
+}
+'''
+solution = '''
+template <typename T>
+void Stack<T>::Push(const T& value) {
+  items_.push_back(value);
+}
+
+template <typename T>
+T Stack<T>::Pop() {
+  T top = items_.back();
+  items_.pop_back();
+  return top;
+}
+
+template <typename T>
+int Stack<T>::Size() const {
+  return static_cast<int>(items_.size());
+}
+'''
+hint = '''The end of the vector is the top. `pop_back` returns nothing, so save the value first.'''
+takeaway = '''Every out-of-class member needs its own template header and the `Stack<T>::` qualifier.'''
+[[code.tests]]
+run = '''Stack<int> s;
+s.Push(1);
+s.Push(2);
+int top = s.Pop();
+std::cout << top << " " << s.Size();'''
+expect = "2 1"
+[[code.tests]]
+run = '''Stack<std::string> s;
+s.Push("a");
+s.Push("b");
+s.Push("c");
+s.Pop();
+std::cout << s.Pop() << " " << s.Size();'''
+expect = "b 1"
+[[code.tests]]
+run = '''Stack<double> s;
+std::cout << s.Size();'''
+expect = "0"
+
+# ---- recall
+
+[[mcq]]
+id = "r-template-function"
+recall = true
+ask = '''One function should accept a `Box<T>` of any `T`. Which declaration does that?'''
+code = '''
+template <typename T>
+struct Box {
+  T value;
+};
+'''
+verify = "compiles"
+right = ['''
+template <typename T>
+void Show(const Box<T>& box);
+''', '''The function is itself a template, so `T` is deduced from whichever box is passed.''']
+wrong = [
+  ['''
+template <typename T>
+void Show(const Box& box);
+''', '''`Box` alone is not a type outside the class. It needs a type argument.'''],
+  ['''
+void Show(
+    const Box<T>& box);
+''', '''Without a template header of its own, `T` is undeclared in this function.'''],
+  ['''
+void Show(
+    const Box<int>& box);
+''', '''This takes only `Box<int>`. A `Box<double>` is a different class and does not convert.'''],
+]
+
+[[mcq]]
+id = "r-default-construct"
+recall = true
+ask = '''A `Grid<T>` constructor does `data_(new T[size]())`. For which `T` does constructing a `Grid<T>` fail to compile?'''
+right = ['''A class with no default constructor''', '''Every element of the array must be built with no arguments. The requirement sits in the body, not in the signature.''']
+wrong = [
+  ['''A class that has no `operator<<`''', '''Allocating never prints anything. Only a member that prints would need it.'''],
+  ['''A type larger than a pointer''', '''`new` allocates whatever size the type needs. Size is no restriction.'''],
+  ['''A type such as `std::string`''', '''`std::string` has a default constructor, so the array starts out as empty strings.'''],
+]
+
+[[mcq]]
+id = "r-assign-return"
+recall = true
+ask = '''What does this print?'''
+code = '''
+template <typename T>
+struct Counter {
+  T total{};
+  Counter& Add(const T& x) {
+    total += x;
+    return *this;
+  }
+};
+
+int main() {
+  Counter<std::string> s;
+  Counter<int> n;
+  s.Add("a").Add("b");
+  n.Add(3).Add(4);
+  std::cout << s.total << n.total;
+}
+'''
+verify = "output"
+right = ['''`ab7`''', '''Each instantiation has its own `total`, and returning `*this` by reference lets the second `Add` work on the same object.''']
+wrong = [
+  ['''`a3`''', '''`Add` returns a reference, not a copy, so the second call changes the original too.'''],
+  ['''`abab7`''', '''There is one `std::string` in `s`, holding each piece once.'''],
+  ['''`b4`''', '''`+=` accumulates into `total`. It does not replace what was there.'''],
+]
+
+[[mcq]]
+id = "r-two-param-qualifier"
+recall = true
+ask = '''`Duo<T, U>` declares `const U& Right() const;`. Which qualifier belongs in front of `Right` in its definition?'''
+right = ['''`Duo<T, U>::`''', '''The class is named by all of its parameters, even if the member's signature mentions only one.''']
+wrong = [
+  ['''`Duo<U>::`''', '''`Duo` takes two type arguments. The one the function returns cannot stand alone.'''],
+  ['''`Duo::`''', '''`Duo` by itself is a template, not a class, so it has no scope to qualify with.'''],
+  ['''`Duo<typename T, typename U>::`''', '''`typename` belongs in the template header. The qualifier only uses the names.'''],
+]

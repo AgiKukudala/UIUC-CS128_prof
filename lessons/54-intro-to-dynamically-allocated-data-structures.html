@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Intro to dynamically allocated data structures · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="43">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-this-matters" data-marks=""><span>Why this matters</span></a></li><li><a href="#contiguous-storage-versus-a-chain" data-marks="q:43.which-workload"><span>Contiguous storage versus a chain</span></a></li><li><a href="#a-struct-that-points-to-itself" data-marks="q:43.node-inside-node"><span>A struct that points to itself</span></a></li><li><a href="#the-arrow-operator" data-marks="q:43.arrow-fill q:43.second-value"><span>The arrow operator</span></a></li><li><a href="#linking-nodes-by-hand" data-marks="q:43.bypass-trace"><span>Linking nodes by hand</span></a></li><li><a href="#walking-a-chain" data-marks="q:43.stop-on-last q:43.empty-walk"><span>Walking a chain</span></a></li><li><a href="#freeing-a-chain" data-marks="q:43.delete-head-only q:43.free-loop-fill c:43.build-chain"><span>Freeing a chain</span></a></li><li><a href="#gains-and-costs" data-marks="q:43.splice-wrong-order c:43.find-last"><span>Gains and costs</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:43.r-two-pointers q:43.r-remove-front q:43.r-local-in-chain q:43.r-position-cost"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="43-1"><span>Orders Above the Limit</span></a></li><li><a href="#problem-2" data-pmark="43-2"><span>Jump to the Node</span></a></li><li><a href="#problem-3" data-pmark="43-3"><span>Splice In, Then Free Everything</span></a></li><li><a href="#problem-4" data-pmark="43-4"><span>Copy the Big Ones</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 11, lesson 54 of 76</p>
+      <h1>Intro to dynamically allocated data structures</h1>
+      <p class="lede">A chain of separately allocated nodes, each holding a pointer to the next, avoids the shifting and copying that arrays require, and you walk it with a pointer and free it node by node.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-this-matters">Why this matters</h2>
+<p>An array is fast at one thing: reaching element <code>i</code>. Because the elements sit side by side in one block, <code>arr[i]</code> is a single address calculation, no matter how long the array is. That speed has a price, and the price comes from the same fact, contiguity.</p>
+<ul>
+<li><strong>Inserting or removing in the middle (or at the front) means shifting.</strong> The elements must stay packed with no gaps, so every element after the change has to move one slot. Removing the first of a million elements moves the other 999,999.</li>
+<li><strong>Growing means copying.</strong> The block has a fixed capacity. To add one more element when it is full, you allocate a bigger block, copy every element across, and free the old block, as you saw when you wrote a growable vector.</li>
+</ul>
+<p>Both costs trace back to the demand that neighbors be adjacent. So drop the demand. Let each element live in its own small allocation, wherever the free store puts it, and let each element hold the address of the next one. Now inserting means changing a pointer or two, and growing means allocating one new element. Nothing shifts and nothing is copied.</p>
+<p>This lesson builds that idea from the ground up with nothing but structs, pointers, <code>new</code>, and <code>delete</code>. It is the foundation for linked lists, which come next.</p>
+<h2 id="contiguous-storage-versus-a-chain">Contiguous storage versus a chain</h2>
+<p>Here is the same sequence stored both ways.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>Array: one block; the neighbors are adjacent
+
+   [ 10 | 20 | 30 ]
+     [0]  [1]  [2]
+
+Chain: three separate allocations, linked by pointers
+
+   head
+    |
+    v
+  +----+---+       +----+---+       +----+------+
+  | 10 | ●-+-----&gt; | 20 | ●-+-----&gt; | 30 | null |
+  +----+---+       +----+---+       +----+------+
+   at 0x5a0          at 0x2f0          at 0x7c8       (addresses are arbitrary)</code></pre></div>
+<p>In the chain, nothing says the nodes have to be near each other, or in order, in memory. The only thing that connects them is the address each node stores. The last node stores <code>nullptr</code> to say "nothing comes after me."</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th>Array</th>
+<th>Chain of nodes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Layout</td>
+<td>One contiguous block</td>
+<td>Separate allocations linked by pointers</td>
+</tr>
+<tr>
+<td>Reach the element at position <code>i</code></td>
+<td>One step: <code>arr[i]</code></td>
+<td>Follow <code>i</code> pointers from the start</td>
+</tr>
+<tr>
+<td>Insert or remove in the middle</td>
+<td>Shift everything after it</td>
+<td>Change a couple of pointers (once you are at the right spot)</td>
+</tr>
+<tr>
+<td>Grow by one element</td>
+<td>Copy everything if the block is full</td>
+<td>Allocate one new node</td>
+</tr>
+<tr>
+<td>Extra memory</td>
+<td>None</td>
+<td>One pointer per element, plus allocation overhead</td>
+</tr>
+</tbody>
+</table></div>
+<p>Neither wins everywhere. The chain trades fast access by position for cheap insertion and growth.</p>
+<section class="deck" data-deck="43.which-workload" aria-label="Check yourself"></section>
+<h2 id="a-struct-that-points-to-itself">A struct that points to itself</h2>
+<p>A <strong>node</strong> is the unit of a chain: one piece of data plus a link to the next node.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>The member <code>next</code> has type <code>Node*</code>, a pointer to another <code>Node</code>. A struct is allowed to contain a pointer to its own type. It is not allowed to contain itself, because that would be an object of infinite size:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="w"> </span><span class="n">next</span><span class="p">;</span><span class="w">     </span><span class="c1">// error: a Node would contain a Node, which contains a Node...</span>
+<span class="p">};</span></code></pre></div>
+<p>A pointer is a fixed size no matter what it points to, so <code>Node*</code> is fine. Both members have default initializers, so a node with no other information has value 0 and <code>next</code> equal to <code>nullptr</code>. Always give <code>next</code> a starting value. An uninitialized <code>next</code> holds garbage, and following it later crashes the program.</p>
+<p>The data does not have to be an <code>int</code>. Replace it with a <code>std::string name</code> and a <code>double gpa</code>, and the same shape stores a chain of students, where each student's link points at a friend. The pointer is what makes it a chain.</p>
+<section class="deck" data-deck="43.node-inside-node" aria-label="Check yourself"></section>
+<h2 id="the-arrow-operator">The arrow operator</h2>
+<p>You create a node on the free store like any other object, and you get back a pointer to it. To reach the node's members through that pointer you must dereference it first. Writing <code>p.value</code> fails, because <code>p</code> is a pointer and not a <code>Node</code>. Writing <code>*p.value</code> fails too, because <code>.</code> binds tighter than <code>*</code>, so it means <code>*(p.value)</code>. The version that works needs parentheses:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">7</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="o">*</span><span class="n">p</span><span class="p">).</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">   </span><span class="c1">// dereference first, then pick the member</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">p</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">     </span><span class="c1">// the same thing, spelled with the arrow</span>
+
+<span class="w">  </span><span class="n">p</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8</span><span class="p">;</span><span class="w">                      </span><span class="c1">// writes through the pointer</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">p</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>7
+7
+8</pre></div>
+<p>The <strong>arrow operator</strong> <code>-&gt;</code> is shorthand for "dereference this pointer, then access the member": <code>p-&gt;value</code> means <code>(*p).value</code>. Use <code>.</code> on an object and <code>-&gt;</code> on a pointer to an object. The arrow reads naturally when you follow links: <code>p-&gt;next-&gt;value</code> is the value in the node that <code>p</code>'s node points to.</p>
+<section class="deck" data-deck="43.arrow-fill 43.second-value" aria-label="Check yourself"></section>
+<h2 id="linking-nodes-by-hand">Linking nodes by hand</h2>
+<p>To build a chain, allocate each node, and store the address of the following node in each <code>next</code>. This program builds the chain from the diagram above, from the back to the front, so that each node can be given the address of the node after it as it is created.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">third</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">30</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">second</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">20</span><span class="p">,</span><span class="w"> </span><span class="n">third</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="n">second</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">first</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">first</span><span class="o">-&gt;</span><span class="n">next</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">first</span><span class="o">-&gt;</span><span class="n">next</span><span class="o">-&gt;</span><span class="n">next</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">third</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">second</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">first</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>10
+20
+30</pre></div>
+<p>You could also create all three with <code>nullptr</code> links and wire them afterward with statements such as <code>first-&gt;next = second;</code>. The result is the same.</p>
+<p>The memory has two parts. The three pointer variables live on the stack. The three nodes live on the free store, and the <code>next</code> members connect them:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> free store
+        +----+---+       +----+---+       +----+------+
+        | 10 | ●-+-----&gt; | 20 | ●-+-----&gt; | 30 | null |
+        +----+---+       +----+---+       +----+------+
+           ^                 ^                 ^
+           |                 |                 |
+ stack   first             second            third</code></pre></div>
+<p>Notice that <code>second</code> and <code>third</code> are redundant once the links exist: you can reach every node by starting at <code>first</code>. The pointer you keep for the start of a chain is usually called the <strong>head</strong>. A chain is just its head: if you have the head, you can reach everything, and if you lose it, you have lost everything.</p>
+<p>This is also why <code>first-&gt;next-&gt;next-&gt;value</code> works but is a fragile way to read the third node. If the chain had only two nodes, <code>first-&gt;next-&gt;next</code> would be <code>nullptr</code>, and following it would be undefined behavior.</p>
+<section class="deck" data-deck="43.bypass-trace" aria-label="Check yourself"></section>
+<h2 id="walking-a-chain">Walking a chain</h2>
+<p>A real chain might have ten nodes or ten thousand, so you cannot write one <code>-&gt;next</code> per node. The standard approach is to use a second pointer, conventionally named <code>current</code>, that starts at the head and moves forward one node at a time until it falls off the end.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Sum</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">;</span>
+<span class="w">    </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="nf">Find</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">target</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">target</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="n">current</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">third</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">30</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">second</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">20</span><span class="p">,</span><span class="w"> </span><span class="n">third</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="n">second</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"sum = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Sum</span><span class="p">(</span><span class="n">head</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">hit</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Find</span><span class="p">(</span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="mi">20</span><span class="p">);</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">hit</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">hit</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">25</span><span class="p">;</span><span class="w">               </span><span class="c1">// modifies the node inside the chain</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"second is now "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">second</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"found 99? "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">Find</span><span class="p">(</span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="mi">99</span><span class="p">)</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">"yes"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"no"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">third</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">second</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>sum = 60
+second is now 25
+found 99? no</pre></div>
+<p>The loop has the same three parts every time: start <code>current</code> at the head, stop when <code>current</code> is <code>nullptr</code>, and finish each pass by setting <code>current = current-&gt;next</code>. The loop condition <code>current != nullptr</code> also handles an empty chain, where <code>head</code> is <code>nullptr</code> and the body never runs.</p>
+<p><code>Find</code> returns a pointer to the node, not a copy of its value. That is why the caller can write through it and change the node that is inside the chain. It returns <code>nullptr</code> when the value is not there, so callers have to check before using the result.</p>
+<p>Reaching a position is a walk. To get the node at index 2, you start at the head and follow <code>next</code> twice. That is why position-based access costs more in a chain than in an array: the cost grows with the position.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: walking with the head itself</p>
+<p>If you advance <code>head</code> instead of a separate <code>current</code>, you overwrite the only pointer you had to the start of the chain:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">head</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">head</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">head</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span><span class="w">     </span><span class="c1">// the caller's chain is now unreachable</span>
+<span class="p">}</span></code></pre></div>
+<p>When the loop ends, <code>head</code> is <code>nullptr</code>, and every node is still allocated with nothing pointing at it. They are leaked. Keep the head fixed and move a copy.</p>
+</div>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: stopping one node too early or too late</p>
+<p>The condition <code>current != nullptr</code> visits every node. The condition <code>current-&gt;next != nullptr</code> stops <strong>on</strong> the last node, which is sometimes what you want, but it dereferences <code>current</code> before checking it, so it crashes on an empty chain where <code>current</code> is <code>nullptr</code>. Decide which node you want the loop to end on, and check for an empty chain separately in the second case.</p>
+</div>
+<section class="deck" data-deck="43.stop-on-last 43.empty-walk" aria-label="Check yourself"></section>
+<h2 id="freeing-a-chain">Freeing a chain</h2>
+<p>Every node came from <code>new</code>, so every node needs a <code>delete</code>. Deleting only the head leaves the rest allocated, with no pointer left to reach them. You have to walk the chain and delete the nodes one at a time. There is one trap: once a node is deleted, you can no longer read its <code>next</code>. So you save the next pointer <strong>before</strong> you delete.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">FreeChain</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">freed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">following</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span><span class="w">   </span><span class="c1">// save it before the node is gone</span>
+<span class="w">    </span><span class="k">delete</span><span class="w"> </span><span class="n">current</span><span class="p">;</span>
+<span class="w">    </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">following</span><span class="p">;</span>
+<span class="w">    </span><span class="o">++</span><span class="n">freed</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">freed</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">20</span><span class="p">,</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">30</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">}}};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"freed "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">FreeChain</span><span class="p">(</span><span class="n">head</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" nodes</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>freed 3 nodes</pre></div>
+<p>Each pass has the same shape: remember where the chain continues, delete this node, and move on to the remembered node. The nested <code>new</code> expressions in <code>main</code> build the same three-node chain in one line: each inner <code>new</code> produces an address, and that address becomes the <code>next</code> of the node being built around it.</p>
+<p>The tempting shortcut gets the order backwards:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">current</span><span class="p">;</span>
+<span class="w">  </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span><span class="w">   </span><span class="c1">// reads a node that has already been freed</span>
+<span class="p">}</span></code></pre></div>
+<p>That reads <code>current-&gt;next</code> from freed memory, which is undefined behavior. AddressSanitizer reports it as a heap-use-after-free.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: deleting something that did not come from <code>new</code></p>
+<p>Only call <code>delete</code> on nodes that were allocated with <code>new</code>. If you link a node that is an ordinary local variable into the chain, a walk that deletes every node will try to free stack memory, which is undefined behavior. A chain should be made of nodes that are all allocated the same way.</p>
+</div>
+<section class="deck" data-deck="43.delete-head-only 43.free-loop-fill" aria-label="Check yourself"></section><section class="exercise" id="ex-build-chain" data-exercise="43.build-chain" aria-label="Exercise"></section>
+<h2 id="gains-and-costs">Gains and costs</h2>
+<p>Here is the payoff from the start of the lesson, in miniature. To insert a value between the first and second nodes, you allocate one node and change two pointers. Nothing else moves.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Print</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" -&gt; "</span><span class="p">;</span>
+<span class="w">    </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"null</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">third</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">30</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">second</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">20</span><span class="p">,</span><span class="w"> </span><span class="n">third</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="n">second</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">first</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">extra</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="mi">15</span><span class="p">,</span><span class="w"> </span><span class="n">first</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">};</span><span class="w">   </span><span class="c1">// the new node points at the old second node</span>
+<span class="w">  </span><span class="n">first</span><span class="o">-&gt;</span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">extra</span><span class="p">;</span><span class="w">                       </span><span class="c1">// and the first node now points at the new one</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">first</span><span class="p">);</span>
+
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">third</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">second</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">extra</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">first</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>10 -&gt; 20 -&gt; 30 -&gt; null
+10 -&gt; 15 -&gt; 20 -&gt; 30 -&gt; null</pre></div>
+<p>The new node takes over the first node's old link, and then the first node is relinked to point at the new node. The three existing nodes stayed exactly where they were in memory. Compare that with an array, where inserting 15 at index 1 would shift 20 and 30 one slot to the right.</p>
+<p>The cost of the design was visible in the loops above. To reach any node you must walk from the head, so the time to find the node at position <code>i</code> is proportional to <code>i</code>. There is no <code>arr[i]</code> shortcut. You also took on a responsibility: you allocated every node, so you are the one who must delete every node, and the walk that does it must save each link before freeing its node.</p>
+<p>The next lessons turn this pattern into a proper linked list class that manages the head and does the insertion, removal, and cleanup for you.</p>
+<section class="deck" data-deck="43.splice-wrong-order" aria-label="Check yourself"></section><section class="exercise" id="ex-find-last" data-exercise="43.find-last" aria-label="Exercise"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>An array stores its elements contiguously. Indexing is one step, but inserting in the middle shifts elements, and growing a full array copies them all.</li>
+<li>A <strong>chain</strong> stores each element in its own allocation, and each element holds the address of the next. The last one holds <code>nullptr</code>.</li>
+<li>A <strong>node</strong> is a struct holding data and a <code>next</code> pointer to another node of the same type. A struct can hold a pointer to its own type, but not an object of its own type.</li>
+<li>Always give <code>next</code> an initial value, normally <code>nullptr</code>.</li>
+<li><code>p-&gt;member</code> means <code>(*p).member</code>: use <code>.</code> on an object and <code>-&gt;</code> on a pointer to an object.</li>
+<li>The pointer to the first node is the <strong>head</strong>. A chain is reached only through its head, so never lose it.</li>
+<li>Walk a chain with a separate <code>current</code> pointer: start at the head, loop while <code>current != nullptr</code>, and finish each pass with <code>current = current-&gt;next</code>. Do not move the head itself.</li>
+<li>Returning a <code>Node*</code> from a search lets the caller change the node in place. It returns <code>nullptr</code> when nothing matches.</li>
+<li>To free a chain, walk it and delete each node, saving the <code>next</code> pointer before the delete.</li>
+<li>Inserting into a chain changes a few pointers, and nothing is shifted or copied. Reaching position <code>i</code> takes <code>i</code> steps.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="43.r-two-pointers 43.r-remove-front 43.r-local-in-chain 43.r-position-cost"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="43-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Orders Above the Limit</h3>
+    <label class="solved"><input type="checkbox" data-solved="43-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A bakery keeps its pending orders in a chain of nodes allocated on the free store. Each node holds the number of loaves in one order and a pointer to the next order. The chain is reached through a pointer to its first node, the head, and an empty chain is represented by a <code>nullptr</code> head.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">      </span><span class="c1">// loaves in this order</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CountAbove</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">limit</span><span class="p">);</span></code></pre></div>
+<p>Write <code>CountAbove</code>, which returns how many orders in the chain have <strong>more than</strong> <code>limit</code> loaves. It must only read the chain: do not change, add, or delete any node.</p>
+<p>The test program also provides two helpers that you do not write. <code>MakeChain(values)</code> allocates one node per value and links them in order, returning the head (or <code>nullptr</code> for an empty list of values). <code>ReleaseChain(head)</code> deletes every node.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>head</code>: pointer to the first node, or <code>nullptr</code> if the chain is empty.</li>
+<li><code>limit</code>: an order counts only if its <code>value</code> is strictly greater than this number.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return the number of nodes whose <code>value</code> is greater than <code>limit</code>, as an <code>int</code>. For an empty chain the answer is 0.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* head = MakeChain({4, 9, 2, 9, 7});
+std::cout &lt;&lt; CountAbove(head, 5) &lt;&lt; &quot;\n&quot;;
+ReleaseChain(head);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>3</pre></div></div></div><div class="why"><p>The orders greater than 5 are 9, 9, and 7, so the answer is 3. The 4 and the 2 do not count.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::cout &lt;&lt; CountAbove(nullptr, 3) &lt;&lt; &quot;\n&quot;;
+Node* head = MakeChain({5, 5});
+std::cout &lt;&lt; CountAbove(head, 5) &lt;&lt; &quot;\n&quot;;
+ReleaseChain(head);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0
+0</pre></div></div></div><div class="why"><p>An empty chain has no orders, so the loop must not run at all. In the second chain both values equal the limit, and "more than" is a strict comparison, so neither counts.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The chain has between 0 and 10,000 nodes.</li>
+<li><code>-1,000,000 &lt;= value, limit &lt;= 1,000,000</code></li>
+<li>Every <code>next</code> pointer is either <code>nullptr</code> or the address of a valid node, and the chain ends in <code>nullptr</code> (there are no cycles).</li>
+<li>Do not change any node, and do not allocate or delete anything.</li>
+</ul></div>
+  <div class="vs" data-vs="43-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Walk the chain with a separate pointer that starts at <code>head</code>, and stop when it becomes <code>nullptr</code>. The loop condition handles the empty chain for free. At each node, compare <code>current-&gt;value</code> with <code>limit</code>, then move on with <code>current = current-&gt;next</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CountAbove</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">limit</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">limit</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">++</span><span class="n">count</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The function walks the chain with <code>current</code>, which starts at the head and is advanced with <code>current = current-&gt;next</code> until it runs off the end as <code>nullptr</code>. Because <code>current != nullptr</code> is checked before every dereference, an empty chain simply skips the loop and returns 0. The parameter <code>head</code> is a copy of the caller's pointer, so the function could even advance <code>head</code> itself without affecting the caller, but using a separate <code>current</code> keeps the intent clear.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="43-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Jump to the Node</h3>
+    <label class="solved"><input type="checkbox" data-solved="43-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A chain has no <code>chain[i]</code>. To reach the node at a given position you have to walk there from the head. Write a function that does the walk and hands back the node itself, so that the caller can read or change it in place.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="nf">NodeAt</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">);</span></code></pre></div>
+<p><code>NodeAt</code> returns a pointer to the node at position <code>index</code>, counting from 0 at the head. If there is no such node (the index is negative, or the chain has <code>index</code> nodes or fewer, or the chain is empty), it returns <code>nullptr</code>. It must not modify the chain.</p>
+<p>The test program also provides <code>MakeChain(values)</code>, which allocates one node per value and links them in order, returning the head, and <code>ReleaseChain(head)</code>, which deletes every node. You do not write them.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>head</code>: pointer to the first node, or <code>nullptr</code> if the chain is empty.</li>
+<li><code>index</code>: the 0-based position to look up.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>A <code>Node*</code>: the address of the node at position <code>index</code>, or <code>nullptr</code> if the chain does not have one. The examples use the returned pointer to change a value, or compare it with <code>nullptr</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* head = MakeChain({10, 20, 30, 40});
+Node* hit = NodeAt(head, 2);
+hit-&gt;value = 99;
+std::cout &lt;&lt; head-&gt;value &lt;&lt; &quot; &quot; &lt;&lt; head-&gt;next-&gt;value &lt;&lt; &quot; &quot;
+          &lt;&lt; head-&gt;next-&gt;next-&gt;value &lt;&lt; &quot; &quot; &lt;&lt; head-&gt;next-&gt;next-&gt;next-&gt;value &lt;&lt; &quot;\n&quot;;
+ReleaseChain(head);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>10 20 99 40</pre></div></div></div><div class="why"><p>The pointer returned for index 2 is the address of the third node itself, not a copy of it. Writing <code>hit-&gt;value = 99</code> therefore changes the value inside the chain, and the chain then reads <code>10 20 99 40</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* head = MakeChain({10, 20});
+std::cout &lt;&lt; (NodeAt(head, 2) == nullptr ? &quot;none&quot; : &quot;found&quot;) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; (NodeAt(head, -1) == nullptr ? &quot;none&quot; : &quot;found&quot;) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; (NodeAt(nullptr, 0) == nullptr ? &quot;none&quot; : &quot;found&quot;) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; NodeAt(head, 1)-&gt;value &lt;&lt; &quot;\n&quot;;
+ReleaseChain(head);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>none
+none
+none
+20</pre></div></div></div><div class="why"><p>The chain has two nodes, at positions 0 and 1, so position 2 is one past the end. A negative index never matches, and an empty chain has no position 0. Position 1 is the last node and is found normally.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The chain has between 0 and 10,000 nodes, and it ends in <code>nullptr</code>.</li>
+<li><code>-1,000,000 &lt;= index &lt;= 1,000,000</code></li>
+<li>Never dereference a null pointer. The function must be safe for every <code>head</code> and <code>index</code> above.</li>
+<li>Do not allocate or delete anything.</li>
+</ul></div>
+  <div class="vs" data-vs="43-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Reject a negative index first. After that, use a <code>current</code> pointer that starts at the head and takes <code>index</code> steps along the <code>next</code> links. The danger is that the chain might run out before you have taken all the steps, so stop stepping if <code>current</code> becomes <code>nullptr</code>. Whatever <code>current</code> holds when you finish is the answer, and <code>nullptr</code> is already the right answer for a chain that was too short.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="nf">NodeAt</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">index</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">step</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">step</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">index</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">step</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">current</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The loop takes up to <code>index</code> steps, and the <code>current != nullptr</code> test stops it early if the chain ends, so <code>current-&gt;next</code> is never read from a null pointer. If the loop finishes all its steps, <code>current</code> is the node at that position (or <code>nullptr</code> if the chain had exactly <code>index</code> nodes, since the last step then moved off the end). If it stopped early, <code>current</code> is already <code>nullptr</code>. One return statement covers all of those cases. An empty chain starts with <code>current == nullptr</code> and falls through the same way.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="43-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Splice In, Then Free Everything</h3>
+    <label class="solved"><input type="checkbox" data-solved="43-3"><span>Solved</span></label></header>
+  <div class="prose"><p>Two basic jobs on a chain are adding a node and freeing the whole chain. Write both.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="nf">InsertAfter</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">node</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">FreeChain</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">);</span></code></pre></div>
+<p><code>InsertAfter(node, value)</code> allocates a new node on the free store holding <code>value</code>, links it into the chain <strong>directly after</strong> <code>node</code>, and returns a pointer to the new node. Whatever used to follow <code>node</code> now follows the new node. If <code>node</code> is <code>nullptr</code>, throw <code>std::invalid_argument</code> with the message <code>"null node"</code> before allocating anything.</p>
+<p><code>FreeChain(head)</code> deletes every node of the chain that starts at <code>head</code> and returns how many nodes it deleted. An empty chain (<code>nullptr</code>) deletes nothing and returns 0.</p>
+<p>The test program also provides <code>MakeChain(values)</code>, which allocates one node per value and links them in order, returning the head; and <code>ToText(head)</code>, which returns the values joined by <code>" -&gt; "</code>, or <code>"(empty)"</code> for an empty chain. You do not write them.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>node</code>: a pointer to a node that is already in a chain, or <code>nullptr</code>.</li>
+<li><code>value</code>: the value to store in the new node.</li>
+<li><code>head</code>: pointer to the first node of the chain to free, or <code>nullptr</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>InsertAfter</code> returns the <code>Node*</code> of the new node. <code>FreeChain</code> returns an <code>int</code>, the number of nodes freed.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* head = MakeChain({10, 30});
+Node* added = InsertAfter(head, 20);
+InsertAfter(added, 25);
+std::cout &lt;&lt; ToText(head) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;freed &quot; &lt;&lt; FreeChain(head) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>10 -&gt; 20 -&gt; 25 -&gt; 30
+freed 4</pre></div></div></div><div class="why"><p><code>InsertAfter(head, 20)</code> puts 20 between 10 and 30 and returns the new node. Inserting 25 after that new node puts it between 20 and 30. The chain now has four nodes, and <code>FreeChain</code> deletes all four.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* head = MakeChain({1});
+InsertAfter(head, 2);
+std::cout &lt;&lt; ToText(head) &lt;&lt; &quot;\n&quot;;
+try {
+  InsertAfter(nullptr, 5);
+} catch (const std::invalid_argument&amp; e) {
+  std::cout &lt;&lt; &quot;error: &quot; &lt;&lt; e.what() &lt;&lt; &quot;\n&quot;;
+}
+std::cout &lt;&lt; &quot;freed &quot; &lt;&lt; FreeChain(head) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;freed &quot; &lt;&lt; FreeChain(nullptr) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>1 -&gt; 2
+error: null node
+freed 2
+freed 0</pre></div></div></div><div class="why"><p>Inserting after the last node adds a node at the end, because the old <code>next</code> of the last node was <code>nullptr</code> and the new node inherits it. A null <code>node</code> is rejected, and nothing is allocated. Freeing an empty chain returns 0.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The chain has between 0 and 10,000 nodes and ends in <code>nullptr</code>.</li>
+<li><code>-1,000,000 &lt;= value &lt;= 1,000,000</code></li>
+<li>Allocate each new node with <code>new</code> and release every node with <code>delete</code>, exactly once.</li>
+<li>Do not use <code>std::vector</code> or any other container.</li>
+</ul></div>
+  <div class="vs" data-vs="43-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>For <code>InsertAfter</code>, make the new node point at what <code>node</code> currently points to first, and only then make <code>node</code> point at the new node. If you do those two steps in the other order, you overwrite <code>node-&gt;next</code> and lose the rest of the chain. For <code>FreeChain</code>, save the next pointer in a local variable before you delete the current node. After the <code>delete</code>, the node's members no longer exist.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="nf">InsertAfter</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">node</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">node</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"null node"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">added</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="n">node</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">};</span>
+<span class="w">  </span><span class="n">node</span><span class="o">-&gt;</span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">added</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">added</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">FreeChain</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">freed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">following</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span>
+<span class="w">    </span><span class="k">delete</span><span class="w"> </span><span class="n">current</span><span class="p">;</span>
+<span class="w">    </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">following</span><span class="p">;</span>
+<span class="w">    </span><span class="o">++</span><span class="n">freed</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">freed</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>In <code>InsertAfter</code>, the brace initializer <code>Node{value, node-&gt;next}</code> reads the old link while the new node is being built, so the new node already points to the rest of the chain. The single assignment <code>node-&gt;next = added</code> then splices it in. The null check comes first so that a bad call allocates nothing.</p>
+<p><code>FreeChain</code> saves <code>current-&gt;next</code> in <code>following</code> before it deletes the node, because reading <code>current-&gt;next</code> after <code>delete current</code> would use freed memory, and AddressSanitizer would report it. The chain's head is not needed after the call, so the caller should not use it again.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="43-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Copy the Big Ones</h3>
+    <label class="solved"><input type="checkbox" data-solved="43-4"><span>Solved</span></label></header>
+  <div class="prose"><p>Given a chain, build a <strong>second, independent chain</strong> that contains copies of only some of its nodes. The original must be left untouched, and the two chains must share no nodes, so that changing or deleting one never affects the other.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="nf">CopyAtLeast</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">minimum</span><span class="p">);</span></code></pre></div>
+<p><code>CopyAtLeast</code> walks the chain that starts at <code>head</code> and returns the head of a new chain. The new chain has one newly allocated node for every original node whose <code>value</code> is <strong>at least</strong> <code>minimum</code> (greater than or equal), in the same order as in the original. If no node qualifies, or the original chain is empty, it returns <code>nullptr</code>.</p>
+<p>The caller owns both chains afterward and will free both.</p>
+<p>The test program also provides <code>MakeChain(values)</code>, which allocates one node per value and links them in order, returning the head; <code>ToText(head)</code>, which returns the values joined by <code>" -&gt; "</code>, or <code>"(empty)"</code> for an empty chain; and <code>ReleaseChain(head)</code>, which deletes every node. You do not write them.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>head</code>: pointer to the first node of the original chain, or <code>nullptr</code>.</li>
+<li><code>minimum</code>: the smallest value that gets copied.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>A <code>Node*</code>: the head of the new chain (or <code>nullptr</code>). The examples print both chains with <code>ToText</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* original = MakeChain({5, 1, 8, 3, 8});
+Node* copy = CopyAtLeast(original, 4);
+original-&gt;value = 100;
+std::cout &lt;&lt; ToText(original) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; ToText(copy) &lt;&lt; &quot;\n&quot;;
+ReleaseChain(original);
+ReleaseChain(copy);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>100 -&gt; 1 -&gt; 8 -&gt; 3 -&gt; 8
+5 -&gt; 8 -&gt; 8</pre></div></div></div><div class="why"><p>The values at least 4 are 5, 8, and 8, in their original order. The copy is made of new nodes, so changing the first original node to 100 afterward does not affect the copy, which still starts with 5.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Node* original = MakeChain({1, 2});
+Node* none = CopyAtLeast(original, 5);
+std::cout &lt;&lt; ToText(none) &lt;&lt; &quot;\n&quot;;
+Node* all = CopyAtLeast(original, 0);
+std::cout &lt;&lt; ToText(all) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; ToText(CopyAtLeast(nullptr, 0)) &lt;&lt; &quot;\n&quot;;
+ReleaseChain(original);
+ReleaseChain(all);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>(empty)
+1 -&gt; 2
+(empty)</pre></div></div></div><div class="why"><p>No value reaches 5, so the result is empty, even though the original chain is not. With a minimum of 0 every node qualifies and the copy has two nodes. An empty original produces an empty copy. The empty results are <code>nullptr</code>, so there is nothing to free for them.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The original chain has between 0 and 10,000 nodes and ends in <code>nullptr</code>.</li>
+<li><code>-1,000,000,000 &lt;= value, minimum &lt;= 1,000,000,000</code></li>
+<li>The returned chain must contain only new nodes. It must not reuse, link to, or modify any node of the original chain.</li>
+<li>Every node you allocate must be linked into the returned chain, so that the caller can free it. Nothing may leak.</li>
+<li>Do not use <code>std::vector</code> or any other container. Do not walk the new chain from its head to find its end for every node you add.</li>
+</ul></div>
+  <div class="vs" data-vs="43-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>You need two pointers into the new chain: its head, which you will return, and its tail, the last node added so far. The head starts as <code>nullptr</code>. The first copy you make becomes the head; every later copy is attached by setting <code>tail-&gt;next</code> to it. After attaching a copy, it becomes the new tail. Do not assume the first node of the original qualifies, so the head of the result may not be set until partway through the walk.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Node</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="nf">CopyAtLeast</span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">head</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">minimum</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">new_head</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">tail</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">head</span><span class="p">;</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span><span class="w"> </span><span class="n">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">minimum</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">Node</span><span class="o">*</span><span class="w"> </span><span class="n">copy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Node</span><span class="p">{</span><span class="n">current</span><span class="o">-&gt;</span><span class="n">value</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">};</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">new_head</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">new_head</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">copy</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">tail</span><span class="o">-&gt;</span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">copy</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">tail</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">copy</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">new_head</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The function runs two independent chains side by side. <code>current</code> walks the original and is only ever read. <code>new_head</code> and <code>tail</code> describe the result. Each copy is created with <code>next</code> equal to <code>nullptr</code>, so the result is always properly terminated no matter which copy turns out to be the last. The first copy has no previous node to hang from, so it becomes <code>new_head</code>; every later copy is attached at <code>tail-&gt;next</code>. Because <code>tail</code> is kept up to date, each attachment takes constant time instead of requiring a walk from the head.</p>
+<p>If nothing qualifies, <code>new_head</code> is never assigned, and the function returns <code>nullptr</code>, which is the right answer for an empty result. The copies hold their own <code>value</code> members, which is why modifying the original afterward leaves the copy unchanged.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="53-arrays-under-the-hood.html"><span>Previous</span><strong>Arrays under the hood</strong></a><a class="next" href="55-singly-linked-lists-part-1.html"><span>Next lesson</span><strong>Singly linked lists (part 1)</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/43.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

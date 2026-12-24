@@ -1,0 +1,359 @@
+[[mcq]]
+id = "stuck-loop"
+after = "Why a failed stream stays stuck"
+ask = '''Stream `in` holds `q 9`. How many of these three reads produce a value?'''
+code = '''
+std::istringstream in("q 9");
+int v = 0;
+int got = 0;
+for (int i = 0; i < 3; ++i) {
+  if (in >> v) {
+    ++got;
+  }
+}
+std::cout << got;
+'''
+verify = "output"
+right = ['''`0`''', '''The first read fails on `q`. The stream then refuses the other two, so the 9 is never looked at.''']
+wrong = [
+  ['''`1`''', '''This imagines the second read moving on to 9. A failed stream does not read at all.'''],
+  ['''`2`''', '''A failed read consumes nothing and leaves the stream unusable.'''],
+  ['''`3`''', '''`in >> v` is false when no value is produced.'''],
+]
+
+[[mcq]]
+id = "clear-only"
+after = "`clear()`: reset the flags"
+ask = '''What does this print?'''
+code = '''
+std::istringstream in("hi 3");
+int n = 0;
+in >> n;
+in.clear();
+std::string word;
+in >> word >> n;
+std::cout << word << " " << n;
+'''
+verify = "output"
+right = ['''`hi 3`''', '''`clear()` resets the flags but removes nothing, so `hi` is still first. Reading it as a string consumes it, and then 3 follows.''']
+wrong = [
+  ['''`3 0`''', '''This assumes `clear()` threw away `hi`. It discards no characters.'''],
+  ['''`i 3`''', '''The failed `int` read consumed nothing, not even the `h`.'''],
+  ['''`hi 0`''', '''Once `hi` is consumed, the next `int` read meets `3` and succeeds.'''],
+]
+
+[[mcq]]
+id = "ignore-limit"
+after = "`ignore()`: discard characters"
+ask = '''What does this print?'''
+code = '''
+std::istringstream in("12345,67");
+in.ignore(3, ',');
+int n = 0;
+in >> n;
+std::cout << n;
+'''
+verify = "output"
+right = ['''`45`''', '''The limit of 3 is reached before any comma, so only `123` is discarded. The read stops at the comma.''']
+wrong = [
+  ['''`67`''', '''The call stops at whichever comes first: the count or the delimiter.'''],
+  ['''`345`''', '''The count is 3, so three characters are removed.'''],
+  ['''`12345`''', '''`ignore` consumes characters for good, before the read sees them.'''],
+]
+
+[[mcq]]
+id = "delim-consumed"
+after = "`ignore()`: discard characters"
+ask = '''What does this print?'''
+code = '''
+std::istringstream in("ab;cd");
+in.ignore(100, ';');
+char c = '?';
+in >> c;
+std::cout << c;
+'''
+verify = "output"
+right = ['''`c`''', '''`ignore` discards through the delimiter, including the `;` itself.''']
+wrong = [
+  ['''`;`''', '''The delimiter is consumed, unlike a character that merely stops a `>>` read.'''],
+  ['''`b`''', '''Everything before the delimiter is discarded too.'''],
+  ['''`d`''', '''Nothing after the delimiter is removed, so `c` is next.'''],
+]
+
+[[mcq]]
+id = "wrong-order"
+after = "Clear first, then ignore"
+ask = '''What does this print?'''
+code = '''
+std::istringstream in("zz\n4");
+int n = 0;
+in >> n;
+in.ignore(100, '\n');
+in.clear();
+std::string s;
+in >> s;
+std::cout << s;
+'''
+verify = "output"
+right = ['''`zz`''', '''`ignore` is an input operation, so on a failed stream it does nothing. After `clear()` the bad text is still first.''']
+wrong = [
+  ['''`4`''', '''This would need `clear()` before `ignore()`.'''],
+  ['''`z`''', '''Nothing was consumed, so the whole word is still there.'''],
+  ['''Nothing''', '''`clear()` makes the stream readable again, and there is text left.'''],
+]
+
+[[mcq]]
+id = "recovery-order"
+after = "Recovering in a record-per-line file"
+ask = '''`in >> x` has just failed. Which sequence reaches the next line safely?'''
+right = ['''Check `eof`, then `clear`, then `ignore`''', '''At the end of the data there is nothing to recover. Otherwise reset the flags first so that `ignore` can work.''']
+wrong = [
+  ['''Check `eof`, then `ignore`, then `clear`''', '''`ignore` does nothing while the stream is failed.'''],
+  ['''`clear`, then `ignore`, then check `eof`''', '''`clear` wipes `eofbit` too. At the end you lose the fact that the input ran out.'''],
+  ['''Check `eof`, then `clear`, then read again''', '''The bad characters are still there, so the read fails the same way.'''],
+]
+
+[[type]]
+id = "skip-line"
+after = "`ignore()`: discard characters"
+ask = '''Fill in the delimiter so that the whole first line is discarded.'''
+code = '''
+std::istringstream in("junk here\n5");
+in.ignore(std::numeric_limits<std::streamsize>::max(), ____);
+int n = 0;
+in >> n;
+std::cout << n;
+'''
+verify = "fill"
+prints = "5"
+answers = ["'\\n'"]
+why = '''The delimiter is one `char`, so it takes single quotes. `ignore` discards through the newline with no practical limit on length.'''
+
+[[mcq]]
+id = "range-error"
+after = "Re-prompting for input"
+ask = '''The program wants 1 to 10, and the user types `25`. What is needed before asking again?'''
+right = ['''Nothing: the stream is still fine''', '''The read succeeded. Only the value is unacceptable, so just prompt and read again.''']
+wrong = [
+  ['''Call `clear()`, since the input was bad''', '''No flag was set, so there is nothing to clear.'''],
+  ['''Call `clear()` and then `ignore()`''', '''That is the recovery for a format failure. `25` was read and consumed normally.'''],
+  ['''Check `fail()`, which is now true''', '''The stream knows nothing about your range.'''],
+]
+
+[[mcq]]
+id = "forever"
+after = "Re-prompting for input"
+ask = '''This loop asks for a number. What happens if the input ends before one is given?'''
+code = '''
+int n = 0;
+while (!(std::cin >> n)) {
+  std::cin.clear();
+  std::cin.ignore(1000, '\n');
+}
+'''
+verify = "none"
+right = ['''It loops forever''', '''`clear()` makes the stream look usable, the next read fails at once, and nothing ever changes. Test `eof()` and leave the loop.''']
+wrong = [
+  ['''The loop ends with `n` equal to 0''', '''A failed read makes the condition true, so the loop continues.'''],
+  ['''`ignore` waits until more input arrives''', '''After the end there is no more input to wait for. `ignore` simply stops.'''],
+  ['''An exception ends the program''', '''Streams set flags by default. They do not throw.'''],
+]
+
+[[mcq]]
+id = "choose-ignore"
+after = "Choosing what to skip"
+ask = '''Records look like `3 4;` and several may share a line. After a damaged record, what should be skipped?'''
+right = ['''`ignore(max, ';')`''', '''The record ends at `;`, so discard through it. Other records on the same line survive.''']
+wrong = [
+  ['''`ignore(max, '\n')`''', '''This also throws away the good records later on the line.'''],
+  ['''`ignore()`''', '''This drops one character, leaving the rest of the damaged record to fail again.'''],
+  ['''`ignore(max, ' ')`''', '''A space sits inside a record, so this stops part way through.'''],
+]
+
+[[mcq]]
+id = "bare-ignore"
+after = "Discarding the leftover newline"
+ask = '''The user types `30 ` (with a trailing space), Enter, then `Kim`. What does `name` hold?'''
+code = '''
+int age = 0;
+std::string name;
+std::cin >> age;
+std::cin.ignore();
+std::getline(std::cin, name);
+'''
+verify = "none"
+right = ['''An empty string''', '''A bare `ignore()` drops only the space. The newline is still there, so `getline` returns an empty line.''']
+wrong = [
+  ['''`Kim`''', '''That needs the rest of the line discarded: `ignore(max, '\n')`.'''],
+  ['''A single space''', '''The space is the one character that `ignore()` removed.'''],
+  ['''`im`''', '''`ignore()` removed one character, and it was the space, not the `K`.'''],
+]
+
+[[code]]
+id = "next-int"
+after = "Choosing what to skip"
+title = "Skip to the next number"
+kind = "function"
+prompt = '''
+`NextInt` reads the next line that **starts** with an integer (after whitespace). Lines that do not are thrown away. Store the number in `out`, discard the rest of that line, and return `true`. Return `false` if the input ends first.
+'''
+starter = '''
+bool NextInt(std::istream& in, int& out) {
+  in >> out;
+  return true;
+}
+'''
+solution = '''
+bool NextInt(std::istream& in, int& out) {
+  const auto max = std::numeric_limits<std::streamsize>::max();
+  while (!(in >> out)) {
+    if (in.eof()) {
+      return false;
+    }
+    in.clear();
+    in.ignore(max, '\n');
+  }
+  in.ignore(max, '\n');
+  return true;
+}
+'''
+hint = '''Loop while the read fails. Inside, give up at end of input, otherwise recover in the right order.'''
+takeaway = '''Fail, check `eof`, `clear`, `ignore`: in that order, a bad line costs only itself.'''
+[[code.tests]]
+run = '''std::istringstream in("abc\nx y\n12 apples\n7\n");
+int n = 0;
+while (NextInt(in, n)) { std::cout << n << " "; }'''
+expect = "12 7"
+[[code.tests]]
+run = '''std::istringstream in("4 5 6\n8");
+int n = 0;
+while (NextInt(in, n)) { std::cout << n << " "; }'''
+expect = "4 8"
+[[code.tests]]
+run = '''std::istringstream in("none\n");
+int n = 0;
+std::cout << std::boolalpha << NextInt(in, n);'''
+expect = "false"
+
+[[code]]
+id = "age-name"
+after = "Discarding the leftover newline"
+title = "Number, then a full line"
+kind = "function"
+prompt = '''
+The first line starts with an age. The second line is a full name, which may contain spaces. Return them as `name (age)`. Anything after the age on its line is ignored.
+'''
+starter = '''
+std::string Describe(std::istream& in) {
+  int age = 0;
+  std::string name;
+  in >> age;
+  std::getline(in, name);
+  return name + " (" + std::to_string(age) + ")";
+}
+'''
+solution = '''
+std::string Describe(std::istream& in) {
+  int age = 0;
+  std::string name;
+  in >> age;
+  in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+  std::getline(in, name);
+  return name + " (" + std::to_string(age) + ")";
+}
+'''
+hint = '''What is still in the stream after `in >> age`? Remove all of it before `getline`.'''
+takeaway = '''Between `>>` and `std::getline`, discard through the newline.'''
+[[code.tests]]
+run = '''std::istringstream in("36\nAda Lovelace\n");
+std::cout << Describe(in);'''
+expect = "Ada Lovelace (36)"
+[[code.tests]]
+run = '''std::istringstream in("41 years   \nAlan Turing\n");
+std::cout << Describe(in);'''
+expect = "Alan Turing (41)"
+
+[[mcq]]
+id = "r-two-clears"
+recall = true
+ask = '''What does this print?'''
+code = '''
+std::istringstream in("5 ten 7");
+int x = 0;
+int sum = 0;
+while (in >> x) {
+  sum += x;
+}
+in.clear();
+in.ignore(1);
+in >> x;
+std::cout << sum << " " << in.fail();
+'''
+verify = "output"
+right = ['''`5 1`''', '''The failed read had already skipped the space and stopped at `ten`. `ignore(1)` removes just the `t`, so the next read meets `en` and fails too.''']
+wrong = [
+  ['''`12 0`''', '''The loop ends at the first failure and does not resume to add 7.'''],
+  ['''`5 0`''', '''One character is far less than the whole of `ten`.'''],
+  ['''`0 1`''', '''5 was read and added before the failure.'''],
+]
+
+[[mcq]]
+id = "r-eof-clear"
+recall = true
+ask = '''What does this print?'''
+code = '''
+std::istringstream in("6");
+int a = 0;
+int b = 0;
+in >> a >> b;
+in.clear();
+std::cout << in.good() << " ";
+in >> b;
+std::cout << in.fail();
+'''
+verify = "output"
+right = ['''`1 1`''', '''`clear()` resets the flags, including `eof`, but creates no data. The next read fails at once.''']
+wrong = [
+  ['''`0 1`''', '''`clear()` resets `eofbit` as well, so the stream reports good.'''],
+  ['''`1 0`''', '''There are no characters left to make a value from.'''],
+  ['''`0 0`''', '''Both flags behave the other way round: good right after `clear`, failed after reading.'''],
+]
+
+[[mcq]]
+id = "r-getline-alternative"
+recall = true
+ask = '''Why does reading each line with `getline` and parsing it in its own `istringstream` avoid `clear()`?'''
+right = ['''A failure stays in that line's stream''', '''The temporary stream is thrown away, and the main stream only ever read whole lines.''']
+wrong = [
+  ['''A string stream cannot enter a fail state''', '''It fails like any stream. You just do not reuse it.'''],
+  ['''`getline` clears the flags on every call''', '''`getline` never resets flags. It simply had no conversion to fail.'''],
+  ['''`getline` skips over lines that are bad''', '''It returns every line. Judging them is the parser's job.'''],
+]
+
+[[mcq]]
+id = "r-loop-trace"
+recall = true
+ask = '''What does this print?'''
+code = '''
+std::istringstream in("1 2\n3 x 4\nfive 6\n7 8\n");
+int a = 0;
+int b = 0;
+int sum = 0;
+while (!(in >> a >> b).eof()) {
+  if (in.fail()) {
+    in.clear();
+  } else {
+    sum += a + b;
+  }
+  in.ignore(100, '\n');
+}
+std::cout << sum;
+'''
+verify = "output"
+right = ['''`18`''', '''Only `1 2` and `7 8` are complete. The two damaged lines are cleared and discarded whole.''']
+wrong = [
+  ['''`21`''', '''The 3 on the second line was read, but that record failed, so nothing from it is added.'''],
+  ['''`3`''', '''Because of `clear()` and `ignore()`, the loop carries on past the bad lines.'''],
+  ['''`28`''', '''The 4 and the 6 sit on damaged lines and are discarded by `ignore`.'''],
+]
+

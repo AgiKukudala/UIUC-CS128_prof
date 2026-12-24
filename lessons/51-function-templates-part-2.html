@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Function templates (part 2) · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="50">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#separate-compilation-recapped" data-marks=""><span>Separate compilation, recapped</span></a></li><li><a href="#where-the-linker-error-comes-from" data-marks="q:50.which-step-fails q:50.explicit-instantiation"><span>Where the linker error comes from</span></a></li><li><a href="#definitions-go-in-headers" data-marks="q:50.two-includes q:50.which-fix"><span>Definitions go in headers</span></a></li><li><a href="#multiple-type-parameters" data-marks="q:50.cast-too-late"><span>Multiple type parameters</span></a></li><li><a href="#what-can-be-deduced" data-marks="q:50.one-explicit q:50.header-order q:50.name-the-type c:50.flip-pair q:50.map-value-type"><span>What can be deduced</span></a></li><li><a href="#overloading-with-templates" data-marks="q:50.tie-goes-plain c:50.bool-overload"><span>Overloading with templates</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:50.r-symbol-name q:50.r-object-contents q:50.r-two-params q:50.r-template-or-plain"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="50-1"><span>Convert Every Element</span></a></li><li><a href="#problem-2" data-pmark="50-2"><span>Where Does the Build Stop?</span></a></li><li><a href="#problem-3" data-pmark="50-3"><span>Look Up With Fallback</span></a></li><li><a href="#problem-4" data-pmark="50-4"><span>Group Keys by Value</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 10, lesson 51 of 76</p>
+      <h1>Function templates (part 2)</h1>
+      <p class="lede">Function template definitions must live in headers so the compiler can see them at each instantiation, and templates can take several type parameters, some deduced and some explicit.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="separate-compilation-recapped">Separate compilation, recapped</h2>
+<p>In part 1 you saw that a function template is a recipe, that the compiler <strong>instantiates</strong> it once for each type you use, and that it checks operations on <code>T</code> only at that point. This lesson answers two follow-up questions. Where do template definitions go in a project with several files? And what do you do when one type parameter is not enough?</p>
+<p>Start with how ordinary functions are split across files. A <strong>translation unit</strong> is one source file after its <code>#include</code>s have been pasted in; the compiler translates each translation unit into an <strong>object file</strong> on its own, without looking at the others. The <strong>linker</strong> then joins the object files into one program and connects each call to the code it should run.</p>
+<p>Here is the usual layout, with the declaration in the header and the definition in a source file:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// square.hpp</span>
+<span class="cp">#ifndef SQUARE_HPP_</span>
+<span class="cp">#define SQUARE_HPP_</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Square</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">);</span><span class="w">   </span><span class="c1">// declaration only</span>
+
+<span class="cp">#endif</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// square.cc</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"square.hpp"</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Square</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">  </span><span class="c1">// definition</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// main.cc</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"square.hpp"</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Square</span><span class="p">(</span><span class="mi">5</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-c<span class="w"> </span>square.cc
+<span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-c<span class="w"> </span>main.cc
+<span class="gp">$ </span>clang++<span class="w"> </span>square.o<span class="w"> </span>main.o<span class="w"> </span>-o<span class="w"> </span>app
+<span class="gp">$ </span>./app
+<span class="go">25</span></code></pre></div>
+<p>While compiling <code>main.cc</code>, the compiler knows only the declaration of <code>Square</code>. That is enough to check the call and emit "call <code>Square</code>, address to be filled in later." The linker fills it in, because <code>square.o</code> really does contain compiled machine code for <code>Square</code>. This division of labor is what lets you recompile one file without touching the rest.</p>
+<h2 id="where-the-linker-error-comes-from">Where the linker error comes from</h2>
+<p>Now organize a function template the same way, with the declaration in the header and the definition in the source file:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// smaller.hpp</span>
+<span class="cp">#ifndef SMALLER_HPP_</span>
+<span class="cp">#define SMALLER_HPP_</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">T</span><span class="o">&gt;</span>
+<span class="n">T</span><span class="w"> </span><span class="n">Smaller</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">T</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">T</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">);</span><span class="w">   </span><span class="c1">// declaration only</span>
+
+<span class="cp">#endif</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// smaller.cc</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"smaller.hpp"</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">T</span><span class="o">&gt;</span>
+<span class="n">T</span><span class="w"> </span><span class="n">Smaller</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">T</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">T</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">  </span><span class="c1">// definition</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// main.cc</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"smaller.hpp"</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Smaller</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Build it the same way:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-c<span class="w"> </span>smaller.cc
+<span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-c<span class="w"> </span>main.cc
+<span class="gp">$ </span>clang++<span class="w"> </span>smaller.o<span class="w"> </span>main.o<span class="w"> </span>-o<span class="w"> </span>app</code></pre></div>
+<p>The first two commands finish without a word. The third fails, and the error comes from the <strong>linker</strong>, not the compiler: it reports an undefined symbol and names <code>Smaller&lt;int&gt;</code> along with its parameter types. The exact wording depends on your platform. Follow what happened step by step:</p>
+<ol>
+<li><strong>Compiling <code>main.cc</code>.</strong> The compiler sees the declaration of <code>Smaller</code> and deduces <code>T = int</code> from the call. It cannot generate <code>Smaller&lt;int&gt;</code>, because it has no body to instantiate. It does what it does for any declared function: it emits a call and trusts the linker to find the definition.</li>
+<li><strong>Compiling <code>smaller.cc</code>.</strong> The compiler sees the full template definition, but nothing in this file calls <code>Smaller</code> with a concrete type. No instantiation is triggered, so no machine code is generated. <code>smaller.o</code> contains nothing for <code>Smaller&lt;int&gt;</code>.</li>
+<li><strong>Linking.</strong> <code>main.o</code> needs <code>Smaller&lt;int&gt;</code>. No object file contains it. Link error.</li>
+</ol>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code> main.cc      sees:  declaration only      --&gt;  main.o      needs Smaller&lt;int&gt;, has no body for it
+ smaller.cc   sees:  the template body     --&gt;  smaller.o   no one asked for any T, so it has nothing
+                                               link:       nobody provides Smaller&lt;int&gt;  =&gt;  error</code></pre></div>
+<p>The compiler can only instantiate a template where it can see the whole definition. A declaration is not enough, and the definition sitting in a different file does not help, because each translation unit is compiled alone.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: hunting for the error in the wrong file</p>
+<p>Both compile steps succeed, so nothing points at a syntax mistake. The problem is not in <code>smaller.cc</code>'s code at all; it is that the definition is in the wrong place. If you see an undefined symbol for something with <code>&lt;...&gt;</code> in its name, check whether a template's definition is in a <code>.cc</code> file.</p>
+</div>
+<section class="deck" data-deck="50.which-step-fails 50.explicit-instantiation" aria-label="Check yourself"></section>
+<h2 id="definitions-go-in-headers">Definitions go in headers</h2>
+<p>The fix is to move the whole definition into the header and delete <code>smaller.cc</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// smaller.hpp</span>
+<span class="cp">#ifndef SMALLER_HPP_</span>
+<span class="cp">#define SMALLER_HPP_</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">T</span><span class="o">&gt;</span>
+<span class="n">T</span><span class="w"> </span><span class="n">Smaller</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">T</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">T</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="cp">#endif</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-c<span class="w"> </span>main.cc
+<span class="gp">$ </span>clang++<span class="w"> </span>main.o<span class="w"> </span>-o<span class="w"> </span>app
+<span class="gp">$ </span>./app
+<span class="go">3</span></code></pre></div>
+<p>Now when <code>main.cc</code> includes the header, the compiler sees the entire template, instantiates <code>Smaller&lt;int&gt;</code> right there, and puts the generated code into <code>main.o</code>. Nothing is left for the linker to find elsewhere.</p>
+<p>You might worry about what happens if two source files both include this header and both call <code>Smaller</code> on <code>int</code>. Each translation unit generates its own copy of <code>Smaller&lt;int&gt;</code>, and the linker is allowed to keep one and discard the rest. Templates have a special exemption for this. An ordinary function defined in a header gets no such exemption: include it from two source files and the linker reports a duplicate symbol. That is why ordinary functions are split between header and source, and templates are not.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th>In the <code>.hpp</code> file</th>
+<th>In the <code>.cc</code> file</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ordinary function</td>
+<td>declaration</td>
+<td>definition</td>
+</tr>
+<tr>
+<td>Function template</td>
+<td>the complete definition</td>
+<td>nothing: there is no <code>.cc</code> file for it</td>
+</tr>
+</tbody>
+</table></div>
+<p>Keep the include guard (<code>#ifndef</code> / <code>#define</code> / <code>#endif</code>). It still protects each translation unit from seeing the same definition twice.</p>
+<div class="admonition note">
+<p class="admonition-title">Two exceptions, and why this course ignores them</p>
+<p>A template used only inside the one source file that defines it works fine, which makes that file's private helpers easy. And you can force instantiations to exist in <code>smaller.cc</code> with an <strong>explicit instantiation</strong>, a line such as <code>template int Smaller&lt;int&gt;(const int&amp;, const int&amp;);</code>. Then linking succeeds for <code>int</code>, but for no other type, and you must list each type by hand. In this course, put template definitions in the header and move on.</p>
+</div>
+<section class="deck" data-deck="50.two-includes 50.which-fix" aria-label="Check yourself"></section>
+<h2 id="multiple-type-parameters">Multiple type parameters</h2>
+<p>Sometimes one placeholder is not enough. List more than one, separated by commas, just as you do with function parameters. Here is <code>Convert</code>, which takes a value of one type and returns it as another:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">To</span><span class="p">,</span><span class="w"> </span><span class="k">typename</span><span class="w"> </span><span class="nc">From</span><span class="o">&gt;</span>
+<span class="n">To</span><span class="w"> </span><span class="n">Convert</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">From</span><span class="o">&amp;</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="n">To</span><span class="o">&gt;</span><span class="p">(</span><span class="n">value</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">91.7</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">whole</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Convert</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">score</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">char</span><span class="w"> </span><span class="n">letter</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Convert</span><span class="o">&lt;</span><span class="kt">char</span><span class="o">&gt;</span><span class="p">(</span><span class="mi">66</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">whole</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">letter</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Convert</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="o">&gt;</span><span class="p">(</span><span class="n">score</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Convert</span><span class="o">&lt;</span><span class="kt">double</span><span class="o">&gt;</span><span class="p">(</span><span class="mi">7</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="mi">7</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>91 B 91
+3.5 3</pre></div>
+<p><code>Convert&lt;int&gt;(score)</code> converts <code>91.7</code> to <code>91</code> by dropping the fraction. <code>Convert&lt;char&gt;(66)</code> turns the number 66 into the character <code>'B'</code>. The last line shows why you would want this: converting <code>7</code> to a <code>double</code> first makes the division produce <code>3.5</code>, while <code>7 / 2</code> is integer division and gives <code>3</code>.</p>
+<p>Each parameter is a separate placeholder, so <code>To</code> and <code>From</code> can be the same type or different types. And each use of the template with a distinct combination, <code>Convert&lt;int, double&gt;</code> and <code>Convert&lt;char, int&gt;</code> for example, is a distinct instantiation.</p>
+<section class="deck" data-deck="50.cast-too-late" aria-label="Check yourself"></section>
+<h2 id="what-can-be-deduced">What can be deduced</h2>
+<p>Look at where each type parameter appears in <code>Convert</code>:</p>
+<ul>
+<li><code>From</code> appears in the parameter list (<code>const From&amp; value</code>). The compiler can read it off the argument: pass a <code>double</code> and <code>From</code> is <code>double</code>.</li>
+<li><code>To</code> appears only in the return type. No argument says anything about it, so the compiler cannot deduce it. You must provide it.</li>
+</ul>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">double</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">91.7</span><span class="p">;</span>
+<span class="kt">int</span><span class="w"> </span><span class="n">whole</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Convert</span><span class="p">(</span><span class="n">score</span><span class="p">);</span><span class="w">   </span><span class="c1">// From is deduced as double, but To cannot be deduced</span></code></pre></div>
+<p>The compiler reports that it could not infer the template argument <code>To</code>. Note that it does not guess from the type of the variable being assigned to, because the return type is never used for deduction.</p>
+<p>When you write explicit arguments, they are matched to the template parameters <strong>left to right</strong>, in the order of the template header. <code>Convert&lt;int&gt;(score)</code> sets <code>To = int</code> and leaves <code>From</code> to be deduced. <code>Convert&lt;int, double&gt;(score)</code> sets both. You can stop the list early but never skip a parameter.</p>
+<p>That is why <code>To</code> comes first in the header. Reverse the order and the convenient call stops working:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">From</span><span class="p">,</span><span class="w"> </span><span class="k">typename</span><span class="w"> </span><span class="nc">To</span><span class="o">&gt;</span>
+<span class="n">To</span><span class="w"> </span><span class="n">ConvertBackwards</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">From</span><span class="o">&amp;</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="n">To</span><span class="o">&gt;</span><span class="p">(</span><span class="n">value</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">double</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">91.7</span><span class="p">;</span>
+<span class="kt">int</span><span class="w"> </span><span class="n">whole</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">ConvertBackwards</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">score</span><span class="p">);</span><span class="w">   </span><span class="c1">// int would set From, and To is still unknown</span></code></pre></div>
+<p>The rule of thumb for ordering: put the parameters that cannot be deduced first, and the ones the compiler can figure out last.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Where the type parameter appears</th>
+<th>Can the compiler deduce it?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>In a function parameter type: <code>const From&amp;</code>, <code>std::vector&lt;T&gt;</code>, <code>std::pair&lt;A, B&gt;</code></td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Only in the return type, or only inside the body</td>
+<td>no, provide it</td>
+</tr>
+<tr>
+<td>Nowhere in the signature, as in <code>T Zero()</code></td>
+<td>no, provide it: <code>Zero&lt;int&gt;()</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Deduction also sees through nested templates. Here both <code>A</code> and <code>B</code> are deduced from the <code>std::pair&lt;A, B&gt;</code> inside a <code>std::vector</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">A</span><span class="p">,</span><span class="w"> </span><span class="k">typename</span><span class="w"> </span><span class="nc">B</span><span class="o">&gt;</span>
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">A</span><span class="o">&gt;</span><span class="w"> </span><span class="n">Firsts</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">B</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">pairs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">A</span><span class="o">&gt;</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">pairs</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">result</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">ids</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="s">"one"</span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="s">"two"</span><span class="p">}};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">constants</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{{</span><span class="s">"pi"</span><span class="p">,</span><span class="w"> </span><span class="mf">3.14</span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="s">"e"</span><span class="p">,</span><span class="w"> </span><span class="mf">2.72</span><span class="p">}};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Firsts</span><span class="p">(</span><span class="n">ids</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Firsts</span><span class="p">(</span><span class="n">constants</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>2 1 2
+2 pi e</pre></div>
+<p>One template, two different pairs of types. <code>B</code> is deduced even though the function body never uses it; it is part of the argument's type.</p>
+<section class="deck" data-deck="50.one-explicit 50.header-order 50.name-the-type" aria-label="Check yourself"></section><section class="exercise" id="ex-flip-pair" data-exercise="50.flip-pair" aria-label="Exercise"></section>
+<h3 id="parameters-that-must-agree">Parameters that must agree</h3>
+<p>If the same type parameter appears in more than one function parameter, the rule from part 1 applies: every argument must deduce the same type. Here <code>K</code> appears twice, once inside the map and once in <code>key</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">K</span><span class="p">,</span><span class="w"> </span><span class="k">typename</span><span class="w"> </span><span class="nc">V</span><span class="o">&gt;</span>
+<span class="kt">bool</span><span class="w"> </span><span class="n">Contains</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">K</span><span class="p">,</span><span class="w"> </span><span class="n">V</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">table</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">K</span><span class="o">&amp;</span><span class="w"> </span><span class="n">key</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">table</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">key</span><span class="p">)</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ages</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{{</span><span class="s">"ann"</span><span class="p">,</span><span class="w"> </span><span class="mi">31</span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="s">"bo"</span><span class="p">,</span><span class="w"> </span><span class="mi">24</span><span class="p">}};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">Contains</span><span class="p">(</span><span class="n">ages</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="s">"ann"</span><span class="p">))</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">"yes"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"no"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">Contains</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">ages</span><span class="p">,</span><span class="w"> </span><span class="s">"cy"</span><span class="p">)</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">"yes"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"no"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>yes
+no</pre></div>
+<p>The first call deduces <code>K = std::string</code> from both arguments. The second names both types explicitly, so the literal <code>"cy"</code> is simply converted to a <code>std::string</code>. The call people try first fails:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">Contains</span><span class="p">(</span><span class="n">ages</span><span class="p">,</span><span class="w"> </span><span class="s">"ann"</span><span class="p">);</span><span class="w">   </span><span class="c1">// the map says K = std::string; the literal says K = char[4]</span></code></pre></div>
+<p>Fix it by wrapping the literal in <code>std::string(...)</code> or by giving the types explicitly, as above.</p>
+<section class="deck" data-deck="50.map-value-type" aria-label="Check yourself"></section>
+<h2 id="overloading-with-templates">Overloading with templates</h2>
+<p>A template can share a name with an ordinary function. Overload resolution picks the best match for the arguments; if a template and a non-template match equally well, the <strong>non-template wins</strong>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">T</span><span class="o">&gt;</span>
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">Describe</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">T</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="s">"template"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">Describe</span><span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="s">"plain int"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Describe</span><span class="p">(</span><span class="mi">5</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Describe</span><span class="p">(</span><span class="mf">2.5</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Describe</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="s">"hi"</span><span class="p">))</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Describe</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="mi">5</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>plain int
+template
+template
+template</pre></div>
+<p><code>Describe(5)</code> matches both exactly, so the plain function wins the tie. <code>Describe(2.5)</code> matches the template exactly with <code>T = double</code>, but would need a <code>double</code> to <code>int</code> conversion for the plain function, so the template is the better match. This surprises people who expect <code>Describe(int)</code> to catch every number. Writing <code>Describe&lt;int&gt;(5)</code> names the template explicitly, which takes the plain function out of the running.</p>
+<p>Use this when one type needs different behavior from the generic version, such as a plain overload for text that the generic template would handle badly.</p>
+<section class="deck" data-deck="50.tie-goes-plain" aria-label="Check yourself"></section><section class="exercise" id="ex-bool-overload" data-exercise="50.bool-overload" aria-label="Exercise"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Each source file is compiled alone. The linker connects calls to definitions afterward.</li>
+<li>A function template can be instantiated only where the compiler sees its full definition. If the definition is in a <code>.cc</code> file, the calling file cannot generate the function body, the <code>.cc</code> file has no reason to, and the <strong>linker</strong> reports an undefined symbol such as <code>Smaller&lt;int&gt;</code>.</li>
+<li>Put function template definitions in the header, include guard and all. There is no <code>.cc</code> file for a template. Two source files may each instantiate it; the linker keeps one copy.</li>
+<li>A template may have several type parameters: <code>template &lt;typename To, typename From&gt;</code>.</li>
+<li>A parameter that appears in a function parameter type can be deduced, including through nested types like <code>std::vector&lt;std::pair&lt;A, B&gt;&gt;</code>. A parameter that appears only in the return type or the body must be given explicitly.</li>
+<li>Explicit arguments fill the parameters left to right and the rest are deduced, so put the parameters that must be explicit first.</li>
+<li>A parameter used in several function parameters needs every argument to agree, or you must name it explicitly.</li>
+<li>When a non-template function and a template match equally well, the non-template wins; a better exact match for the template beats a conversion for the plain function.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="50.r-symbol-name 50.r-object-contents 50.r-two-params 50.r-template-or-plain"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="50-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Convert Every Element</h3>
+    <label class="solved"><input type="checkbox" data-solved="50-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A program stores sensor readings as <code>double</code>s but a display wants whole numbers, and a message decoder stores characters as <code>int</code> codes but a printer wants <code>char</code>s. Both need the same operation: build a new vector by converting every element of an existing one to another type. Write it once, as a function template with two type parameters.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">To</span><span class="p">,</span><span class="w"> </span><span class="k">typename</span><span class="w"> </span><span class="nc">From</span><span class="o">&gt;</span>
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">To</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ConvertAll</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">From</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">items</span><span class="p">);</span></code></pre></div>
+<p>The result has the same length and order as <code>items</code>, and each element is the corresponding element of <code>items</code> converted with <code>static_cast&lt;To&gt;</code>.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>items</code>: the vector to convert. Its element type is <code>From</code>.</li>
+<li>The caller chooses the result's element type, <code>To</code>, with an explicit template argument.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>A <code>std::vector&lt;To&gt;</code> with one converted element per element of <code>items</code>. The examples print the result's elements.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;int&gt; codes = {72, 101, 108, 108, 111};
+std::vector&lt;char&gt; letters = ConvertAll&lt;char&gt;(codes);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Hello</pre></div></div></div><div class="why"><p>The call gives only <code>To = char</code>; the compiler deduces <code>From = int</code> from <code>codes</code>. Each code becomes the character with that code, and the example prints the characters one after another.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;double&gt; readings = {3.9, -1.5, 2.0};
+std::vector&lt;int&gt; whole = ConvertAll&lt;int&gt;(readings);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>3 -1 2</pre></div></div></div><div class="why"><p>Converting a <code>double</code> to <code>int</code> drops the fraction toward zero, so 3.9 becomes 3 and -1.5 becomes -1. The same template now converts in the other direction, from <code>double</code> to <code>int</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>static_cast&lt;To&gt;(x)</code> is valid for every element <code>x</code> of <code>items</code>.</li>
+<li><code>0 &lt;= items.size() &lt;= 100,000</code>. An empty vector gives an empty result.</li>
+<li>Values are small enough that every conversion is well defined (no overflow).</li>
+</ul></div>
+  <div class="vs" data-vs="50-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Look at where <code>To</code> appears in the signature. It is only in the return type, which is why the caller has to write <code>ConvertAll&lt;char&gt;(...)</code>. Inside the function, build a <code>std::vector&lt;To&gt;</code> and push back one converted element per input element.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">To</span><span class="p">,</span><span class="w"> </span><span class="k">typename</span><span class="w"> </span><span class="nc">From</span><span class="o">&gt;</span>
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">To</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ConvertAll</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">From</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">items</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">To</span><span class="o">&gt;</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">items</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">result</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="k">static_cast</span><span class="o">&lt;</span><span class="n">To</span><span class="o">&gt;</span><span class="p">(</span><span class="n">items</span><span class="p">[</span><span class="n">i</span><span class="p">]));</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p><code>To</code> is listed first in the template header so that <code>ConvertAll&lt;char&gt;(codes)</code> fills <code>To</code> and leaves <code>From</code> to be deduced from the argument. If the parameters were declared in the other order, <code>ConvertAll&lt;char&gt;</code> would set <code>From</code>, and <code>To</code> could not be deduced, so the call would not compile. The conversion is spelled with <code>static_cast&lt;To&gt;</code>, which is why the same body handles <code>int</code> to <code>char</code> and <code>double</code> to <code>int</code>.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="50-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Where Does the Build Stop?</h3>
+    <label class="solved"><input type="checkbox" data-solved="50-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A build script compiles a small C++ project one source file at a time, links the results, and runs the program. For each project below, work out what the script prints.</p>
+<p>The script does the following, in order:</p>
+<ol>
+<li>For each <code>.cc</code> file in the directory, in alphabetical order, it runs <code>clang++ -std=c++20 -c</code> on that file and prints <code>compile &lt;file&gt;: ok</code> or <code>compile &lt;file&gt;: FAILED</code>.</li>
+<li>If every compile succeeded, it links all the object files with <code>clang++ -o app</code> and prints <code>link: ok</code> or <code>link: FAILED</code>. If any compile failed, it prints <code>link: skipped</code>.</li>
+<li>If the link succeeded, it runs <code>./app</code> and prints <code>run:</code> followed by the program's output. Otherwise it prints <code>run: skipped</code>.</li>
+</ol>
+<p>You do not have to run anything. Decide, from the contents of the files, which step (if any) stops the build.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><p>A directory of files, shown one after another. Each file starts with a line of the form <code>--- name ---</code>.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Exactly the lines the script prints: one <code>compile</code> line per <code>.cc</code> file, then a <code>link</code> line, then a <code>run</code> line, in the formats above.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>--- smaller.hpp ---
+#ifndef SMALLER_HPP_
+#define SMALLER_HPP_
+
+template &lt;typename T&gt;
+T Smaller(const T&amp; a, const T&amp; b);
+
+#endif
+--- smaller.cc ---
+#include &quot;smaller.hpp&quot;
+
+template &lt;typename T&gt;
+T Smaller(const T&amp; a, const T&amp; b) {
+  return b &lt; a ? b : a;
+}
+--- main.cc ---
+#include &lt;iostream&gt;
+
+#include &quot;smaller.hpp&quot;
+
+int main() {
+  std::cout &lt;&lt; Smaller(3, 8) &lt;&lt; &quot;\n&quot;;
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>compile main.cc: ok
+compile smaller.cc: ok
+link: FAILED
+run: skipped</pre></div></div></div><div class="why"><p><code>main.cc</code> compiles: it sees the declaration of <code>Smaller</code>, deduces <code>T = int</code>, and leaves a reference for the linker. <code>smaller.cc</code> compiles: it holds the full template, but nothing in that file instantiates it, so no code is generated. At link time <code>main.o</code> needs <code>Smaller&lt;int&gt;</code> and no object file has it, so the build stops at the link step.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>--- smaller.hpp ---
+#ifndef SMALLER_HPP_
+#define SMALLER_HPP_
+
+template &lt;typename T&gt;
+T Smaller(const T&amp; a, const T&amp; b) {
+  return b &lt; a ? b : a;
+}
+
+#endif
+--- lowest.hpp ---
+#ifndef LOWEST_HPP_
+#define LOWEST_HPP_
+
+int Lowest(int a, int b, int c);
+
+#endif
+--- lowest.cc ---
+#include &quot;lowest.hpp&quot;
+
+#include &quot;smaller.hpp&quot;
+
+int Lowest(int a, int b, int c) {
+  return Smaller(Smaller(a, b), c);
+}
+--- main.cc ---
+#include &lt;iostream&gt;
+
+#include &quot;lowest.hpp&quot;
+#include &quot;smaller.hpp&quot;
+
+int main() {
+  std::cout &lt;&lt; Smaller(7, 4) * 10 + Lowest(9, 2, 6) &lt;&lt; &quot;\n&quot;;
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>compile lowest.cc: ok
+compile main.cc: ok
+link: ok
+run: 42</pre></div></div></div><div class="why"><p>The template definition is in the header, so both <code>lowest.cc</code> and <code>main.cc</code> instantiate <code>Smaller&lt;int&gt;</code> themselves. Both object files contain a copy, and the linker keeps one instead of reporting a duplicate. The program prints <code>4 * 10 + 2</code>, which is 42.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Every file compiles on its own unless the reasoning above says otherwise: there are no typos or missing includes.</li>
+<li>Each project has exactly one <code>main</code> function.</li>
+<li>The program, if it runs, prints one line.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>For each <code>.cc</code> file ask two questions. Can the compiler check this file with only the declarations it has been shown? Does this file ever use the template with a concrete type, and if so, can it see the template's body? Link errors come from a symbol that is needed but never generated.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Take the projects one file at a time.</p>
+<p><strong>Example 1.</strong> Compiling <code>main.cc</code> needs only the declaration of <code>Smaller</code>, so it succeeds. The compiler deduces <code>T = int</code> for <code>Smaller(3, 8)</code>, but it has no body to instantiate, so it records a reference to <code>Smaller&lt;int&gt;</code> and moves on. Compiling <code>smaller.cc</code> also succeeds. It sees the whole template, but no call in that file supplies a concrete <code>T</code>, so nothing is instantiated and <code>smaller.o</code> contains no <code>Smaller&lt;int&gt;</code>. Linking <code>main.o</code> and <code>smaller.o</code> leaves the reference from <code>main.o</code> unresolved, which is a linker error. The program is never run.</p>
+<p>The output follows the alphabetical order of the files, <code>main.cc</code> before <code>smaller.cc</code>. Neither compile fails, so the first failure is the <code>link</code> line, and <code>run</code> is skipped.</p>
+<p><strong>Example 2.</strong> The template body is in the header, so every file that includes it can instantiate it. <code>lowest.cc</code> instantiates <code>Smaller&lt;int&gt;</code> for its two calls, and <code>main.cc</code> instantiates the same function for its call. Each object file has its own copy; templates are exempt from the rule against duplicate definitions, and the linker keeps one. Both compiles and the link succeed, and the program prints <code>Smaller(7, 4) * 10 + Lowest(9, 2, 6)</code>, that is <code>4 * 10 + 2</code>, which is 42.</p>
+<p><strong>The third case.</strong> Suppose the header in Example 2 kept the definition, but <code>main.cc</code> also called <code>Smaller</code> on a type with no <code>operator&lt;</code>. The failure would then be at <code>compile main.cc</code> (the instantiation fails), the link line would say <code>skipped</code>, and the run line would say <code>skipped</code>. A compile error means the instantiation failed; a link error means no instantiation ever happened.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="50-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Look Up With Fallback</h3>
+    <label class="solved"><input type="checkbox" data-solved="50-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A shop keeps stock counts in a <code>std::map&lt;std::string, int&gt;</code>, and a directory keeps names in a <code>std::map&lt;int, std::string&gt;</code>. When an item or id is missing, the shop wants a default count and the directory wants a placeholder name, and neither wants an entry added to the map by the lookup. Write one function template that does this for any key and value types.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">K</span><span class="p">,</span><span class="w"> </span><span class="k">typename</span><span class="w"> </span><span class="nc">V</span><span class="o">&gt;</span>
+<span class="n">V</span><span class="w"> </span><span class="n">GetOr</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">K</span><span class="p">,</span><span class="w"> </span><span class="n">V</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">table</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">K</span><span class="o">&amp;</span><span class="w"> </span><span class="n">key</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">V</span><span class="o">&amp;</span><span class="w"> </span><span class="n">fallback</span><span class="p">);</span></code></pre></div>
+<p>If <code>key</code> is in <code>table</code>, return the value stored for it. Otherwise return <code>fallback</code>. The map must not be changed.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>table</code>: the map to search.</li>
+<li><code>key</code>: the key to look up. It has the map's key type.</li>
+<li><code>fallback</code>: the value to return if the key is absent. It has the map's value type.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>A <code>V</code>: the stored value if <code>key</code> is present, otherwise a copy of <code>fallback</code>. The examples print the returned value.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::map&lt;std::string, int&gt; stock = {{&quot;apple&quot;, 5}, {&quot;pear&quot;, 0}};
+int count = GetOr(stock, std::string(&quot;pear&quot;), -1);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>count = 0</pre></div></div></div><div class="why"><p>"pear" is in the map with the value 0, so that stored value is returned. A stored zero is a real value, not a missing key. All three arguments deduce <code>K = std::string</code> and <code>V = int</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::map&lt;int, std::string&gt; names = {{1, &quot;ann&quot;}, {2, &quot;bo&quot;}};
+std::string who = GetOr&lt;int, std::string&gt;(names, 5, &quot;unknown&quot;);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>who = unknown</pre></div></div></div><div class="why"><p>Key 5 is not in the map, so the fallback is returned. The call names both types explicitly, so the literal <code>"unknown"</code> is converted to a <code>std::string</code>. Without the explicit arguments, <code>V</code> would be deduced as <code>std::string</code> from the map and as <code>char[8]</code> from the literal, and the call would fail.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>K</code> and <code>V</code> are types that can be used in a <code>std::map&lt;K, V&gt;</code> and copied.</li>
+<li>The map is <code>const</code>: do not use <code>operator[]</code>, which would insert a missing key.</li>
+<li>Do not modify <code>table</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="50-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>A <code>std::map</code> has <code>count(key)</code>, which returns 0 when the key is absent. A <code>const</code> map also has <code>at(key)</code>, which returns the stored value and works on a <code>const</code> map. Check with <code>count</code> first, then call <code>at</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">K</span><span class="p">,</span><span class="w"> </span><span class="k">typename</span><span class="w"> </span><span class="nc">V</span><span class="o">&gt;</span>
+<span class="n">V</span><span class="w"> </span><span class="n">GetOr</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">K</span><span class="p">,</span><span class="w"> </span><span class="n">V</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">table</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">K</span><span class="o">&amp;</span><span class="w"> </span><span class="n">key</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">V</span><span class="o">&amp;</span><span class="w"> </span><span class="n">fallback</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">table</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">key</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">fallback</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">table</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">key</span><span class="p">);</span>
+<span class="p">}</span></code></pre></div>
+<p><code>count</code> answers "is it there?" without changing the map, and <code>at</code> fetches the value from a <code>const</code> map. Because the check comes first, <code>at</code> never throws. <code>K</code> appears in two function parameters (the map and <code>key</code>) and <code>V</code> appears in two (the map and <code>fallback</code>), so each pair of arguments has to agree on its type, which is why Example 2 needs explicit template arguments for its string literal.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="50-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Group Keys by Value</h3>
+    <label class="solved"><input type="checkbox" data-solved="50-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A map from student names to exam scores answers "what did this student get?" A teacher also wants the reverse question: "which students got each score?" A map from room numbers to room kinds has the same need: "which rooms are labs?" Write a function template that turns a map into a map going the other way, collecting all the keys that share a value.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">K</span><span class="p">,</span><span class="w"> </span><span class="k">typename</span><span class="w"> </span><span class="nc">V</span><span class="o">&gt;</span>
+<span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">V</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">K</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">GroupByValue</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">K</span><span class="p">,</span><span class="w"> </span><span class="n">V</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">table</span><span class="p">);</span></code></pre></div>
+<p>The result has one entry for each distinct value in <code>table</code>. The entry's vector holds every key whose value is that one, in ascending key order (the order in which <code>table</code> is traversed). Values are ordered by <code>std::map</code> itself, so the result's entries come out in ascending value order.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>table</code>: the map to invert. <code>V</code> must be a type that can be a <code>std::map</code> key, that is, one that supports <code>operator&lt;</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>A <code>std::map&lt;V, std::vector&lt;K&gt;&gt;</code>. The examples print one line for each entry, in the form <code>value: key key ...</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::map&lt;std::string, int&gt; scores = {{&quot;ann&quot;, 90}, {&quot;bo&quot;, 85}, {&quot;cy&quot;, 90}};
+std::map&lt;int, std::vector&lt;std::string&gt;&gt; groups = GroupByValue(scores);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>85: bo
+90: ann cy</pre></div></div></div><div class="why"><p>Two students scored 90, so that entry holds both names, in the map's key order. The result is keyed by <code>int</code> and holds <code>std::string</code> keys: <code>K</code> and <code>V</code> have swapped roles.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::map&lt;int, std::string&gt; rooms = {{101, &quot;lab&quot;}, {102, &quot;office&quot;}, {103, &quot;lab&quot;}, {104, &quot;lab&quot;}};
+std::map&lt;std::string, std::vector&lt;int&gt;&gt; groups = GroupByValue(rooms);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>lab: 101 103 104
+office: 102</pre></div></div></div><div class="why"><p>The same template runs on a different pair of types. Three rooms are labs, and one is an office. Entries are in ascending order of the string values, so "lab" comes before "office".</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>K</code> and <code>V</code> can be copied, and <code>V</code> supports <code>operator&lt;</code>.</li>
+<li><code>0 &lt;= table.size() &lt;= 100,000</code>. An empty map gives an empty result.</li>
+<li>Do not modify <code>table</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="50-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Walk through <code>table</code> once. For each key-value pair, find the result's entry for that value and add the key to its vector. A <code>std::map</code> entry that does not exist yet is created, empty, by <code>operator[]</code>, so you can write <code>groups[value]</code> on the result map without checking whether it exists.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">K</span><span class="p">,</span><span class="w"> </span><span class="k">typename</span><span class="w"> </span><span class="nc">V</span><span class="o">&gt;</span>
+<span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">V</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">K</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">GroupByValue</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">K</span><span class="p">,</span><span class="w"> </span><span class="n">V</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">table</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">V</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">K</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">groups</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">table</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">groups</span><span class="p">[</span><span class="n">entry</span><span class="p">.</span><span class="n">second</span><span class="p">].</span><span class="n">push_back</span><span class="p">(</span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">groups</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Both <code>K</code> and <code>V</code> are deduced from the single argument, since both appear inside <code>std::map&lt;K, V&gt;</code>. The return type is built from the same two parameters, in the other order. Each pass through the loop reads one key-value pair (<code>entry.first</code> is the key and <code>entry.second</code> is the value); <code>groups[entry.second]</code> finds or creates the vector for that value, and <code>push_back</code> adds the key to it. The input map is traversed in ascending key order, so each vector is filled in ascending key order with no sorting needed. The input is <code>const</code>, so the loop variable is a <code>const auto&amp;</code>.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="50-function-templates-part-1.html"><span>Previous</span><strong>Function templates (part 1)</strong></a><a class="next" href="52-class-templates.html"><span>Next lesson</span><strong>Class templates</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/50.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

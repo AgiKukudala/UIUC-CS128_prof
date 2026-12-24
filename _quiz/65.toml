@@ -1,0 +1,448 @@
+[[mcq]]
+id = "which-instantiable"
+after = "Pure virtual functions and abstract classes"
+ask = '''Which type name can go in the blank so that the program compiles and prints `0`?'''
+code = '''
+struct Shape {
+  virtual int Area() const = 0;
+  virtual std::string Name() const = 0;
+};
+struct Named : public Shape {
+  std::string Name() const override { return "n"; }
+};
+struct Dot : public Named {
+  int Area() const override { return 0; }
+};
+
+int main() {
+  ____ x;
+  std::cout << x.Area();
+}
+'''
+verify = "fill"
+prints = "0"
+right = ['''`Dot`''', '''Between `Named` and `Dot`, every pure virtual function has been overridden, so `Dot` is concrete.''']
+wrong = [
+  ['''`Named`''', '''`Named` overrides only `Name`. It still inherits a pure `Area`, so it is abstract too.'''],
+  ['''`Shape`''', '''`Shape` declares pure virtual functions, which makes it abstract: no object of it can exist.'''],
+  ['''`Shape&`''', '''A reference to an abstract class is a legal type, but a reference must be bound to an object when declared.'''],
+]
+
+[[mcq]]
+id = "abstract-uses"
+after = "Pure virtual functions and abstract classes"
+ask = '''`Base` is abstract. Which declaration is rejected by the compiler?'''
+code = '''
+struct Base {
+  virtual void Run() const = 0;
+};
+
+void F1(const Base& b) { b.Run(); }
+void F2(Base* b) {}
+void F3(Base b) {}
+std::vector<Base*> list;
+'''
+verify = "error"
+error_line = 7
+right = ['''`void F3(Base b) {}`''', '''A by-value parameter would be an actual `Base` object, which cannot be created.''']
+wrong = [
+  ['''`void F1(const Base& b) {...}`''', '''A reference creates no object. It will refer to some concrete derived one.'''],
+  ['''`void F2(Base* b) {}`''', '''Pointers to an abstract class are the normal way polymorphic code uses it.'''],
+  ['''`std::vector<Base*> list;`''', '''The vector holds pointers, not `Base` objects, so nothing abstract is instantiated.'''],
+]
+
+[[type]]
+id = "pure-decl"
+after = "Pure virtual functions and abstract classes"
+ask = '''Declare, inside a class, a pure virtual `const` function named `Area` that takes nothing and returns `double`.'''
+answers = ["virtual double Area() const = 0;", "virtual double Area() const = 0"]
+why = '''`virtual double Area() const = 0;` gives no body and forces every concrete derived class to supply one.'''
+
+[[mcq]]
+id = "vdtor-order"
+after = "Virtual destructors"
+ask = '''What does this print?'''
+code = '''
+struct A {
+  virtual ~A() { std::cout << "A"; }
+};
+struct B : public A {
+  ~B() override { std::cout << "B"; }
+};
+struct C : public B {
+  ~C() override { std::cout << "C"; }
+};
+
+int main() {
+  A* p = new C;
+  delete p;
+}
+'''
+verify = "output"
+right = ['''`CBA`''', '''The virtual destructor starts the chain at the real class, `C`. Each destructor then hands on to its base automatically.''']
+wrong = [
+  ['''`A`''', '''This is what typically happens with a non-virtual destructor. Here it is virtual, so dispatch starts at `C`.'''],
+  ['''`ABC`''', '''Base-first is the order of construction. Destruction runs from the most derived class downward.'''],
+  ['''`CA`''', '''No level is skipped: after `~C` comes `~B`, then `~A`.'''],
+]
+
+[[mcq]]
+id = "nonvirtual-delete"
+after = "Virtual destructors"
+ask = '''`~Base` is not virtual. What does C++ guarantee about `delete p;`?'''
+code = '''
+struct Base {
+  ~Base() {}
+};
+struct Derived : public Base {
+  std::string name = "a long string that needs the heap";
+};
+
+int main() {
+  Base* p = new Derived;
+  delete p;
+}
+'''
+verify = "compiles"
+right = ['''Nothing, the behaviour is undefined''', '''Deleting a derived object through a base pointer needs a virtual destructor. Often only `~Base` runs, but even that is not promised.''']
+wrong = [
+  ['''Only `~Base` runs, and `name` leaks''', '''This is the common outcome, but the standard does not promise it. A crash is equally allowed.'''],
+  ['''`~Derived` runs first, then `~Base`''', '''That is guaranteed only when `~Base` is virtual. The static type `Base*` would otherwise decide.'''],
+  ['''A compile error on the `delete` line''', '''The code is accepted. At most some compilers warn, which is why this bug survives.'''],
+]
+
+[[mcq]]
+id = "which-needs-vdtor"
+after = "Virtual destructors"
+ask = '''No destructor here is virtual. Which `delete` is undefined behaviour?'''
+code = '''
+struct Base {
+  virtual void F() {}
+};
+struct Derived : public Base {
+  int* data = new int[8];
+  ~Derived() { delete[] data; }
+};
+
+int main() {
+  Base* a = new Base;
+  Derived* b = new Derived;
+  Base* c = new Derived;
+  delete a;  // 1
+  delete b;  // 2
+  delete c;  // 3
+}
+'''
+verify = "compiles"
+right = ['''Delete 3''', '''Only here does the pointer's type differ from the object's type, so a non-virtual destructor is chosen for the wrong class.''']
+wrong = [
+  ['''Delete 2''', '''The pointer type matches the object, so `~Derived` and then `~Base` both run normally.'''],
+  ['''Deletes 2 and 3''', '''Having a `Derived` object is not the problem by itself. Deleting it through a `Derived*` is fine.'''],
+  ['''All three deletes''', '''A missing `virtual` matters only when a derived object is deleted through a base pointer.'''],
+]
+
+[[mcq]]
+id = "final-effect"
+after = "The `final` keyword"
+ask = '''Which line fails to compile?'''
+code = '''
+struct A {
+  virtual void F() const {}
+  virtual void G() const {}
+};
+struct B : public A {
+  void F() const final {}
+};
+struct C : public B {
+  void G() const override {}
+  void F() const override {}
+};
+'''
+verify = "error"
+error_line = 10
+right = ['''`F` in `C`''', '''`final` on `B::F` forbids any further override of `F` below `B`.''']
+wrong = [
+  ['''`G` in `C`''', '''Only `F` was marked `final`. `G` is still an ordinary virtual function that may be overridden.'''],
+  ['''`struct C : public B {`''', '''That needs `final` after the class name `B`. A final function does not close the class.'''],
+  ['''`F` in `B`''', '''Overriding and marking the override `final` in one place is allowed.'''],
+]
+
+[[mcq]]
+id = "ctor-virtual"
+after = "Virtual calls in constructors and destructors"
+ask = '''What does this print?'''
+code = '''
+struct Account {
+  Account() { std::cout << Kind(); }
+  virtual std::string Kind() const { return "base "; }
+};
+struct Savings : public Account {
+  std::string Kind() const override { return "savings "; }
+};
+
+int main() {
+  Savings s;
+  std::cout << s.Kind();
+}
+'''
+verify = "output"
+right = ['''`base savings `''', '''While `Account` is constructing, the `Savings` part does not exist yet, so the call stays in `Account`. Afterwards calls reach the override.''']
+wrong = [
+  ['''`savings savings `''', '''Dynamic binding cannot reach the derived class during the base constructor.'''],
+  ['''`base base `''', '''Only calls made during construction are limited. Once `s` exists, its `Kind` is the override.'''],
+  ['''`savings base `''', '''The order is reversed: the restricted call is the first one, inside the constructor.'''],
+]
+
+[[mcq]]
+id = "dtor-virtual"
+after = "Virtual calls in constructors and destructors"
+ask = '''What does this print?'''
+code = '''
+struct A {
+  virtual ~A() { Say(); }
+  virtual void Say() const { std::cout << "A"; }
+  void Run() const { Say(); }
+};
+struct B : public A {
+  void Say() const override { std::cout << "B"; }
+};
+
+int main() {
+  A* p = new B;
+  p->Run();
+  delete p;
+}
+'''
+verify = "output"
+right = ['''`BA`''', '''`Run` dispatches normally to `B`. By the time `~A` runs, the `B` part is already gone, so `Say` means `A::Say`.''']
+wrong = [
+  ['''`BB`''', '''Inside `~A` the object counts as an `A`, so the override is not reached.'''],
+  ['''`AA`''', '''`Run` is an ordinary member function, where virtual calls work as usual even though it lives in `A`.'''],
+  ['''`AB`''', '''The two are swapped: the ordinary call uses the override and the destructor call does not.'''],
+]
+
+[[code]]
+id = "make-abstract"
+after = "Virtual calls in constructors and destructors"
+title = "Write the interface"
+kind = "function"
+prompt = '''
+Write the base class `Instrument` that the given code relies on. It cannot be instantiated, it declares `std::string Play() const`, and its non-virtual `std::string Encore() const` returns `Play()` twice with a space between. Deleting through an `Instrument*` must be safe.
+
+The classes `Drum` and `Bell` are written below your editor and tested with your base.
+'''
+starter = '''
+class Instrument {
+ public:
+  // your members
+};
+'''
+starter_broken = true
+solution = '''
+class Instrument {
+ public:
+  virtual ~Instrument() = default;
+  virtual std::string Play() const = 0;
+  std::string Encore() const { return Play() + " " + Play(); }
+};
+'''
+hint = '''Three members: a destructor, a function ending in `= 0`, and an ordinary function that calls it.'''
+takeaway = '''An interface has pure virtual functions for what varies, ordinary functions for what does not, and a virtual destructor.'''
+[[code.tests]]
+run = '''struct Drum : public Instrument {
+  std::string Play() const override { return "boom"; }
+};
+Drum d;
+std::cout << d.Encore();'''
+expect = "boom boom"
+[[code.tests]]
+run = '''struct Bell : public Instrument {
+  std::string* tone = new std::string("ding");
+  ~Bell() override { delete tone; std::cout << "freed"; }
+  std::string Play() const override { return *tone; }
+};
+Instrument* i = new Bell;
+std::cout << i->Play() << " ";
+delete i;'''
+expect = "ding freed"
+[[code.tests]]
+run = '''std::cout << std::boolalpha << std::is_abstract_v<Instrument>;'''
+expect = "true"
+
+[[mcq]]
+id = "has-a-choice"
+after = "Inheritance or composition?"
+ask = '''What does this print, and what does it suggest about the design?'''
+code = '''
+struct Bag {
+  virtual void Add(int x) { items.push_back(x); }
+  std::vector<int> items;
+};
+struct SealedBag : public Bag {
+  void Add(int) override {}
+};
+
+void Fill(Bag& b) { b.Add(1); b.Add(2); }
+
+int main() {
+  SealedBag s;
+  Fill(s);
+  std::cout << s.items.size();
+}
+'''
+verify = "output"
+prints = "0"
+right = ['''`0`: a `SealedBag` cannot stand in for a `Bag`''', '''Code written for `Bag` expects `Add` to add. A derived class that breaks that promise fails the substitution test, so inheritance fits badly.''']
+wrong = [
+  ['''`2`: the design is fine, as `Fill` sees a `Bag`''', '''`Add` is virtual, so the call through `Bag&` reaches the empty override.'''],
+  ['''`0`: the design is fine, as overriding is allowed''', '''The compiler allows it, but the is-a test is about behaviour that callers of the base can rely on.'''],
+  ['''`2`: `Add` should have been marked `final` in `SealedBag`''', '''`final` only blocks further overrides. This override still replaces the base version.'''],
+]
+
+[[code]]
+id = "compose-wrapper"
+after = "Inheritance or composition?"
+title = "Wrap, do not inherit"
+kind = "function"
+prompt = '''
+Write `GiftCard`. It is not an `Item`: it has one. Its constructor takes the recipient's name and a `const Item*` it does not own. `Text()` returns `"For NAME: LABEL"`, using the wrapped item's `Label()`.
+'''
+given = '''
+struct Item {
+  virtual ~Item() = default;
+  virtual std::string Label() const = 0;
+};
+'''
+starter = '''
+class GiftCard {
+ public:
+  GiftCard(const std::string& name, const Item* item) {}
+  std::string Text() const { return ""; }
+
+ private:
+  // members
+};
+'''
+solution = '''
+class GiftCard {
+ public:
+  GiftCard(const std::string& name, const Item* item)
+      : name_(name), item_(item) {}
+  std::string Text() const { return "For " + name_ + ": " + item_->Label(); }
+
+ private:
+  std::string name_;
+  const Item* item_;
+};
+'''
+hint = '''Store both arguments as members, and call `Label` with `->`.'''
+takeaway = '''Composition plus a base pointer keeps the wrapper independent while still getting each item's own behaviour.'''
+[[code.tests]]
+run = '''struct Book : public Item {
+  std::string Label() const override { return "a book"; }
+};
+Book b;
+GiftCard c("Sam", &b);
+std::cout << c.Text();'''
+expect = "For Sam: a book"
+[[code.tests]]
+run = '''struct Count : public Item {
+  int n = 1;
+  std::string Label() const override { return std::to_string(n); }
+};
+Count x;
+GiftCard c("Jo", &x);
+x.n = 9;
+std::cout << c.Text();'''
+expect = "For Jo: 9"
+
+[[mcq]]
+id = "r-missing-override"
+recall = true
+ask = '''What happens with this code?'''
+code = '''
+struct Animal {
+  virtual ~Animal() = default;
+  virtual std::string Sound() const = 0;
+};
+struct Dog : public Animal {
+  std::string Sound() { return "woof"; }
+};
+
+int main() {
+  Dog d;
+  std::cout << d.Sound();
+}
+'''
+verify = "error"
+error_line = 10
+right = ['''`Dog d;` fails, as `Dog` is abstract''', '''The missing `const` makes `Dog::Sound` a different function. The pure `Sound() const` is still not overridden.''']
+wrong = [
+  ['''It prints `woof`, as the names match''', '''An override needs the same parameters and the same `const`. Without that, the pure function remains.'''],
+  ['''`Dog::Sound` fails, for lacking `override`''', '''`override` is optional. Writing it here would have produced the clearer error on that line.'''],
+  ['''It prints nothing, calling the base one''', '''This pure function has no body to call, and the program is never built.'''],
+]
+
+[[mcq]]
+id = "r-build-and-delete"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct Base {
+  Base() { std::cout << "1"; }
+  virtual ~Base() { std::cout << "2"; }
+};
+struct Mid : public Base {
+  Mid() { std::cout << "3"; }
+  ~Mid() { std::cout << "4"; }
+};
+
+int main() {
+  std::vector<Base*> v = {new Mid, new Base};
+  for (Base* b : v) {
+    delete b;
+  }
+}
+'''
+verify = "output"
+right = ['''`131422`''', '''Both objects are built first (`13`, then `1`). `Mid` is then deleted as `42`, and the plain `Base` as `2`. `~Mid` is virtual because `~Base` is.''']
+wrong = [
+  ['''`131242`''', '''`delete` on the first element starts at `~Mid`, so `4` comes before the first `2`.'''],
+  ['''`13122`''', '''This skips `~Mid`. A virtual base destructor makes every derived destructor virtual, with or without `override`.'''],
+  ['''`132412`''', '''All elements are created when the vector is initialized, before the loop deletes anything.'''],
+]
+
+[[mcq]]
+id = "r-substitute"
+recall = true
+ask = '''A `LoggedPrinter` adds a log line, then forwards the job to any `Printer` it is given at run time. It must also be usable wherever a `Printer` is expected. What fits?'''
+right = ['''Derive from `Printer` and hold a `Printer*`''', '''Inheriting makes it substitutable, and the held pointer lets it forward to whichever printer it is given.''']
+wrong = [
+  ['''Hold a `Printer*` and do not inherit at all''', '''It could forward, but code expecting a `Printer&` would not accept it.'''],
+  ['''Derive from one concrete kind of `Printer`''', '''That fixes the target when the code is written, so it cannot wrap a printer chosen at run time.'''],
+  ['''Hold a `Printer` member by value and forward''', '''An abstract or polymorphic `Printer` cannot be held by value without failing to compile or slicing.'''],
+]
+
+[[mcq]]
+id = "r-final-class"
+recall = true
+ask = '''Where does this fail to compile?'''
+code = '''
+struct Sensor {
+  virtual int Read() const = 0;
+};
+struct Fixed final : public Sensor {
+  int Read() const override { return 3; }
+};
+struct Scaled : public Fixed {
+  int Read() const override { return 6; }
+};
+'''
+verify = "error"
+error_line = 7
+right = ['''Where `Scaled` names `Fixed` as its base''', '''`final` after a class name forbids any class from deriving from it, whatever that class contains.''']
+wrong = [
+  ['''At the `Read` declared in `Scaled` only''', '''`Fixed::Read` is not marked `final`. The problem is that `Fixed` cannot be a base at all.'''],
+  ['''Where `Fixed` derives from `Sensor`''', '''`final` limits what comes below `Fixed`. It does not stop `Fixed` from having a base.'''],
+  ['''At the pure function in `Sensor`''', '''A pure virtual function in a base is normal, and `Fixed` overrides it.'''],
+]

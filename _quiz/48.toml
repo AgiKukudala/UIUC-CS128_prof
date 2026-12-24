@@ -1,0 +1,525 @@
+[[mcq]]
+id = "ctor-signature"
+after = "The copy constructor"
+ask = '''Which declaration completes this so `Box b = a;` runs your copy constructor and prints `copy`?'''
+code = '''
+struct Box {
+  Box() = default;
+  ____ { std::cout << "copy"; }
+};
+
+int main() {
+  const Box a;
+  Box b = a;
+}
+'''
+verify = "fill"
+prints = "copy"
+right = ['''`Box(const Box& other)`''', '''The parameter is a reference, so no copy is needed to pass it, and `const`, so it accepts a `const` source like `a`.''']
+wrong = [
+  ['''`Box(Box other)`''', '''Passing by value would itself need a copy constructor, endlessly. The compiler rejects this.'''],
+  ['''`Box(Box& other)`''', '''A non-`const` reference cannot bind to the `const` object `a`.'''],
+  ['''`Box(const Box* other)`''', '''This takes a pointer, so it is just another constructor. `Box b = a;` uses the generated copy and prints nothing.'''],
+]
+
+[[mcq]]
+id = "forgot-member"
+after = "The copy constructor"
+ask = '''What does this print?'''
+code = '''
+struct Tag {
+  int id = 0;
+  int uses = 0;
+  Tag() = default;
+  Tag(const Tag& other) : id(other.id) {}
+};
+
+int main() {
+  Tag a;
+  a.id = 4;
+  a.uses = 9;
+  Tag b = a;
+  std::cout << b.id << " " << b.uses;
+}
+'''
+verify = "output"
+right = ['''`4 0`''', '''A user-written copy constructor copies only what it says. `uses` is not mentioned, so it gets its default of 0.''']
+wrong = [
+  ['''`4 9`''', '''The compiler stops copying members for you once you write the constructor yourself.'''],
+  ['''`0 0`''', '''`id(other.id)` is in the initializer list, so `id` is copied.'''],
+  ['''`4` then garbage''', '''`uses` has a default member initializer, so it is set to 0 rather than left indeterminate.'''],
+]
+
+[[mcq]]
+id = "self-without-guard"
+after = "The copy assignment operator"
+ask = '''The self-check was left out. What does this print?'''
+code = '''
+struct Buf {
+  int* data = new int[3]{};
+  int size = 3;
+  Buf& operator=(const Buf& other) {
+    delete[] data;
+    data = nullptr;
+    size = 0;
+    size = other.size;
+    data = new int[size]{};
+    return *this;
+  }
+  ~Buf() { delete[] data; }
+};
+
+int main() {
+  Buf a;
+  Buf& same = a;
+  a = same;
+  std::cout << a.size;
+}
+'''
+verify = "output"
+right = ['''`0`''', '''`other` is `a` itself, so setting `size = 0` also changes `other.size`. The later read copies 0 back: the object has emptied itself.''']
+wrong = [
+  ['''`3`''', '''This assumes `other` kept the old value. It is a reference to the object being cleared, not a snapshot.'''],
+  ['''Nothing, it crashes''', '''Each `delete[]` here releases a live block, and no element is read, so nothing faults. The loss is silent.'''],
+  ['''`6`''', '''`size = other.size` stores a value. It does not add to what was there.'''],
+]
+
+[[mcq]]
+id = "assign-leak"
+after = "The copy assignment operator"
+ask = '''What is wrong with this assignment operator?'''
+code = '''
+struct Buf {
+  int* p = new int{0};
+  Buf& operator=(const Buf& other) {
+    if (this == &other) {
+      return *this;
+    }
+    p = new int{*other.p};
+    return *this;
+  }
+  ~Buf() { delete p; }
+};
+
+int main() {
+  Buf a;
+  Buf b;
+  b = a;
+}
+'''
+verify = "leak"
+right = ['''It leaks the `int` that `b` owned''', '''Unlike a constructor, assignment works on an object that already holds something. `delete p;` must come before `p` is replaced.''']
+wrong = [
+  ['''It makes `a` and `b` share one `int`''', '''`new int{*other.p}` creates a separate `int` holding the same value.'''],
+  ['''It deletes `a`'s `int` two times''', '''`b.p` never holds `a`'s address, so each destructor deletes its own.'''],
+  ['''It should return `other` instead''', '''Returning `*this` is correct: it is the object that was assigned to.'''],
+]
+
+[[mcq]]
+id = "void-chain"
+after = "The copy assignment operator"
+ask = '''`operator=` returns `void`. Which line fails to compile?'''
+code = '''
+struct V {
+  void operator=(const V&) {}
+};
+
+int main() {
+  V a, b, c;
+  V d = a;
+  a = b;
+  a = b = c;
+}
+'''
+verify = "error"
+error_line = 9
+right = ['''`a = b = c;`''', '''It means `a = (b = c);`. The inner assignment yields `void`, which cannot be passed to the outer one. Returning `V&` fixes it.''']
+wrong = [
+  ['''`V d = a;`''', '''This is initialization, so it calls the copy constructor and never touches `operator=`.'''],
+  ['''`a = b;`''', '''A single assignment ignores the result, so returning `void` causes no error.'''],
+  ['''`V a, b, c;`''', '''Declaring objects uses the default constructor, which is unaffected.'''],
+]
+
+[[mcq]]
+id = "chain-deep"
+after = "A complete class"
+ask = '''`N` has a correct deep copy assignment. What does this print?'''
+code = '''
+struct N {
+  int* p;
+  explicit N(int v) : p(new int{v}) {}
+  N& operator=(const N& o) {
+    *p = *o.p;
+    return *this;
+  }
+  ~N() { delete p; }
+};
+
+int main() {
+  N a(1), b(2), c(3);
+  a = b = c;
+  *b.p = 50;
+  std::cout << *a.p << " " << *c.p;
+}
+'''
+verify = "output"
+right = ['''`3 3`''', '''`b = c` runs first and returns `b`, which is then assigned to `a`. All three own separate `int`s, so writing through `b.p` reaches only `b`.''']
+wrong = [
+  ['''`50 50`''', '''This would be three pointers to one `int`. The operator copies the value, never the address.'''],
+  ['''`2 3`''', '''This assigns left to right, `a = b` first. Assignment groups from the right: `a = (b = c)`.'''],
+  ['''`50 3`''', '''`a` received a copy of the value before the write, so it does not follow `b` afterwards.'''],
+]
+
+[[mcq]]
+id = "two-of-three"
+after = "The rule of three"
+ask = '''This class has a destructor and a copy constructor only. What goes wrong?'''
+code = '''
+struct Box {
+  int* p = new int{1};
+  Box() = default;
+  Box(const Box& other) : p(new int{*other.p}) {}
+  ~Box() { delete p; }
+};
+
+int main() {
+  Box a;
+  Box b = a;
+  b = a;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "double-free"
+right = ['''`b = a;` shares a pointer, then double free''', '''The generated assignment copies the address. `b`'s own `int` is lost, and both destructors delete `a`'s.''']
+wrong = [
+  ['''`Box b = a;` shares a pointer, then fails''', '''Your copy constructor handles that line and makes a separate `int`.'''],
+  ['''`b = a;` calls the copy constructor again''', '''Assignment to an existing object never calls a constructor.'''],
+  ['''Nothing: two of the three are enough''', '''Whichever one is missing is filled in with the memberwise default.'''],
+]
+
+[[mcq]]
+id = "deleted-assign"
+after = "The rule of zero"
+ask = '''Which line in `main` is rejected?'''
+code = '''
+struct Port {
+  Port() = default;
+  Port(const Port&) = delete;
+  Port& operator=(const Port&) = delete;
+};
+
+int main() {
+  Port a, b;
+  Port& r = a;
+  Port* p = &b;
+  b = r;
+}
+'''
+verify = "error"
+error_line = 11
+right = ['''`b = r;`''', '''`r` is another name for `a`, so this is copy assignment from `a` to `b`, which is deleted.''']
+wrong = [
+  ['''`Port& r = a;`''', '''Binding a reference creates no new object, so nothing is copied.'''],
+  ['''`Port* p = &b;`''', '''Taking an address copies a pointer value, not a `Port`.'''],
+  ['''`Port a, b;`''', '''These are default constructed, and `= default` keeps that constructor.'''],
+]
+
+[[mcq]]
+id = "use-count"
+after = "When sharing is the goal"
+ask = '''Copies share a counter that destructors lower. What is printed?'''
+code = '''
+struct S {
+  int* n;
+  S() : n(new int{1}) {}
+  S(const S& o) : n(o.n) { ++*n; }
+  ~S() {
+    if (--*n == 0) {
+      delete n;
+    }
+  }
+};
+
+int main() {
+  S a;
+  S b = a;
+  {
+    S c = b;
+    std::cout << *a.n << " ";
+  }
+  std::cout << *a.n;
+}
+'''
+verify = "output"
+right = ['''`3 2`''', '''There is one counter. Two copies raise it to 3, and the destructor of `c` lowers it at the closing brace.''']
+wrong = [
+  ['''`3 3`''', '''`c` is destroyed at the inner brace, and its destructor lowers the shared count.'''],
+  ['''`2 1`''', '''This counts the copies and leaves out the original object, which starts the count at 1.'''],
+  ['''`1 1`''', '''The copy constructor copies the pointer, so all objects use one counter that it increments.'''],
+]
+
+[[mcq]]
+id = "shared-self-assign"
+after = "When sharing is the goal"
+ask = '''This reference-counted class has no self-check. What happens on `a = a` when the count is 1?'''
+code = '''
+struct S {
+  int* v = new int{5};
+  int* n = new int{1};
+  void Release() {
+    if (--*n == 0) {
+      delete v;
+      delete n;
+    }
+  }
+  S& operator=(const S& o) {
+    Release();
+    v = o.v;
+    n = o.n;
+    ++*n;
+    return *this;
+  }
+};
+
+int main() {
+  S a;
+  a = a;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''It frees both, then uses the freed count''', '''Leaving the old value drops the count to 0. "Joining" the source then increments the very counter just deleted.''']
+wrong = [
+  ['''The count rises from 1 to 2''', '''`Release` lowers it to 0 first and frees the block holding it.'''],
+  ['''The count stays at 1, harmlessly''', '''The arithmetic balances only if the counter still exists, and it was deleted on the way.'''],
+  ['''The value is leaked, not freed''', '''It is the opposite: the value is deleted while `a` still points at it.'''],
+]
+
+[[type]]
+id = "return-self"
+after = "The copy assignment operator"
+ask = '''Type the statement that ends a correct copy assignment operator.'''
+code = '''
+struct N {
+  int v = 0;
+  N& operator=(const N& other) {
+    v = other.v;
+    ____
+  }
+};
+
+int main() {
+  N a, b, c;
+  c.v = 3;
+  a = b = c;
+  std::cout << a.v;
+}
+'''
+verify = "fill"
+prints = "3"
+answers = ["return *this;"]
+why = '''`this` points to the object being assigned to, so `*this` is that object, returned by reference for chaining.'''
+
+[[code]]
+id = "safe-assign"
+after = "The copy assignment operator"
+title = "Survive self-assignment"
+kind = "function"
+prompt = '''
+This `operator=` loses the values when an object is assigned to itself. Fix it. It must still make a deep copy, handle a different size, and leak nothing.
+'''
+starter = '''
+class Buf {
+ public:
+  explicit Buf(int n) : data_(new int[n]()), size_(n) {}
+  Buf(const Buf&) = delete;
+  ~Buf() { delete[] data_; }
+
+  Buf& operator=(const Buf& other) {
+    delete[] data_;
+    size_ = other.size_;
+    data_ = new int[size_]();
+    for (int i = 0; i < size_; ++i) {
+      data_[i] = other.data_[i];
+    }
+    return *this;
+  }
+
+  void Set(int i, int v) { data_[i] = v; }
+  int Get(int i) const { return data_[i]; }
+
+ private:
+  int* data_;
+  int size_;
+};
+'''
+solution = '''
+class Buf {
+ public:
+  explicit Buf(int n) : data_(new int[n]()), size_(n) {}
+  Buf(const Buf&) = delete;
+  ~Buf() { delete[] data_; }
+
+  Buf& operator=(const Buf& other) {
+    if (this == &other) {
+      return *this;
+    }
+    delete[] data_;
+    size_ = other.size_;
+    data_ = new int[size_]();
+    for (int i = 0; i < size_; ++i) {
+      data_[i] = other.data_[i];
+    }
+    return *this;
+  }
+
+  void Set(int i, int v) { data_[i] = v; }
+  int Get(int i) const { return data_[i]; }
+
+ private:
+  int* data_;
+  int size_;
+};
+'''
+hint = '''When `other` is the object itself, what is left to copy from after the `delete[]`? Compare the addresses first.'''
+takeaway = '''Check `this == &other` before releasing anything, because the source may be the object you are about to clear.'''
+leaks = true
+[[code.tests]]
+run = '''Buf a(2);
+a.Set(1, 7);
+Buf& same = a;
+a = same;
+std::cout << a.Get(1);'''
+expect = "7"
+[[code.tests]]
+run = '''Buf a(3);
+a.Set(2, 4);
+Buf b(1);
+b = a;
+a.Set(2, 9);
+std::cout << b.Get(2);'''
+expect = "4"
+
+[[code]]
+id = "to-rule-of-zero"
+after = "The rule of zero"
+title = "Rewrite with the rule of zero"
+kind = "function"
+prompt = '''
+`Scores` breaks the rule of three, so copying it double frees. Do not add the missing functions. Instead, change the member so that no destructor or copy operation is needed at all.
+
+Keep the same public functions.
+'''
+starter = '''
+class Scores {
+ public:
+  explicit Scores(int n) : data_(new int[n]()) {}
+  ~Scores() { delete[] data_; }
+
+  void Set(int i, int v) { data_[i] = v; }
+  int Get(int i) const { return data_[i]; }
+
+ private:
+  int* data_;
+};
+'''
+solution = '''
+class Scores {
+ public:
+  explicit Scores(int n) : data_(n) {}
+
+  void Set(int i, int v) { data_[i] = v; }
+  int Get(int i) const { return data_[i]; }
+
+ private:
+  std::vector<int> data_;
+};
+'''
+hint = '''Which standard container owns a run-time number of `int`s and already copies them? It can be built with a count.'''
+takeaway = '''Give ownership to a member that already copies and frees correctly, and write none of the three.'''
+leaks = true
+[[code.tests]]
+run = '''Scores a(3);
+a.Set(0, 5);
+Scores b = a;
+b.Set(0, 8);
+std::cout << a.Get(0) << b.Get(0);'''
+expect = "58"
+[[code.tests]]
+run = '''Scores a(2);
+Scores b(4);
+a.Set(1, 6);
+b = a;
+std::cout << b.Get(1) << b.Get(0);'''
+expect = "60"
+
+# ---- recall
+
+[[mcq]]
+id = "r-forgot-size"
+recall = true
+ask = '''This assignment forgets one line. Why is the read in `main` out of bounds?'''
+code = '''
+struct Buf {
+  int* data;
+  int size;
+  explicit Buf(int n) : data(new int[n]()), size(n) {}
+  Buf& operator=(const Buf& other) {
+    if (this != &other) {
+      delete[] data;
+      data = new int[size]();
+      for (int i = 0; i < size; ++i) { data[i] = other.data[i]; }
+    }
+    return *this;
+  }
+  ~Buf() { delete[] data; }
+};
+
+int main() {
+  Buf big(4);
+  Buf small(2);
+  small = big;
+  std::cout << small.data[3];
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-buffer-overflow"
+right = ['''The new array keeps the old length''', '''`size = other.size;` is missing, so only 2 elements are allocated while the source has 4.''']
+wrong = [
+  ['''The source array is too short''', '''`big` was built with 4 elements and is only read. It is the destination that ends up short.'''],
+  ['''The array was already released''', '''`data` points to the array just allocated. The problem is its length.'''],
+  ['''`small` still shares `big`'s array''', '''`small.data` comes from its own `new`, so the two are separate blocks.'''],
+]
+
+[[mcq]]
+id = "r-destructor-hint"
+recall = true
+ask = '''You add `~Log() { delete[] lines_; }` to a class. What should this tell you?'''
+right = ['''It needs both copy operations too''', '''Needing a destructor means the class owns something, and the default copies would share it. This is the rule of three.''']
+wrong = [
+  ['''It needs no other special function''', '''The generated copies would copy `lines_` as an address, ending in a double free.'''],
+  ['''It needs a copy constructor only''', '''Assignment would still be shallow, leaking the old array and then double freeing.'''],
+  ['''It should set `lines_` to `nullptr` first''', '''That would lose the address before it is released. The object is ending anyway.'''],
+]
+
+[[mcq]]
+id = "r-by-value-return"
+recall = true
+ask = '''A `Buf` with all three written correctly is passed to `void Edit(Buf b)`, which changes `b`. What does the caller see?'''
+right = ['''Its data is unchanged''', '''The parameter is built by your copy constructor, so `Edit` works on its own array.''']
+wrong = [
+  ['''Its data is changed''', '''That would be a shallow copy, or a reference parameter.'''],
+  ['''Its array has been freed''', '''The destructor of `b` releases `b`'s array, not the caller's.'''],
+  ['''Its data is emptied''', '''Copy construction only reads the source.'''],
+]
+
+[[mcq]]
+id = "r-allocate-first"
+recall = true
+ask = '''Why can allocating and copying **before** `delete[]` make a self-check unnecessary?'''
+right = ['''The source is read while still intact''', '''Even when source and target are one object, the values are copied to the new block before the old one is released.''']
+wrong = [
+  ['''`new` returns the same block again''', '''The old block is still allocated, so `new` must return a different one.'''],
+  ['''`delete[]` then skips a shared block''', '''`delete[]` releases whatever it is given. It knows nothing about sharing.'''],
+  ['''The compiler adds the check itself''', '''The compiler adds no self-check to an operator you wrote.'''],
+]

@@ -1,0 +1,414 @@
+[[mcq]]
+id = "why-iterator"
+after = "From using to building"
+ask = '''A list's internals change from linked nodes to an array. Which traversal code keeps working unchanged?'''
+right = ['''Code that uses only `begin()`, `end()`, `*`, `++`, `!=`''', '''Those are the interface. The iterator class is rewritten to suit the new layout, and its users never notice.''']
+wrong = [
+  ['''Code that follows `cur->next` from the head node''', '''This depends on there being nodes with a `next` field, which the new layout no longer has.'''],
+  ['''Code that reads `cur->data` until `cur` is `nullptr`''', '''Both `data` and the null terminator are details of the linked version.'''],
+  ['''None, since every traversal depends on the layout''', '''Hiding the layout is the reason to have iterators at all.'''],
+]
+
+[[mcq]]
+id = "no-copy-list"
+after = "The list we start with"
+ask = '''A list class owns its nodes and deletes them in its destructor. Why would it write `List(const List&) = delete;`?'''
+right = ['''A default copy would share the nodes''', '''The generated copy duplicates only `head_`, so both lists would later delete the same chain.''']
+wrong = [
+  ['''A default copy would leave `head_` null''', '''The generated copy does copy the pointer value. Copying the address is exactly the problem.'''],
+  ['''Templates are not allowed to be copied''', '''Class templates can be copied like any class. This one forbids it because of what it owns.'''],
+  ['''A list with iterators cannot be copied''', '''`std::list` has iterators and is copyable. It writes a copy constructor that duplicates the nodes.'''],
+]
+
+[[mcq]]
+id = "state-needed"
+after = "What an iterator must know"
+ask = '''An iterator over an array stores only `int* at_`. Which expression in the blank makes two iterators report "different positions" correctly?'''
+code = '''
+struct It {
+  int* at_;
+  bool Differs(const It& o) const { return ____; }
+};
+
+int main() {
+  int a[2] = {7, 7};
+  It x{a}, y{a + 1}, z{a};
+  std::cout << x.Differs(y) << x.Differs(z);
+}
+'''
+verify = "fill"
+prints = "10"
+right = ['''`at_ != o.at_`''', '''A position is an address. The two sevens live at different addresses, and `z` shares `x`'s.''']
+wrong = [
+  ['''`*at_ != *o.at_`''', '''This compares the stored values, so the two different positions holding `7` look the same.'''],
+  ['''`at_ == o.at_`''', '''This answers the opposite question: whether the positions are the same.'''],
+  ['''`this != &o`''', '''This compares the iterator objects themselves. `x` and `z` are two objects at one position.'''],
+]
+
+[[mcq]]
+id = "return-by-value"
+after = "Dereference: `operator*`"
+ask = '''`operator*` was declared to return `T` instead of `T&`. What does this print?'''
+code = '''
+struct Node {
+  std::string data = "old";
+};
+struct It {
+  Node* n;
+  std::string operator*() const { return n->data; }
+};
+
+int main() {
+  Node node;
+  It it{&node};
+  *it = "new";
+  std::cout << node.data;
+}
+'''
+verify = "output"
+right = ['''`old`''', '''`*it` is a temporary copy of the string. The assignment changes that copy, which is then thrown away.''']
+wrong = [
+  ['''`new`''', '''That needs a return type of `std::string&`, so that `*it` names the string inside the node.'''],
+  ['''A compile error''', '''For an `int` it would be rejected, but a class type such as `std::string` can be assigned to even when temporary.'''],
+  ['''`oldnew`''', '''Assignment replaces a string's contents. Nothing is appended anywhere.'''],
+]
+
+[[mcq]]
+id = "const-op-writes"
+after = "Dereference: `operator*`"
+ask = '''Which line fails to compile?'''
+code = '''
+struct It {
+  int* p;
+  int& operator*() const { return *p; }
+  It& operator++() { ++p; return *this; }
+};
+
+int main() {
+  int a[2] = {1, 2};
+  const It it{a};
+  *it = 5;
+  ++it;
+}
+'''
+verify = "error"
+error_line = 11
+right = ['''`++it;`''', '''`it` is `const` and `operator++` is not a `const` member, because it changes where the iterator points.''']
+wrong = [
+  ['''`*it = 5;`''', '''A `const` iterator cannot move, but the element it points at is not `const`, and `operator*` returns `int&`.'''],
+  ['''`const It it{a};`''', '''A `const` object may be initialized like any other. The array converts to `int*`.'''],
+  ['''The `operator*` line''', '''Returning `*p` as `int&` from a `const` function is fine: the member `p` is not being changed.'''],
+]
+
+[[type]]
+id = "advance-body"
+after = "Advance: prefix `operator++`"
+ask = '''Inside `operator++` of a singly linked list iterator whose member is `node_`, type the statement that moves it forward.'''
+answers = ["node_ = node_->next;", "node_ = node_->next", "this->node_ = node_->next;", "this->node_ = this->node_->next;"]
+why = '''`node_ = node_->next;` changes which node the iterator refers to. The function then returns `*this`.'''
+
+[[mcq]]
+id = "prefix-return"
+after = "Advance: prefix `operator++`"
+ask = '''This `operator++` advances correctly but returns a copy by value. What does this print?'''
+code = '''
+struct It {
+  int* p;
+  It operator++() {
+    ++p;
+    return *this;
+  }
+};
+
+int main() {
+  int a[4] = {4, 5, 6, 7};
+  It it{a};
+  ++(++it);
+  std::cout << *it.p;
+}
+'''
+verify = "output"
+right = ['''`5`''', '''The inner `++it` moves `it` and returns a copy. The outer `++` moves only that temporary. Returning `It&` would give `6`.''']
+wrong = [
+  ['''`6`''', '''That needs the inner call to return `it` itself by reference, so that both increments apply to it.'''],
+  ['''`4`''', '''The inner call does advance the original before making the copy.'''],
+  ['''`7`''', '''Only two increments are written, and only one of them reaches `it`.'''],
+]
+
+[[mcq]]
+id = "compare-positions"
+after = "Compare: `operator!=`"
+ask = '''Two different nodes both hold `7`. What does this print?'''
+code = '''
+struct Node { int data; };
+struct It {
+  Node* n;
+  bool operator!=(const It& o) const { return n != o.n; }
+};
+
+int main() {
+  Node x{7}, y{7};
+  It a{&x}, b{&y}, c = a;
+  std::cout << (a != b) << (a != c);
+}
+'''
+verify = "output"
+right = ['''`10`''', '''The node addresses are compared. `a` and `b` are different positions, while `c` is a copy of `a`.''']
+wrong = [
+  ['''`00`''', '''This compares the stored values. Equal data does not make two positions the same.'''],
+  ['''`11`''', '''Copying an iterator copies the pointer, so `a` and `c` are at the same node.'''],
+  ['''`01`''', '''The results are reversed: `!=` is true for different nodes.'''],
+]
+
+[[mcq]]
+id = "end-empty"
+after = "begin() and end()"
+ask = '''`begin()` wraps `head_` and `end()` wraps `nullptr`. What would go wrong if `end()` wrapped the last node instead?'''
+right = ['''Loops would never visit the last element''', '''`while (it != end)` stops on reaching `end`, so the body would not run for that node. `end` must be one past it.''']
+wrong = [
+  ['''Loops would run one step past the last node''', '''It is the other way round: stopping sooner loses an element rather than adding a step.'''],
+  ['''Range-based `for` would fail to compile''', '''The types still match, so the compiler sees no problem. The mistake is in which position is returned.'''],
+  ['''Nothing, since the loop stops at the last node''', '''Stopping at it means leaving before processing it. The range excludes its end.'''],
+]
+
+[[code]]
+id = "stride-iterator"
+after = "begin() and end()"
+title = "Skip every other node"
+kind = "function"
+prompt = '''
+`StrideIt` should visit the 1st, 3rd, 5th, ... nodes. Write its `operator++`. It must land on `nullptr` cleanly whether the list has an odd or even number of nodes.
+'''
+given = '''
+struct Node {
+  int data;
+  Node* next;
+};
+'''
+starter = '''
+class StrideIt {
+ public:
+  explicit StrideIt(Node* node) : node_(node) {}
+  int& operator*() const { return node_->data; }
+  bool operator!=(const StrideIt& o) const { return node_ != o.node_; }
+
+  StrideIt& operator++() {
+    // move two nodes, without stepping off a null pointer
+    return *this;
+  }
+
+ private:
+  Node* node_;
+};
+'''
+solution = '''
+class StrideIt {
+ public:
+  explicit StrideIt(Node* node) : node_(node) {}
+  int& operator*() const { return node_->data; }
+  bool operator!=(const StrideIt& o) const { return node_ != o.node_; }
+
+  StrideIt& operator++() {
+    node_ = node_->next;
+    if (node_ != nullptr) {
+      node_ = node_->next;
+    }
+    return *this;
+  }
+
+ private:
+  Node* node_;
+};
+'''
+hint = '''Take one step, then take the second only if you are still on a node.'''
+takeaway = '''Any `operator++` that jumps must not overshoot the end position.'''
+[[code.tests]]
+run = '''Node c{3, nullptr}, b{2, &c}, a{1, &b};
+int n = 0;
+for (StrideIt it(&a); it != StrideIt(nullptr) && n < 5; ++it, ++n) {
+  std::cout << *it << " ";
+}'''
+expect = "1 3"
+[[code.tests]]
+run = '''Node d{4, nullptr}, c{3, &d}, b{2, &c}, a{1, &b};
+int n = 0;
+for (StrideIt it(&a); it != StrideIt(nullptr) && n < 5; ++it, ++n) {
+  std::cout << *it << " ";
+}'''
+expect = "1 3"
+[[code.tests]]
+run = '''Node a{9, nullptr};
+int n = 0;
+for (StrideIt it(&a); it != StrideIt(nullptr) && n < 5; ++it, ++n) {
+  std::cout << *it << " ";
+}'''
+expect = "9"
+
+[[mcq]]
+id = "alias-purpose"
+after = "The type aliases"
+ask = '''An iterator has `*`, `++` and `!=` but no type aliases. What is the effect?'''
+right = ['''Range-based `for` works, `std::count` does not''', '''The loop only calls the operators. `std::count` also asks the class at compile time about its types.''']
+wrong = [
+  ['''Neither range-based `for` nor `std::count` works''', '''The range-based `for` never looks at the aliases, only at `begin`, `end` and the three operators.'''],
+  ['''Both work, since the aliases are only comments''', '''Library templates read these names to declare variables and return types. Missing names stop compilation.'''],
+  ['''Both compile, and `std::count` returns zero''', '''A missing type cannot be replaced at run time. The template fails to compile.'''],
+]
+
+[[mcq]]
+id = "alias-reference"
+after = "The type aliases"
+ask = '''For `SLLIterator<std::string>`, which pair is right for `value_type` and `reference`?'''
+right = ['''`std::string` and `std::string&`''', '''`value_type` is the element type, and `reference` is what `operator*` returns.''']
+wrong = [
+  ['''`std::string&` and `std::string*`''', '''`value_type` has no `&`. The pointer type belongs to the alias named `pointer`.'''],
+  ['''`SLLIterator` and `SLLIterator&`''', '''The aliases describe what the iterator refers to, not the iterator class itself.'''],
+  ['''`Node<std::string>` and `std::string&`''', '''Nodes are a hidden detail. Users of the iterator see elements only.'''],
+]
+
+[[code]]
+id = "range-iterator"
+after = "The type aliases"
+title = "An iterator over numbers"
+kind = "function"
+prompt = '''
+`Range(a, b)` should work in a range-based `for`, producing `a, a+1, ..., b-1`. The iterator has no container, just a number. Write `Range::begin()` and `Range::end()`. Assume `a <= b`.
+'''
+given = '''
+class IntIt {
+ public:
+  explicit IntIt(int v) : v_(v) {}
+  int operator*() const { return v_; }
+  IntIt& operator++() {
+    ++v_;
+    return *this;
+  }
+  bool operator!=(const IntIt& o) const { return v_ != o.v_; }
+
+ private:
+  int v_;
+};
+'''
+starter = '''
+class Range {
+ public:
+  Range(int a, int b) : a_(a), b_(b) {}
+  // begin() and end()
+
+ private:
+  int a_;
+  int b_;
+};
+'''
+starter_broken = true
+solution = '''
+class Range {
+ public:
+  Range(int a, int b) : a_(a), b_(b) {}
+  IntIt begin() const { return IntIt(a_); }
+  IntIt end() const { return IntIt(b_); }
+
+ private:
+  int a_;
+  int b_;
+};
+'''
+hint = '''`end()` is the first value that must not be produced.'''
+takeaway = '''A range needs only `begin()` and a one-past-the-end `end()`; the elements need not be stored anywhere.'''
+[[code.tests]]
+run = '''for (int x : Range(2, 5)) {
+  std::cout << x << " ";
+}'''
+expect = "2 3 4"
+[[code.tests]]
+run = '''const Range r(7, 7);
+int n = 0;
+for (int x : r) {
+  n += x;
+}
+std::cout << n;'''
+expect = "0"
+
+[[mcq]]
+id = "r-range-ref"
+recall = true
+ask = '''`operator*` returns `int&`. What does this print?'''
+code = '''
+struct It {
+  int* p;
+  int& operator*() const { return *p; }
+  It& operator++() { ++p; return *this; }
+  bool operator!=(const It& o) const { return p != o.p; }
+};
+struct Box {
+  int a[2] = {1, 2};
+  It begin() { return It{a}; }
+  It end() { return It{a + 2}; }
+};
+
+int main() {
+  Box b;
+  for (int x : b) { x *= 3; }
+  for (int& x : b) { x += 1; }
+  for (int x : b) { std::cout << x; }
+}
+'''
+verify = "output"
+right = ['''`23`''', '''`int x` copies each element, so the first loop changes nothing. `int& x` binds to the real element.''']
+wrong = [
+  ['''`47`''', '''This applies the first loop to the elements. Its `x` is a separate copy even though `*it` returns a reference.'''],
+  ['''`12`''', '''The second loop uses `int&`, so its additions do reach the array.'''],
+  ['''`36`''', '''This keeps the multiplication and drops the addition, which gets the loops backwards: only the second one holds a reference.'''],
+]
+
+[[mcq]]
+id = "r-advance-end"
+recall = true
+ask = '''A singly linked list is empty and someone runs `auto it = list.begin(); ++it;`. What does C++ guarantee?'''
+right = ['''Nothing: it follows a null pointer''', '''`begin()` of an empty list wraps `nullptr`, so `node_->next` dereferences null, which is undefined.''']
+wrong = [
+  ['''`it` stays equal to `list.end()`''', '''`operator++` does not check for the end. Callers are expected not to advance it.'''],
+  ['''`it` wraps around to the first node''', '''A singly linked list does not form a ring, and there is no first node here.'''],
+  ['''A compile error at the `++it` line''', '''The compiler cannot know the list is empty at that point.'''],
+]
+
+[[mcq]]
+id = "r-independent"
+recall = true
+ask = '''`list` holds `1 2 3`. What does this print?'''
+code = '''
+struct Node { int data; Node* next; };
+struct It {
+  Node* n;
+  int& operator*() const { return n->data; }
+  It& operator++() { n = n->next; return *this; }
+};
+
+int main() {
+  Node c{3, nullptr}, b{2, &c}, a{1, &b};
+  It x{&a};
+  It y = x;
+  ++x;
+  *x = *y + 10;
+  ++y;
+  std::cout << *x << *y << a.data;
+}
+'''
+verify = "output"
+right = ['''`11111`''', '''`x` moves to the second node and writes `1 + 10` there. `y` then arrives at that same node, and the first is unchanged.''']
+wrong = [
+  ['''`1121`''', '''`y` reads the node, not a saved value, so it sees the `11` that was written through `x`.'''],
+  ['''`1231`''', '''`*y` is read while `y` is still on the first node, so `11` is written, and one `++y` then puts `y` on the same second node as `x`.'''],
+  ['''`11311`''', '''`y` started at the first node and advances only once, to the second node, not the third.'''],
+]
+
+[[mcq]]
+id = "r-end-meaning"
+recall = true
+ask = '''Your container stores elements in `int data_[10]`, of which the first `size_` are in use. The iterator wraps an `int*`. What should `end()` wrap?'''
+right = ['''`data_ + size_`''', '''`end` is one past the last element in use, so a loop visits exactly `size_` elements.''']
+wrong = [
+  ['''`data_ + size_ - 1`''', '''That is the last element itself, which the loop would then skip.'''],
+  ['''`data_ + 10`''', '''This is one past the array, so the loop would also visit unused slots.'''],
+  ['''`nullptr`''', '''Incrementing a pointer through an array never produces null, so the loop would run off the end.'''],
+]

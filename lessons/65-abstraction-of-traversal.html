@@ -1,0 +1,811 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Abstraction of traversal · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="69">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-graphs-have-no-front-door" data-marks=""><span>Why graphs have no front door</span></a></li><li><a href="#paths-and-reachability" data-marks="q:69.path-loop-start"><span>Paths and reachability</span></a></li><li><a href="#direction-changes-the-answer" data-marks="q:69.directed-reach"><span>Direction changes the answer</span></a></li><li><a href="#the-visited-set" data-marks="q:69.why-never-ends q:69.pop-count"><span>The visited set</span></a></li><li><a href="#one-loop-for-many-questions" data-marks="q:69.stack-order q:69.oldest-first c:69.avoid-closed"><span>One loop for many questions</span></a></li><li><a href="#fewest-edges-or-fewest-miles" data-marks="q:69.two-winners q:69.minus-one-sum"><span>Fewest edges or fewest miles?</span></a></li><li><a href="#connected-components" data-marks="q:69.add-three-edges q:69.seen-inside q:69.component-total c:69.largest-component"><span>Connected components</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:69.r-one-arrow q:69.r-missing-entry q:69.r-restarts q:69.r-no-skip"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="69-1"><span>One-Way Corridors</span></a></li><li><a href="#problem-2" data-pmark="69-2"><span>Fewest Edges or Fewest Miles?</span></a></li><li><a href="#problem-3" data-pmark="69-3"><span>Fire Truck Coverage</span></a></li><li><a href="#problem-4" data-pmark="69-4"><span>Critical Links</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 13, lesson 65 of 76</p>
+      <h1>Abstraction of traversal</h1>
+      <p class="lede">Graphs have no built-in starting vertex, so traversal begins wherever the question demands; this lesson covers reachability, the visited set, shortest paths by edges versus weight, and connected components.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-graphs-have-no-front-door">Why graphs have no front door</h2>
+<p>Arrays start at index 0. A linked list starts at <code>head_</code>. A tree starts at <code>root_</code>. In each case everyone agrees where the structure begins, and a traversal walks forward from that point until the structure runs out.</p>
+<p>A graph has no such point. No vertex is "first", and no edge means "onward". If you want to learn something about a graph, you choose a start vertex that suits your question, and where you stop depends on the question too. "Can I get from Des Moines to Columbus?" can stop the moment Columbus turns up. "Which stations are cut off from the rest?" cannot stop until every vertex has been considered.</p>
+<p>A <strong>traversal</strong> is a procedure that visits vertices one at a time by following edges, beginning at a vertex you choose. Everything in this lesson (reachability, shortest paths, components) is a question you answer with some kind of traversal.</p>
+<p>The previous two lessons gave you the vocabulary (vertices joined by edges; directed or undirected; weighted or not) and three ways to store a graph. From here on we use an adjacency list: a <code>std::map</code> from each vertex to a <code>std::vector</code> of its neighbors. The running example is a small train network, where each vertex is a station and each edge is a direct route.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  DSM ─────── CHI ─────── STL
+   │           │ ╲          │
+   │           │   ╲        │
+  DET ─────── CLE   ╲       │
+                      ╲     │
+                        IND ─── COL</code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">using</span><span class="w"> </span><span class="n">Graph</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;</span><span class="p">;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Graph</span><span class="w"> </span><span class="n">g</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">,</span><span class="w"> </span><span class="s">"STL"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DET"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"CLE"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"STL"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"IND"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"COL"</span><span class="p">,</span><span class="w"> </span><span class="s">"STL"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"COL"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"IND"</span><span class="p">}},</span>
+<span class="w">  </span><span class="p">};</span>
+
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">g</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">":"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">neighbor</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">second</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">neighbor</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>CHI: DSM CLE STL IND
+CLE: CHI DET
+COL: IND
+DET: DSM CLE
+DSM: CHI DET
+IND: CHI COL STL
+STL: CHI IND</pre></div>
+<p>The map prints its keys alphabetically, but each neighbor list keeps the order we wrote it. Because the graph is undirected, every edge appears twice: <code>DSM</code> lists <code>CHI</code>, and <code>CHI</code> lists <code>DSM</code>. That neighbor order will matter when you want a traversal to come out the same way every time.</p>
+<h2 id="paths-and-reachability">Paths and reachability</h2>
+<p>A <strong>path</strong> is a sequence of vertices in which every consecutive pair is joined by an edge. The <strong>length</strong> of a path is its number of edges, which is one less than its number of vertices. <code>DSM, CHI, IND, COL</code> is a path of length 3. <code>DSM, CHI, COL</code> is not a path at all, because there is no <code>CHI</code>-<code>COL</code> edge.</p>
+<p>Checking a path is a loop over consecutive pairs:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;algorithm&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">using</span><span class="w"> </span><span class="n">Graph</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;</span><span class="p">;</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">HasEdge</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Graph</span><span class="o">&amp;</span><span class="w"> </span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">from</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">auto</span><span class="w"> </span><span class="n">it</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">from</span><span class="p">);</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">it</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">end</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">find</span><span class="p">(</span><span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">begin</span><span class="p">(),</span><span class="w"> </span><span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">end</span><span class="p">(),</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="o">!=</span>
+<span class="w">         </span><span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">end</span><span class="p">();</span>
+<span class="p">}</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">IsPath</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Graph</span><span class="o">&amp;</span><span class="w"> </span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">path</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">path</span><span class="p">.</span><span class="n">empty</span><span class="p">()</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">path</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">path</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">HasEdge</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="n">path</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">],</span><span class="w"> </span><span class="n">path</span><span class="p">[</span><span class="n">i</span><span class="p">]))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Graph</span><span class="w"> </span><span class="n">g</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">,</span><span class="w"> </span><span class="s">"STL"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DET"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"CLE"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"STL"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"IND"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"COL"</span><span class="p">,</span><span class="w"> </span><span class="s">"STL"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"COL"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"IND"</span><span class="p">}},</span>
+<span class="w">  </span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">trip</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">,</span><span class="w"> </span><span class="s">"COL"</span><span class="p">};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">shortcut</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"COL"</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">boolalpha</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"trip is a path: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">IsPath</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="n">trip</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"trip length: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">trip</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"shortcut is a path: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">IsPath</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="n">shortcut</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>trip is a path: true
+trip length: 3
+shortcut is a path: false</pre></div>
+<p><code>HasEdge</code> uses <code>g.find</code> rather than <code>g.at</code> so that an unknown station gives <code>false</code> instead of an exception. A single vertex counts as a path of length 0, which is why the loop in <code>IsPath</code> starts at index 1 and does nothing for a one-element vector.</p>
+<p>Vertex B is <strong>reachable</strong> from vertex A if there is a path that starts at A and ends at B. Every vertex reaches itself by the path of length 0. In an undirected graph reachability is symmetric: if A reaches B, then B reaches A, because you can walk the same edges backward. A graph in which every vertex can reach every other vertex is a <strong>connected graph</strong>. The train network above is connected.</p>
+<section class="deck" data-deck="69.path-loop-start" aria-label="Check yourself"></section>
+<h2 id="direction-changes-the-answer">Direction changes the answer</h2>
+<p>In a directed graph an edge <code>A → B</code> can be followed from A to B and not the other way. Suppose the railway makes its routes one-way:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  DSM ──► CHI ──► CLE
+   │       │       ▲
+   │       ▼       │
+   │      STL      │
+   └────► DET ─────┘</code></pre></div>
+<p>Following arrows from DSM you can reach CHI, DET, CLE, and STL. But CLE and STL have no outgoing edges, so from CLE you can reach nothing except CLE itself. CHI reaches CLE and STL but cannot reach DET, because no sequence of arrows leads from CHI to DET. "Can A reach B?" and "Can B reach A?" are two separate questions with, possibly, two different answers.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>From</th>
+<th>Can reach (besides itself)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DSM</td>
+<td>CHI, DET, CLE, STL</td>
+</tr>
+<tr>
+<td>CHI</td>
+<td>CLE, STL</td>
+</tr>
+<tr>
+<td>DET</td>
+<td>CLE</td>
+</tr>
+<tr>
+<td>CLE</td>
+<td>nothing</td>
+</tr>
+<tr>
+<td>STL</td>
+<td>nothing</td>
+</tr>
+</tbody>
+</table></div>
+<p>In an adjacency list, a directed edge is stored once, under its tail. An undirected edge is stored twice. Either way, every vertex needs its own entry, even one with no outgoing edges: write <code>{"CLE", {}}</code> or later lookups with <code>g.at("CLE")</code> will throw.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: assuming reachability is symmetric</p>
+<p>It is symmetric only when every edge can be walked both ways. In a directed graph, finding a path from A to B tells you nothing about a path from B to A. When a problem says "directed", test both directions separately.</p>
+</div>
+<section class="deck" data-deck="69.directed-reach" aria-label="Check yourself"></section>
+<h2 id="the-visited-set">The visited set</h2>
+<p>How do you find out what a vertex can reach without looking at a picture? Start at it and follow edges. The trouble is cycles. In the train network, <code>DET → DSM → CHI → CLE → DET</code> is a cycle. A traversal that blindly follows edges from DET goes DET, DSM, CHI, CLE, DET, DSM, CHI, CLE, and never stops.</p>
+<p>The fix is a <strong>visited set</strong>: a record of every vertex the traversal has already processed. Before doing anything with a vertex, check the set. If the vertex is in it, skip it. Each vertex is then processed at most once, so the traversal must finish, no matter how many cycles the graph has.</p>
+<p>The traversal also needs somewhere to hold vertices that it has discovered but not yet processed. Call that collection the <strong>worklist</strong> (<code>to_explore</code>). All traversals have the same shape:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>visited = {}
+to_explore = [start]
+while to_explore is not empty:
+    v = remove one vertex from to_explore
+    if v is in visited: skip it
+    add v to visited
+    for each neighbor of v:
+        if neighbor is not in visited: add it to to_explore</code></pre></div>
+<p>A vertex can be added to <code>to_explore</code> more than once before it is first removed. For example, CHI is a neighbor of both DSM and CLE, so both can add it. That is why the visited check happens when a vertex is removed, and why the check on the neighbor is only an optimization.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: leaving out the visited set</p>
+<p>Without it the loop finishes only when no path leads back to a vertex already seen, such as a directed tree followed from parent to child. Any cycle breaks it. The failure is not a wrong answer but a program that never ends, or one that runs out of memory as the worklist grows. In an undirected graph even a single edge lets a naive traversal bounce forever between its two ends (A lists B, and B lists A), so the visited set is never optional.</p>
+</div>
+<section class="deck" data-deck="69.why-never-ends 69.pop-count" aria-label="Check yourself"></section>
+<h2 id="one-loop-for-many-questions">One loop for many questions</h2>
+<p>Here is that loop in C++. It returns every vertex reachable from <code>start</code>, and a second function answers the yes/no question.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;set&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">using</span><span class="w"> </span><span class="n">Graph</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;</span><span class="p">;</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ReachableFrom</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Graph</span><span class="o">&amp;</span><span class="w"> </span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">start</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">visited</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">to_explore</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="n">start</span><span class="p">};</span>
+
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">to_explore</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">v</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">to_explore</span><span class="p">.</span><span class="n">back</span><span class="p">();</span>
+<span class="w">    </span><span class="n">to_explore</span><span class="p">.</span><span class="n">pop_back</span><span class="p">();</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">visited</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">v</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">visited</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="n">v</span><span class="p">);</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">v</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">visited</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">next</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">to_explore</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">next</span><span class="p">);</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">visited</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="n">CanReach</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Graph</span><span class="o">&amp;</span><span class="w"> </span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">from</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">ReachableFrom</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="n">from</span><span class="p">).</span><span class="n">count</span><span class="p">(</span><span class="n">to</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Graph</span><span class="w"> </span><span class="n">two_way</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">,</span><span class="w"> </span><span class="s">"STL"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DET"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"CLE"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"STL"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"IND"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"COL"</span><span class="p">,</span><span class="w"> </span><span class="s">"STL"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"COL"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"IND"</span><span class="p">}},</span>
+<span class="w">  </span><span class="p">};</span>
+<span class="w">  </span><span class="n">Graph</span><span class="w"> </span><span class="n">one_way</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CLE"</span><span class="p">,</span><span class="w"> </span><span class="s">"STL"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DET"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="s">"CLE"</span><span class="p">}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"CLE"</span><span class="p">,</span><span class="w"> </span><span class="p">{}},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"STL"</span><span class="p">,</span><span class="w"> </span><span class="p">{}},</span>
+<span class="w">  </span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">boolalpha</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"two-way DSM -&gt; COL: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CanReach</span><span class="p">(</span><span class="n">two_way</span><span class="p">,</span><span class="w"> </span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"COL"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"two-way COL -&gt; DSM: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CanReach</span><span class="p">(</span><span class="n">two_way</span><span class="p">,</span><span class="w"> </span><span class="s">"COL"</span><span class="p">,</span><span class="w"> </span><span class="s">"DSM"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"one-way DSM -&gt; CLE: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CanReach</span><span class="p">(</span><span class="n">one_way</span><span class="p">,</span><span class="w"> </span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"one-way CLE -&gt; DSM: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CanReach</span><span class="p">(</span><span class="n">one_way</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">,</span><span class="w"> </span><span class="s">"DSM"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"one-way CHI -&gt; DET: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CanReach</span><span class="p">(</span><span class="n">one_way</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"reachable from CHI:"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">v</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">ReachableFrom</span><span class="p">(</span><span class="n">one_way</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">v</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>two-way DSM -&gt; COL: true
+two-way COL -&gt; DSM: true
+one-way DSM -&gt; CLE: true
+one-way CLE -&gt; DSM: false
+one-way CHI -&gt; DET: false
+reachable from CHI: CHI CLE STL</pre></div>
+<p>The undirected pairs agree in both directions. The directed ones do not, exactly as the table predicted. The last line prints the <code>std::set</code> in alphabetical order, so it shows which vertices are reachable but nothing about the order in which the loop found them.</p>
+<p>The loop leaves one decision open: which vertex to remove from <code>to_explore</code>. This version takes the newest one, because <code>pop_back</code> on a <code>std::vector</code> is cheap. For a yes/no reachability question the choice does not matter, since whatever order you pick, every reachable vertex ends up in <code>visited</code>. The choice shows itself only when the order of processing matters. Two natural rules are "take the vertex that has waited longest" (visit the vertices closest to the start first, layer by layer) and "take the vertex discovered most recently" (follow one route as deep as possible, then back up). Starting at DSM in the undirected network and trying neighbors in the order listed, they give:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>closest first:   DSM CHI DET CLE STL IND COL
+deepest first:   DSM CHI CLE DET STL IND COL</code></pre></div>
+<p>Both orders visit all seven stations exactly once. They differ in the order, and that difference is what makes one useful for shortest paths and the other for simple searches. The next lesson turns each rule into a named algorithm and the standard container that enforces it.</p>
+<p>If you trace the loop above by hand you will get a third order, <code>DSM DET CLE CHI IND STL COL</code>. It also goes deepest first, but it pushes the neighbors front to back and takes the newest, so it tries the <strong>last</strong> listed neighbor first.</p>
+<section class="deck" data-deck="69.stack-order 69.oldest-first" aria-label="Check yourself"></section><section class="exercise" id="ex-avoid-closed" data-exercise="69.avoid-closed" aria-label="Exercise"></section>
+<h2 id="fewest-edges-or-fewest-miles">Fewest edges or fewest miles?</h2>
+<p>Reachability says whether a path exists. Often you want the best one, and "best" has two meanings. In an unweighted graph the shortest path crosses the fewest edges. In a weighted graph it is the path whose edge weights add up to the smallest total. Here the train network has miles on each route, plus one extra slow direct line from DSM to IND:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Edge</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">to</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">weight</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">using</span><span class="w"> </span><span class="n">WeightedGraph</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Edge</span><span class="o">&gt;&gt;</span><span class="p">;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">AddRoad</span><span class="p">(</span><span class="n">WeightedGraph</span><span class="o">&amp;</span><span class="w"> </span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">,</span>
+<span class="w">             </span><span class="kt">int</span><span class="w"> </span><span class="n">miles</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">g</span><span class="p">[</span><span class="n">a</span><span class="p">].</span><span class="n">push_back</span><span class="p">({</span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="n">miles</span><span class="p">});</span>
+<span class="w">  </span><span class="n">g</span><span class="p">[</span><span class="n">b</span><span class="p">].</span><span class="n">push_back</span><span class="p">({</span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="n">miles</span><span class="p">});</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">EdgeWeight</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">WeightedGraph</span><span class="o">&amp;</span><span class="w"> </span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span>
+<span class="w">               </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Edge</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">a</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">e</span><span class="p">.</span><span class="n">to</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">weight</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">PathLength</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">path</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">path</span><span class="p">.</span><span class="n">size</span><span class="p">())</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">PathWeight</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">WeightedGraph</span><span class="o">&amp;</span><span class="w"> </span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">path</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">path</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">EdgeWeight</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="n">path</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">],</span><span class="w"> </span><span class="n">path</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">WeightedGraph</span><span class="w"> </span><span class="n">g</span><span class="p">;</span>
+<span class="w">  </span><span class="n">AddRoad</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="mi">330</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddRoad</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">,</span><span class="w"> </span><span class="mi">570</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddRoad</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">,</span><span class="w"> </span><span class="mi">345</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddRoad</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"STL"</span><span class="p">,</span><span class="w"> </span><span class="mi">300</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddRoad</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">,</span><span class="w"> </span><span class="mi">180</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddRoad</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">,</span><span class="w"> </span><span class="mi">170</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddRoad</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"STL"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">,</span><span class="w"> </span><span class="mi">240</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddRoad</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">,</span><span class="w"> </span><span class="s">"COL"</span><span class="p">,</span><span class="w"> </span><span class="mi">175</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddRoad</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">,</span><span class="w"> </span><span class="mi">700</span><span class="p">);</span><span class="w">  </span><span class="c1">// a slow direct line</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">trips</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">},</span>
+<span class="w">      </span><span class="p">{</span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">},</span>
+<span class="w">  </span><span class="p">};</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">trip</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">trips</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">trip</span><span class="p">.</span><span class="n">front</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" to "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">trip</span><span class="p">.</span><span class="n">back</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" via"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">stop</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">trip</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">stop</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": edges="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">PathLength</span><span class="p">(</span><span class="n">trip</span><span class="p">)</span>
+<span class="w">              </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" miles="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">PathWeight</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="n">trip</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>DSM to CLE via DSM CHI CLE: edges=2 miles=675
+DSM to CLE via DSM DET CLE: edges=2 miles=740
+DSM to IND via DSM IND: edges=1 miles=700
+DSM to IND via DSM CHI IND: edges=2 miles=510</pre></div>
+<p>The first two trips tie on edges but differ by 65 miles. The last two show something stronger: the one-edge trip is the fewest by edges, but the two-edge trip is 190 miles shorter. Counting edges and adding weights can rank the same paths in opposite orders, so you must say which meaning of "shortest" you want before you pick an algorithm.</p>
+<p>This program only measures paths that someone handed it. It does not search for them. The layer-by-layer traversal from the previous section finds a fewest-edge path as a natural consequence of its order, and the next lesson shows why. Finding the smallest total weight needs a different algorithm, which comes in the lesson after that.</p>
+<section class="deck" data-deck="69.two-winners 69.minus-one-sum" aria-label="Check yourself"></section>
+<h2 id="connected-components">Connected components</h2>
+<p>Reachability asks about two vertices. A <strong>connected component</strong> extends the idea to the whole graph: it is a maximal group of vertices in which every vertex can reach every other. "Maximal" means you cannot add another vertex and keep that property.</p>
+<p>Extend the railway with a Canadian network and a European one. There are no routes between the three, so the graph has three components:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>Midwest:  DSM CHI DET CLE STL IND COL
+Canada:   OTT TOR MTL QUE
+Europe:   PAR MUN BRU AMS BER</code></pre></div>
+<p>Within a component every station reaches every other. Across components nothing reaches anything. The components tell you how the graph is structured:</p>
+<ul>
+<li>A graph is connected exactly when it has one component.</li>
+<li>A vertex with no edges is a component of size 1 all by itself.</li>
+<li>An edge between two different components merges them into one, so the count drops by 1.</li>
+<li>An edge between two vertices of the same component changes nothing about the count.</li>
+<li>Removing an edge can split a component, but only if that edge was the only link between the two halves.</li>
+</ul>
+<p>Counting components uses the traversal you already have. Keep one visited set for the whole graph. For each vertex not yet seen, run a full traversal from it: everything that traversal reaches is one component. Then move to the next unseen vertex. The number of restarts is the number of components.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;set&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">using</span><span class="w"> </span><span class="n">Graph</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&gt;</span><span class="p">;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">AddLink</span><span class="p">(</span><span class="n">Graph</span><span class="o">&amp;</span><span class="w"> </span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">g</span><span class="p">[</span><span class="n">a</span><span class="p">].</span><span class="n">push_back</span><span class="p">(</span><span class="n">b</span><span class="p">);</span>
+<span class="w">  </span><span class="n">g</span><span class="p">[</span><span class="n">b</span><span class="p">].</span><span class="n">push_back</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">ReachableFrom</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Graph</span><span class="o">&amp;</span><span class="w"> </span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">start</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">visited</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">to_explore</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="n">start</span><span class="p">};</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">to_explore</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">v</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">to_explore</span><span class="p">.</span><span class="n">back</span><span class="p">();</span>
+<span class="w">    </span><span class="n">to_explore</span><span class="p">.</span><span class="n">pop_back</span><span class="p">();</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">visited</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">v</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">visited</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="n">v</span><span class="p">);</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">v</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">visited</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">next</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">to_explore</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">next</span><span class="p">);</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">visited</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">CountComponents</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Graph</span><span class="o">&amp;</span><span class="w"> </span><span class="n">g</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">seen</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">g</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">v</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">entry</span><span class="p">.</span><span class="n">first</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">seen</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">v</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="o">++</span><span class="n">count</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">u</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">ReachableFrom</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="n">v</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">seen</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="n">u</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Graph</span><span class="w"> </span><span class="n">g</span><span class="p">;</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"DSM"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"STL"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"CHI"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">,</span><span class="w"> </span><span class="s">"CLE"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"STL"</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"IND"</span><span class="p">,</span><span class="w"> </span><span class="s">"COL"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"OTT"</span><span class="p">,</span><span class="w"> </span><span class="s">"TOR"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"OTT"</span><span class="p">,</span><span class="w"> </span><span class="s">"MTL"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"MTL"</span><span class="p">,</span><span class="w"> </span><span class="s">"QUE"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"PAR"</span><span class="p">,</span><span class="w"> </span><span class="s">"BRU"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"PAR"</span><span class="p">,</span><span class="w"> </span><span class="s">"MUN"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"BRU"</span><span class="p">,</span><span class="w"> </span><span class="s">"AMS"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"AMS"</span><span class="p">,</span><span class="w"> </span><span class="s">"BER"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"BER"</span><span class="p">,</span><span class="w"> </span><span class="s">"MUN"</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"components: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CountComponents</span><span class="p">(</span><span class="n">g</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"TOR"</span><span class="p">,</span><span class="w"> </span><span class="s">"DET"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"after TOR-DET: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CountComponents</span><span class="p">(</span><span class="n">g</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"MTL"</span><span class="p">,</span><span class="w"> </span><span class="s">"OTT"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"after a second OTT-MTL link: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CountComponents</span><span class="p">(</span><span class="n">g</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">AddLink</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="s">"QUE"</span><span class="p">,</span><span class="w"> </span><span class="s">"PAR"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"after QUE-PAR: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CountComponents</span><span class="p">(</span><span class="n">g</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>components: 3
+after TOR-DET: 2
+after a second OTT-MTL link: 2
+after QUE-PAR: 1</pre></div>
+<p>The outer loop walks the vertices in map order. A vertex that an earlier traversal already reached is skipped, since it belongs to a component that has been counted. Adding TOR-DET bridges Canada and the Midwest, so 3 becomes 2. Adding a second link inside Canada changes nothing. Adding QUE-PAR joins the last two groups, leaving a connected graph with one component. The component idea here is for undirected graphs; in a directed graph "everyone reaches everyone" is a stricter condition that this lesson does not cover.</p>
+<section class="deck" data-deck="69.add-three-edges 69.seen-inside 69.component-total" aria-label="Check yourself"></section><section class="exercise" id="ex-largest-component" data-exercise="69.largest-component" aria-label="Exercise"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>A graph has no canonical first vertex, so a <strong>traversal</strong> starts wherever your question requires. Where it ends also depends on the question.</li>
+<li>A <strong>path</strong> is a sequence of vertices with an edge between each consecutive pair; its length is the number of edges. Vertex B is <strong>reachable</strong> from A if some path leads from A to B.</li>
+<li>Undirected reachability is symmetric. In a directed graph, A reaching B says nothing about B reaching A.</li>
+<li>A <strong>connected graph</strong> is one in which every vertex reaches every other.</li>
+<li>Cycles would make a traversal run forever, so every traversal keeps a <strong>visited set</strong> and skips any vertex already in it. Check it when you remove a vertex, because a vertex can be added to the worklist more than once.</li>
+<li>All traversals share one loop: remove a vertex from the worklist, mark it visited, add its unvisited neighbors. Which vertex you remove decides the visiting order but not which vertices get visited.</li>
+<li>"Shortest" means fewest edges in an unweighted graph and smallest total weight in a weighted one. The two can disagree.</li>
+<li>A <strong>connected component</strong> is a maximal group of mutually reachable vertices. Count them by restarting the traversal from every vertex not yet visited, sharing one visited set.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="69.r-one-arrow 69.r-missing-entry 69.r-restarts 69.r-no-skip"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="69-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>One-Way Corridors</h3>
+    <label class="solved"><input type="checkbox" data-solved="69-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A warehouse robot logs every junction it passes through. The warehouse's corridors are all one-way, and the layout is stored as an adjacency list: <code>adj[v]</code> holds the junctions you can reach by walking one corridor out of junction <code>v</code>.</p>
+<p>Before the log is trusted, it has to be checked. Write a function that decides whether a logged route is a real walk through the warehouse and, if it is, how many corridors the robot used.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">RouteLength</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">adj</span><span class="p">,</span>
+<span class="w">                </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">route</span><span class="p">);</span></code></pre></div>
+<p>The route is valid when, for every pair of consecutive junctions <code>a, b</code> in the log, the list <code>adj[a]</code> contains <code>b</code>. A valid route's length is its number of corridors. Return that length for a valid route and <code>-1</code> for an invalid one. A route with a single junction is valid and has length 0.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>     ┌──► 1 ──┐
+     │        ▼
+     0        3
+     │        ▲
+     └──► 2 ──┘</code></pre></div>
+<p>The picture above is the layout used in the examples: <code>adj = {{1, 2}, {3}, {3}, {}}</code>.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>adj</code>: the adjacency list. Junctions are numbered <code>0</code> to <code>adj.size() - 1</code>.</li>
+<li><code>route</code>: the logged junctions, in the order the robot visited them.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return an <code>int</code>: the number of corridors in the route, or <code>-1</code> if some consecutive pair of junctions is not joined by a corridor in the direction of travel. The examples print the returned value.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::vector&lt;int&gt;&gt; adj = {{1, 2}, {3}, {3}, {}};
+RouteLength(adj, {0, 1, 3});</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>2</pre></div></div></div><div class="why"><p>The pairs are 0 to 1 and 1 to 3, and both corridors exist, so the route is valid and uses 2 corridors.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::vector&lt;int&gt;&gt; adj = {{1, 2}, {3}, {3}, {}};
+RouteLength(adj, {3, 1, 0});
+RouteLength(adj, {2});</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>-1
+0</pre></div></div></div><div class="why"><p>The first route is the previous one walked backward. The corridor from 1 to 3 exists, but the corridor from 3 to 1 does not, so the route is invalid. The second route has a single junction, so it is valid with 0 corridors.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= adj.size() &lt;= 1,000</code></li>
+<li><code>route</code> has at least one junction, and every number in it is a valid junction.</li>
+<li>Corridors are directed: <code>b</code> in <code>adj[a]</code> says nothing about <code>a</code> in <code>adj[b]</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="69-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Only consecutive pairs matter. Loop over the route starting at its second element, and for each element look in the neighbor list of the one before it. <code>std::find</code> from <code>&lt;algorithm&gt;</code> can search a <code>std::vector</code>. Number of corridors is one less than number of junctions.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;algorithm&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">RouteLength</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">adj</span><span class="p">,</span>
+<span class="w">                </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">route</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">route</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">out</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">adj</span><span class="p">[</span><span class="n">route</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">]];</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">find</span><span class="p">(</span><span class="n">out</span><span class="p">.</span><span class="n">begin</span><span class="p">(),</span><span class="w"> </span><span class="n">out</span><span class="p">.</span><span class="n">end</span><span class="p">(),</span><span class="w"> </span><span class="n">route</span><span class="p">[</span><span class="n">i</span><span class="p">])</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">out</span><span class="p">.</span><span class="n">end</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">route</span><span class="p">.</span><span class="n">size</span><span class="p">())</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Each step looks only in the neighbor list of the junction being left, which is what makes the check respect direction: walking 3 to 1 searches <code>adj[3]</code>, which is empty. If the loop finishes without finding a missing corridor, the route is valid and the answer is the number of junctions minus one. A one-element route never enters the loop and returns 0.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="69-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Fewest Edges or Fewest Miles?</h3>
+    <label class="solved"><input type="checkbox" data-solved="69-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A bus company stores its road map as a matrix of distances: <code>miles[a][b]</code> is the length of the road between towns <code>a</code> and <code>b</code> in miles, or <code>0</code> if there is no direct road. Roads work in both directions, so the matrix is symmetric.</p>
+<p>A planner has proposed several routes between the same two towns. Each route is a list of towns, and every consecutive pair in it is joined by a road. The company wants to know two different winners: the route that uses the fewest roads, and the route that covers the fewest miles. As the lesson showed, these can be different routes.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Choice</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">by_edges</span><span class="p">;</span><span class="w">  </span><span class="c1">// index of the route with the fewest roads</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">by_miles</span><span class="p">;</span><span class="w">  </span><span class="c1">// index of the route with the smallest total mileage</span>
+<span class="p">};</span>
+
+<span class="n">Choice</span><span class="w"> </span><span class="nf">PickRoutes</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">miles</span><span class="p">,</span>
+<span class="w">                  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">routes</span><span class="p">);</span></code></pre></div>
+<p>If two routes tie on a measure, the one that appears earlier in <code>routes</code> wins that measure.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>miles</code>: the symmetric distance matrix. <code>miles[a][b] &gt; 0</code> means a road of that many miles; <code>0</code> means no road.</li>
+<li><code>routes</code>: the proposed routes, each a list of town numbers.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return a <code>Choice</code> holding two indices into <code>routes</code>. The examples print it as <code>by_edges = X, by_miles = Y</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::vector&lt;int&gt;&gt; miles = {
+    {0, 1, 0, 10},
+    {1, 0, 1, 0},
+    {0, 1, 0, 1},
+    {10, 0, 1, 0},
+};
+std::vector&lt;std::vector&lt;int&gt;&gt; routes = {{0, 3}, {0, 1, 2, 3}};
+Choice c = PickRoutes(miles, routes);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>by_edges = 0, by_miles = 1</pre></div></div></div><div class="why"><p>Route 0 is the direct road: 1 edge but 10 miles. Route 1 takes three short roads: 3 edges but only 1 + 1 + 1 = 3 miles. So the fewest edges is route 0 and the fewest miles is route 1.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::vector&lt;int&gt;&gt; miles = {
+    {0, 1, 0, 10},
+    {1, 0, 1, 0},
+    {0, 1, 0, 1},
+    {10, 0, 1, 0},
+};
+std::vector&lt;std::vector&lt;int&gt;&gt; routes = {{0, 1, 2, 3}, {0, 3}, {0, 1, 2, 3}};
+Choice c = PickRoutes(miles, routes);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>by_edges = 1, by_miles = 0</pre></div></div></div><div class="why"><p>Edge counts are 3, 1, 3, so route 1 has the fewest edges. Mileages are 3, 10, 3. Routes 0 and 2 tie at 3 miles, and the earlier one wins, so the answer is route 0.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>2 &lt;= miles.size() &lt;= 50</code></li>
+<li><code>1 &lt;= routes.size() &lt;= 100</code></li>
+<li>Every route has at least one town and uses only existing roads. A one-town route has 0 edges and 0 miles.</li>
+<li><code>1 &lt;= miles[a][b] &lt;= 10,000</code> wherever a road exists, so every total fits easily in an <code>int</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="69-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>A route with <code>k</code> towns has <code>k - 1</code> edges. Its mileage is the sum of <code>miles[route[i - 1]][route[i]]</code> over consecutive pairs. Compute both numbers for every route, and replace the current best only when a route is strictly better, so that ties keep the earlier index.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Choice</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">by_edges</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">by_miles</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Choice</span><span class="w"> </span><span class="nf">PickRoutes</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">miles</span><span class="p">,</span>
+<span class="w">                  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">routes</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Choice</span><span class="w"> </span><span class="n">best</span><span class="p">{</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">};</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">fewest_edges</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">fewest_miles</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">routes</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">r</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">route</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">routes</span><span class="p">[</span><span class="n">r</span><span class="p">];</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">edges</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">route</span><span class="p">.</span><span class="n">size</span><span class="p">())</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">route</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">miles</span><span class="p">[</span><span class="n">route</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">]][</span><span class="n">route</span><span class="p">[</span><span class="n">i</span><span class="p">]];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">r</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">edges</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">fewest_edges</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">fewest_edges</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">edges</span><span class="p">;</span>
+<span class="w">      </span><span class="n">best</span><span class="p">.</span><span class="n">by_edges</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">r</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">r</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">fewest_miles</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">fewest_miles</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="w">      </span><span class="n">best</span><span class="p">.</span><span class="n">by_miles</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">r</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">best</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The two measures are tracked independently, so one route can win one and lose the other. Using a strict <code>&lt;</code> means a later route that merely ties never replaces the earlier one. The first route always sets both records because there is nothing to compare it with.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="69-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Fire Truck Coverage</h3>
+    <label class="solved"><input type="checkbox" data-solved="69-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A city's streets are all one-way. The fire station stands at intersection <code>s</code>. A truck can drive from an intersection to the next along a street, but only in the street's direction. Intersections that the truck cannot reach by any sequence of streets are outside the station's coverage.</p>
+<p>Write a program that reads the street map and reports which intersections are covered, including the station's own intersection.</p>
+<p>The program reads <code>n m s</code> on the first line: the number of intersections, the number of one-way streets, and the station's intersection. The next <code>m</code> lines each hold two integers <code>a b</code>, meaning a one-way street from <code>a</code> to <code>b</code>. Intersections are numbered <code>0</code> to <code>n - 1</code>.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>Line 1: <code>n m s</code>.</li>
+<li>Next <code>m</code> lines: <code>a b</code>, a one-way street from intersection <code>a</code> to intersection <code>b</code>. The list may contain streets that start and end at the same intersection, and the same street may be listed more than once.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Two lines. The first holds the number of covered intersections. The second holds the covered intersection numbers in increasing order, separated by single spaces.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>6 6 0
+0 1
+1 2
+2 0
+2 3
+4 3
+5 4</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>4
+0 1 2 3</pre></div></div></div><div class="why"><p>From 0 the truck reaches 1, then 2, and from 2 it can return to 0 or go on to 3. Intersection 3 has no outgoing street. Intersections 4 and 5 have streets leading toward the covered region, but no street leads from the covered region to them.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>5 5 1
+1 1
+1 2
+1 2
+3 1
+4 3</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>2
+1 2</pre></div></div></div><div class="why"><p>The street <code>1 1</code> and the duplicate <code>1 2</code> change nothing. The streets <code>3 1</code> and <code>4 3</code> lead into intersection 1, not out of it, so 3 and 4 are not covered even though they can reach the station.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= n &lt;= 1,000</code></li>
+<li><code>0 &lt;= m &lt;= 10,000</code></li>
+<li><code>0 &lt;= s &lt; n</code>, and every street endpoint is in <code>0</code> to <code>n - 1</code>.</li>
+<li>Streets are one-way: <code>a b</code> does not create a street from <code>b</code> to <code>a</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="69-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>This is the traversal loop from the lesson on a directed graph: a visited array, a worklist that starts with <code>s</code>, and neighbors taken from the adjacency list of the vertex you just removed. Store each street only once, under its starting intersection. Once the loop ends, scanning the visited array from 0 to <code>n - 1</code> prints the covered intersections in increasing order for free.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">m</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">m</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">s</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">adj</span><span class="p">(</span><span class="n">n</span><span class="p">);</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">m</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">    </span><span class="n">adj</span><span class="p">[</span><span class="n">a</span><span class="p">].</span><span class="n">push_back</span><span class="p">(</span><span class="n">b</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">bool</span><span class="o">&gt;</span><span class="w"> </span><span class="n">visited</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="nb">false</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">to_explore</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="n">s</span><span class="p">};</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">to_explore</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">v</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">to_explore</span><span class="p">.</span><span class="n">back</span><span class="p">();</span>
+<span class="w">    </span><span class="n">to_explore</span><span class="p">.</span><span class="n">pop_back</span><span class="p">();</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">visited</span><span class="p">[</span><span class="n">v</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">visited</span><span class="p">[</span><span class="n">v</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">adj</span><span class="p">[</span><span class="n">v</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">visited</span><span class="p">[</span><span class="n">next</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">to_explore</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">next</span><span class="p">);</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">v</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">v</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">v</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">visited</span><span class="p">[</span><span class="n">v</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">++</span><span class="n">count</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">v</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">v</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">v</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">visited</span><span class="p">[</span><span class="n">v</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">first</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">v</span><span class="p">;</span>
+<span class="w">      </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Each street is stored under its starting intersection only, so the traversal follows streets in their one-way direction. The visited array stops the loop from circling forever on the cycle <code>0 -&gt; 1 -&gt; 2 -&gt; 0</code> in Example 1, and it also handles the self-loop and duplicate streets in Example 2. The order in which the worklist is emptied does not matter, because the answer is only the set of reached intersections, printed by scanning in numeric order.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="69-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Critical Links</h3>
+    <label class="solved"><input type="checkbox" data-solved="69-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A company's offices are joined by network cables. Two offices can exchange data if there is a chain of cables between them, so each connected group of offices is a component. A cable is <strong>critical</strong> if cutting it increases the number of components, that is, if it is the only thing keeping two parts of a group together.</p>
+<p>Write a program that reads the cable layout and reports the number of components and every critical cable.</p>
+<p>The first line holds <code>n m</code>: the number of offices (numbered <code>0</code> to <code>n - 1</code>) and the number of cables. Each of the next <code>m</code> lines holds <code>a b</code>, a cable joining offices <code>a</code> and <code>b</code>. Cables work in both directions. No cable joins an office to itself, and no pair of offices is joined by more than one cable.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>Line 1: <code>n m</code>.</li>
+<li>Next <code>m</code> lines: <code>a b</code>, an undirected cable between two different offices.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><ul>
+<li>Line 1: the number of connected components in the full network.</li>
+<li>Line 2: the number of critical cables, <code>k</code>.</li>
+<li>Then <code>k</code> lines: each critical cable written as <code>a b</code> exactly as it appeared in the input, in the order the cables were listed.</li>
+</ul></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>6 5
+0 1
+1 2
+2 0
+2 3
+3 4</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>2
+2
+2 3
+3 4</pre></div></div></div><div class="why"><p>Offices 0 to 4 form one component and office 5 is alone, so there are 2 components. Cutting any cable of the triangle 0, 1, 2 leaves its offices connected through the other two cables, so none of those is critical. Cutting <code>2 3</code> splits off offices 3 and 4, and cutting <code>3 4</code> splits off office 4. Both are critical, and they are printed in input order.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>5 4
+0 1
+1 2
+2 3
+3 0</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>2
+0</pre></div></div></div><div class="why"><p>The four cables form a ring, and office 4 is alone, so there are 2 components. Cutting one cable of a ring leaves the other three, which still connect all four offices, so no cable is critical and no cable lines are printed.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= n &lt;= 100</code></li>
+<li><code>0 &lt;= m &lt;= 300</code></li>
+<li><code>0 &lt;= a, b &lt; n</code>, <code>a != b</code>, and no cable is listed twice (in either order).</li>
+<li>Cutting a cable is only a thought experiment: each cable is tested against the original network, not against the network with earlier cables removed.</li>
+</ul></div>
+  <div class="vs" data-vs="69-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>You do not need a clever algorithm. Write a function that counts components while ignoring one chosen cable, using a shared visited set and a restarted traversal like the one in the lesson. Call it once with nothing ignored to get the baseline, then once per cable. A cable is critical exactly when ignoring it gives a larger count than the baseline.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CountComponents</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">cables</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">int</span><span class="w"> </span><span class="n">skip</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">adj</span><span class="p">(</span><span class="n">n</span><span class="p">);</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">cables</span><span class="p">.</span><span class="n">size</span><span class="p">());</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">i</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">skip</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">adj</span><span class="p">[</span><span class="n">cables</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">first</span><span class="p">].</span><span class="n">push_back</span><span class="p">(</span><span class="n">cables</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">second</span><span class="p">);</span>
+<span class="w">    </span><span class="n">adj</span><span class="p">[</span><span class="n">cables</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">second</span><span class="p">].</span><span class="n">push_back</span><span class="p">(</span><span class="n">cables</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">first</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">bool</span><span class="o">&gt;</span><span class="w"> </span><span class="n">visited</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="nb">false</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">components</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">start</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">start</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">start</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">visited</span><span class="p">[</span><span class="n">start</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="o">++</span><span class="n">components</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">to_explore</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="n">start</span><span class="p">};</span>
+<span class="w">    </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">to_explore</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="kt">int</span><span class="w"> </span><span class="n">v</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">to_explore</span><span class="p">.</span><span class="n">back</span><span class="p">();</span>
+<span class="w">      </span><span class="n">to_explore</span><span class="p">.</span><span class="n">pop_back</span><span class="p">();</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">visited</span><span class="p">[</span><span class="n">v</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="n">visited</span><span class="p">[</span><span class="n">v</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">      </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">adj</span><span class="p">[</span><span class="n">v</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">visited</span><span class="p">[</span><span class="n">next</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">          </span><span class="n">to_explore</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">next</span><span class="p">);</span>
+<span class="w">        </span><span class="p">}</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">components</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">m</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">m</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">cables</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">m</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">    </span><span class="n">cables</span><span class="p">.</span><span class="n">push_back</span><span class="p">({</span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="n">b</span><span class="p">});</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">baseline</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">CountComponents</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">cables</span><span class="p">,</span><span class="w"> </span><span class="mi">-1</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">critical</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">m</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">CountComponents</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">cables</span><span class="p">,</span><span class="w"> </span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">baseline</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">critical</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">i</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">baseline</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">critical</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">critical</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">cables</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">first</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">cables</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">second</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p><code>CountComponents</code> is the restart loop from the lesson with one addition: the cable whose index equals <code>skip</code> is left out when the adjacency list is built. Passing <code>-1</code> skips nothing, which gives the baseline. Cutting a cable can raise the count by at most one, and it does so only when the cable was the sole connection between two parts, so comparing against the baseline is enough. With <code>n &lt;= 100</code> and <code>m &lt;= 300</code> the 301 traversals are instant.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="64-graph-representations.html"><span>Previous</span><strong>Graph representations</strong></a><a class="next" href="66-introduction-to-graph-algorithms.html"><span>Next lesson</span><strong>Introduction to graph algorithms</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/69.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

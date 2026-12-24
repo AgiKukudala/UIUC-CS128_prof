@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Build systems: make · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="21">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-make-exists" data-marks="q:21.why-not-script"><span>Why make exists</span></a></li><li><a href="#rules-target-dependencies-recipe" data-marks="q:21.name-the-parts q:21.missing-separator"><span>Rules: target, dependencies, recipe</span></a></li><li><a href="#how-make-decides-what-to-rebuild" data-marks="q:21.one-source-edited q:21.header-edited"><span>How make decides what to rebuild</span></a></li><li><a href="#writing-the-makefile" data-marks="q:21.default-target c:21.first-makefile"><span>Writing the Makefile</span></a></li><li><a href="#phony-targets" data-marks="q:21.why-phony"><span>Phony targets</span></a></li><li><a href="#variables" data-marks="q:21.expand-auto q:21.all-deps"><span>Variables</span></a></li><li><a href="#common-errors" data-marks="q:21.linker-message"><span>Common errors</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:21.r-stale-header q:21.r-second-make q:21.r-touch-object q:21.r-dry-run"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="21-1"><span>What Does make Run First?</span></a></li><li><a href="#problem-2" data-pmark="21-2"><span>What Needs Rebuilding?</span></a></li><li><a href="#problem-3" data-pmark="21-3"><span>Expand the Variables</span></a></li><li><a href="#problem-4" data-pmark="21-4"><span>Why Is It Still the Old Number?</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 4, lesson 22 of 76</p>
+      <h1>Build systems: make</h1>
+      <p class="lede">make reads a Makefile of rules and uses file modification times to rebuild only the parts of a project that are out of date, replacing long compiler commands with one short command.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-make-exists">Why make exists</h2>
+<p>Early in the course, one <code>clang++</code> command compiled a whole program. A real project is split into several source files and headers, and building it by hand gets tedious fast. Here is a small project:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>project/
+├── Makefile
+├── includes/
+│   └── greeter.hpp
+├── src/
+│   ├── main.cc
+│   └── greeter.cc
+├── obj/
+└── bin/</code></pre></div>
+<p>To build it you first compile each <code>.cc</code> file into an <strong>object file</strong>, which is machine code that has not been joined into a program yet. Then you link the object files into one executable:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>includes<span class="w"> </span>-Wall<span class="w"> </span>-Wextra<span class="w"> </span>-pedantic<span class="w"> </span>-c<span class="w"> </span>src/main.cc<span class="w"> </span>-o<span class="w"> </span>obj/main.o
+<span class="gp">$ </span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>includes<span class="w"> </span>-Wall<span class="w"> </span>-Wextra<span class="w"> </span>-pedantic<span class="w"> </span>-c<span class="w"> </span>src/greeter.cc<span class="w"> </span>-o<span class="w"> </span>obj/greeter.o
+<span class="gp">$ </span>clang++<span class="w"> </span>obj/main.o<span class="w"> </span>obj/greeter.o<span class="w"> </span>-o<span class="w"> </span>bin/greet</code></pre></div>
+<p>In these commands, <code>-c</code> means "compile only, do not link", <code>-o</code> names the output file, and <code>-I includes</code> tells the compiler where to find your headers.</p>
+<p>Typing that is annoying, but the bigger problem is deciding what to rebuild. If you edit only <code>main.cc</code>, <code>greeter.o</code> is still correct and recompiling it wastes time. If you edit <code>greeter.hpp</code>, which both source files include, both objects are now out of date. Keeping track of that by hand does not scale.</p>
+<p><strong>make</strong> is a tool that does the bookkeeping. You describe, in a file named <code>Makefile</code>, which files are built from which other files and the command that builds each one. Then you run <code>make</code>, and it works out what needs rebuilding and runs only those commands.</p>
+<section class="deck" data-deck="21.why-not-script" aria-label="Check yourself"></section>
+<h2 id="rules-target-dependencies-recipe">Rules: target, dependencies, recipe</h2>
+<p>A Makefile is a list of <strong>rules</strong>. Each rule has this shape:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Makefile</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="nf">target</span><span class="o">:</span><span class="w"> </span><span class="n">dependencies</span>
+<span class="w">	</span><span class="nb">command</span></code></pre></div>
+<ul>
+<li>The <strong>target</strong> is the file the rule creates, such as <code>obj/greeter.o</code>, or the name of an action, such as <code>clean</code>.</li>
+<li>The <strong>dependencies</strong> (also called prerequisites) are the files the target is built from. They come after the colon, separated by spaces.</li>
+<li>The <strong>command</strong> (also called the recipe) is the shell command that builds the target.</li>
+</ul>
+<p>Here is one rule from our project:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Makefile</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="nf">obj/greeter.o</span><span class="o">:</span><span class="w"> </span><span class="n">src</span>/<span class="n">greeter</span>.<span class="n">cc</span> <span class="n">includes</span>/<span class="n">greeter</span>.<span class="n">hpp</span>
+<span class="w">	</span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>includes<span class="w"> </span>-Wall<span class="w"> </span>-Wextra<span class="w"> </span>-pedantic<span class="w"> </span>-c<span class="w"> </span>src/greeter.cc<span class="w"> </span>-o<span class="w"> </span>obj/greeter.o</code></pre></div>
+<p>It says: <code>obj/greeter.o</code> is built from <code>src/greeter.cc</code> and <code>includes/greeter.hpp</code>, and this is the command that builds it.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: spaces instead of a tab</p>
+<p>The command line must start with a single <strong>tab</strong> character. Spaces do not work, even though they look identical in most editors. If you use spaces, make stops with an error about a "missing separator". Check your editor's settings if the Tab key inserts spaces.</p>
+</div>
+<section class="deck" data-deck="21.name-the-parts 21.missing-separator" aria-label="Check yourself"></section>
+<h2 id="how-make-decides-what-to-rebuild">How make decides what to rebuild</h2>
+<p>make compares <strong>modification times</strong>, the timestamp the file system keeps for each file's last change. For each target it asks three questions in order:</p>
+<ol>
+<li>Does the target file exist? If not, run the command.</li>
+<li>Is any dependency newer than the target? If so, the target is out of date. Run the command.</li>
+<li>Otherwise the target is up to date. Do nothing.</li>
+</ol>
+<p>There is a second half to this. Before make can compare a target with its dependencies, it first makes sure each dependency is up to date, by applying the same three questions to the rules that build them. So make works through the whole chain, building the deepest things first.</p>
+<p>For our project:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>bin/greet
+├── obj/main.o
+│   ├── src/main.cc
+│   └── includes/greeter.hpp
+└── obj/greeter.o
+    ├── src/greeter.cc
+    └── includes/greeter.hpp</code></pre></div>
+<p>If you touch <code>src/main.cc</code>, only <code>obj/main.o</code> is older than its dependencies. Rebuilding it makes it newer than <code>bin/greet</code>, so <code>bin/greet</code> is relinked. <code>obj/greeter.o</code> is untouched. If you touch <code>includes/greeter.hpp</code>, both object files are out of date, and so is the executable.</p>
+<p>You can ask make what it would do without doing it by adding <code>-n</code> (a dry run). make prints the commands and runs none of them:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>make<span class="w"> </span>-n</code></pre></div>
+<section class="deck" data-deck="21.one-source-edited 21.header-edited" aria-label="Check yourself"></section>
+<h2 id="writing-the-makefile">Writing the Makefile</h2>
+<p>Here is the complete Makefile for the project. The very first rule is the <strong>default target</strong>: it is what <code>make</code> builds when you run it with no arguments.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Makefile</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="nf">bin/greet</span><span class="o">:</span><span class="w"> </span><span class="n">obj</span>/<span class="n">main</span>.<span class="n">o</span> <span class="n">obj</span>/<span class="n">greeter</span>.<span class="n">o</span>
+<span class="w">	</span>clang++<span class="w"> </span>obj/main.o<span class="w"> </span>obj/greeter.o<span class="w"> </span>-o<span class="w"> </span>bin/greet
+
+<span class="nf">obj/main.o</span><span class="o">:</span><span class="w"> </span><span class="n">src</span>/<span class="n">main</span>.<span class="n">cc</span> <span class="n">includes</span>/<span class="n">greeter</span>.<span class="n">hpp</span>
+<span class="w">	</span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>includes<span class="w"> </span>-Wall<span class="w"> </span>-Wextra<span class="w"> </span>-pedantic<span class="w"> </span>-c<span class="w"> </span>src/main.cc<span class="w"> </span>-o<span class="w"> </span>obj/main.o
+
+<span class="nf">obj/greeter.o</span><span class="o">:</span><span class="w"> </span><span class="n">src</span>/<span class="n">greeter</span>.<span class="n">cc</span> <span class="n">includes</span>/<span class="n">greeter</span>.<span class="n">hpp</span>
+<span class="w">	</span>clang++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>includes<span class="w"> </span>-Wall<span class="w"> </span>-Wextra<span class="w"> </span>-pedantic<span class="w"> </span>-c<span class="w"> </span>src/greeter.cc<span class="w"> </span>-o<span class="w"> </span>obj/greeter.o
+
+<span class="nf">.PHONY</span><span class="o">:</span><span class="w"> </span><span class="n">clean</span>
+<span class="nf">clean</span><span class="o">:</span>
+<span class="w">	</span>rm<span class="w"> </span>-rf<span class="w"> </span>bin/*<span class="w"> </span>obj/*</code></pre></div>
+<p>The file is named <code>Makefile</code>, sits in the project's root directory, and you run <code>make</code> from that directory. The <code>bin/</code> and <code>obj/</code> directories must already exist, because make does not create them. In this project <code>main.cc</code> calls a function <code>Greeting</code> from <code>greeter.cc</code> and prints the result. Here is a session starting from empty <code>obj/</code> and <code>bin/</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>make
+<span class="go">clang++ -std=c++20 -I includes -Wall -Wextra -pedantic -c src/main.cc -o obj/main.o</span>
+<span class="go">clang++ -std=c++20 -I includes -Wall -Wextra -pedantic -c src/greeter.cc -o obj/greeter.o</span>
+<span class="go">clang++ obj/main.o obj/greeter.o -o bin/greet</span>
+<span class="gp">$ </span>./bin/greet
+<span class="go">Hello, make!</span>
+<span class="gp">$ </span>make
+<span class="go">make: 'bin/greet' is up to date.</span></code></pre></div>
+<p>make prints each command as it runs it. Nothing existed the first time, so it ran all three commands, with the objects first because the executable depends on them, and in the order the dependencies are listed. The second <code>make</code> found nothing out of date.</p>
+<p>Now edit <code>src/main.cc</code> and save. Only the changed source is compiled again, and then the executable is relinked:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Terminal</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="gp">$ </span>make
+<span class="go">clang++ -std=c++20 -I includes -Wall -Wextra -pedantic -c src/main.cc -o obj/main.o</span>
+<span class="go">clang++ obj/main.o obj/greeter.o -o bin/greet</span></code></pre></div>
+<p>You can also name a target: <code>make obj/greeter.o</code> builds only that object (and anything it depends on), and <code>make bin/greet</code> builds the whole program.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: forgetting a header in the dependency list</p>
+<p>Suppose the rule for <code>obj/main.o</code> listed only <code>src/main.cc</code>. When you edit <code>greeter.hpp</code>, make sees that <code>main.cc</code> and <code>main.o</code> are unchanged and does not recompile it. Your program is then built from an old copy of the header, and the symptom is baffling: you changed the code and the behavior did not change. List every file the source file includes, including headers that are only included indirectly through other headers.</p>
+</div>
+<section class="deck" data-deck="21.default-target" aria-label="Check yourself"></section><section class="exercise" id="ex-first-makefile" data-exercise="21.first-makefile" aria-label="Exercise"></section>
+<h2 id="phony-targets">Phony targets</h2>
+<p>Not every target is a file. <code>clean</code> is an action: it deletes the build products so the next <code>make</code> starts from scratch. The <code>.PHONY</code> line tells make that <code>clean</code> is a <strong>phony target</strong>, a name that does not correspond to a file.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Makefile</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="nf">.PHONY</span><span class="o">:</span><span class="w"> </span><span class="n">clean</span>
+<span class="nf">clean</span><span class="o">:</span>
+<span class="w">	</span>rm<span class="w"> </span>-rf<span class="w"> </span>bin/*<span class="w"> </span>obj/*</code></pre></div>
+<p>You run it with <code>make clean</code>, and the recipe removes everything inside <code>bin/</code> and <code>obj/</code> without deleting the directories themselves.</p>
+<p>The declaration matters because make normally asks "does a file called <code>clean</code> exist, and is it newer than its dependencies?". <code>clean</code> has no dependencies, so if a file named <code>clean</code> ever appeared in the directory, make would decide the target was up to date and refuse to run the recipe. A phony target is always run when you ask for it, whatever files exist.</p>
+<p>A common convention is a phony rule near the top, often called <code>all</code> or <code>exec</code>, that depends on the executable. It makes plain <code>make</code> build the whole program no matter how the other rules are ordered:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Makefile</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="nf">.PHONY</span><span class="o">:</span><span class="w"> </span><span class="n">all</span> <span class="n">clean</span>
+
+<span class="nf">all</span><span class="o">:</span><span class="w"> </span><span class="n">bin</span>/<span class="n">greet</span></code></pre></div>
+<p>A rule like <code>all</code> has no command. It exists only to give make a name for "everything". Lines such as <code>.PHONY: ...</code> that begin with a dot are special declarations and never count as the default target.</p>
+<section class="deck" data-deck="21.why-phony" aria-label="Check yourself"></section>
+<h2 id="variables">Variables</h2>
+<p>The compiler name and flags appear in every command. If you want to add <code>-g</code> or switch compilers, you do not want to edit every line. A make <strong>variable</strong> gives a value a name:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Makefile</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="nv">CXX</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>clang++
+<span class="nv">CXX_FLAGS</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>includes<span class="w"> </span>-Wall<span class="w"> </span>-Wextra<span class="w"> </span>-Werror<span class="w"> </span>-pedantic<span class="w"> </span>-g</code></pre></div>
+<p>You use a variable by writing <code>$(NAME)</code>, and make replaces it with the stored text before running the command. make also provides <strong>automatic variables</strong>, which are filled in separately for each rule:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Meaning in the current rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>$@</code></td>
+<td>The target</td>
+</tr>
+<tr>
+<td><code>$&lt;</code></td>
+<td>The first dependency</td>
+</tr>
+<tr>
+<td><code>$^</code></td>
+<td>All the dependencies, separated by spaces</td>
+</tr>
+</tbody>
+</table></div>
+<p>The Makefile rewritten with variables:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Makefile</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="nv">CXX</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>clang++
+<span class="nv">CXX_FLAGS</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-I<span class="w"> </span>includes<span class="w"> </span>-Wall<span class="w"> </span>-Wextra<span class="w"> </span>-Werror<span class="w"> </span>-pedantic<span class="w"> </span>-g
+
+<span class="nf">bin/greet</span><span class="o">:</span><span class="w"> </span><span class="n">obj</span>/<span class="n">main</span>.<span class="n">o</span> <span class="n">obj</span>/<span class="n">greeter</span>.<span class="n">o</span>
+<span class="w">	</span><span class="k">$(</span>CXX<span class="k">)</span><span class="w"> </span><span class="k">$(</span>CXX_FLAGS<span class="k">)</span><span class="w"> </span>$^<span class="w"> </span>-o<span class="w"> </span><span class="nv">$@</span>
+
+<span class="nf">obj/main.o</span><span class="o">:</span><span class="w"> </span><span class="n">src</span>/<span class="n">main</span>.<span class="n">cc</span> <span class="n">includes</span>/<span class="n">greeter</span>.<span class="n">hpp</span>
+<span class="w">	</span><span class="k">$(</span>CXX<span class="k">)</span><span class="w"> </span><span class="k">$(</span>CXX_FLAGS<span class="k">)</span><span class="w"> </span>-c<span class="w"> </span>$&lt;<span class="w"> </span>-o<span class="w"> </span><span class="nv">$@</span>
+
+<span class="nf">obj/greeter.o</span><span class="o">:</span><span class="w"> </span><span class="n">src</span>/<span class="n">greeter</span>.<span class="n">cc</span> <span class="n">includes</span>/<span class="n">greeter</span>.<span class="n">hpp</span>
+<span class="w">	</span><span class="k">$(</span>CXX<span class="k">)</span><span class="w"> </span><span class="k">$(</span>CXX_FLAGS<span class="k">)</span><span class="w"> </span>-c<span class="w"> </span>$&lt;<span class="w"> </span>-o<span class="w"> </span><span class="nv">$@</span>
+
+<span class="nf">.PHONY</span><span class="o">:</span><span class="w"> </span><span class="n">clean</span>
+<span class="nf">clean</span><span class="o">:</span>
+<span class="w">	</span>rm<span class="w"> </span>-rf<span class="w"> </span>bin/*<span class="w"> </span>obj/*</code></pre></div>
+<p>In the first rule, <code>$^</code> becomes <code>obj/main.o obj/greeter.o</code> and <code>$@</code> becomes <code>bin/greet</code>. In the second rule, <code>$&lt;</code> becomes <code>src/main.cc</code> and <code>$@</code> becomes <code>obj/main.o</code>. <code>$&lt;</code> is the <strong>first</strong> dependency, so write the <code>.cc</code> file first in each object rule. If you listed the header first, <code>$&lt;</code> would be the header and the compiler would be asked to compile it.</p>
+<section class="deck" data-deck="21.expand-auto 21.all-deps" aria-label="Check yourself"></section>
+<h2 id="common-errors">Common errors</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>What you see</th>
+<th>Cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Makefile:5: *** missing separator.  Stop.</code></td>
+<td>A command line starts with spaces, not a tab.</td>
+<td>Replace the leading spaces with one tab. Newer versions of make may add a hint about tabs.</td>
+</tr>
+<tr>
+<td><code>make: *** No rule to make target 'obj/greeter.o', needed by 'bin/greet'.  Stop.</code></td>
+<td>A dependency has no rule and does not exist as a file: a typo, a wrong path, or a missing rule.</td>
+<td>Check the spelling and path in the dependency list, and that <code>src/greeter.cc</code> really exists or that a rule builds the target.</td>
+</tr>
+<tr>
+<td><code>make: 'bin/greet' is up to date.</code> or <code>make: Nothing to be done for 'all'.</code></td>
+<td>Not an error. The target is not older than its dependencies. The second wording appears for a target with no command.</td>
+<td>If you expected a rebuild, check that you saved the file and that it is listed as a dependency.</td>
+</tr>
+<tr>
+<td><code>undefined reference to ...</code> or a similar linker message about a missing symbol</td>
+<td>The link command does not include the object file that defines the function.</td>
+<td>Add the object file to the dependencies and to the link command.</td>
+</tr>
+<tr>
+<td><code>clang++</code> says it is unable to open the output file</td>
+<td>The <code>obj/</code> or <code>bin/</code> directory does not exist.</td>
+<td>Create it with <code>mkdir -p obj bin</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>make's messages quote names with <code>'like this'</code> in recent versions. Older versions print <code>`like this'</code> instead. The meaning is the same.</p>
+<p>If a rebuild fails to happen when it should, <code>make clean</code> followed by <code>make</code> builds everything from scratch and tells you whether the problem is a missing dependency or something else.</p>
+<section class="deck" data-deck="21.linker-message" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>A <strong>Makefile</strong> is a list of rules: <code>target: dependencies</code>, followed by a command line that starts with a <strong>tab</strong>.</li>
+<li>The <strong>target</strong> is the file (or action) to build, the <strong>dependencies</strong> are what it is built from, and the <strong>command</strong> builds it.</li>
+<li>make rebuilds a target if it does not exist or if any dependency has a newer <strong>modification time</strong>. Otherwise it does nothing. It first brings every dependency up to date, so changes ripple up the chain.</li>
+<li>Running <code>make</code> with no arguments builds the <strong>first</strong> target. <code>make name</code> builds the named target, and <code>make -n</code> prints the commands without running them.</li>
+<li>List every file a source file includes as dependencies of its object file, or edits to a header will not trigger a rebuild.</li>
+<li>A <strong>phony</strong> target such as <code>clean</code> is declared with <code>.PHONY</code> and always runs when requested, even if a file with that name exists.</li>
+<li>Variables are written <code>NAME = value</code> and used as <code>$(NAME)</code>. In a rule, <code>$@</code> is the target, <code>$&lt;</code> is the first dependency, and <code>$^</code> is all dependencies.</li>
+<li><code>obj/</code> and <code>bin/</code> must exist before you build. make does not create directories.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="21.r-stale-header 21.r-second-make 21.r-touch-object 21.r-dry-run"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>These four need no editor: work them out by hand or in a terminal.</p>
+      
+<article class="problem" id="problem-1" data-key="21-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>What Does make Run First?</h3>
+    <label class="solved"><input type="checkbox" data-solved="21-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A directory contains this Makefile and one data file. Recipe lines begin with a tab.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Makefile</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="nf">.PHONY</span><span class="o">:</span><span class="w"> </span><span class="n">all</span> <span class="n">clean</span>
+
+<span class="nf">all</span><span class="o">:</span><span class="w"> </span><span class="n">report</span>.<span class="n">txt</span>
+
+<span class="nf">report.txt</span><span class="o">:</span><span class="w"> </span><span class="n">summary</span>.<span class="n">txt</span> <span class="n">chart</span>.<span class="n">txt</span>
+<span class="w">	</span>cat<span class="w"> </span>summary.txt<span class="w"> </span>chart.txt<span class="w"> </span>&gt;<span class="w"> </span>report.txt
+
+<span class="nf">summary.txt</span><span class="o">:</span><span class="w"> </span><span class="n">data</span>.<span class="n">txt</span>
+<span class="w">	</span>sort<span class="w"> </span>data.txt<span class="w"> </span>&gt;<span class="w"> </span>summary.txt
+
+<span class="nf">chart.txt</span><span class="o">:</span><span class="w"> </span><span class="n">data</span>.<span class="n">txt</span>
+<span class="w">	</span>wc<span class="w"> </span>-l<span class="w"> </span>data.txt<span class="w"> </span>&gt;<span class="w"> </span>chart.txt
+
+<span class="nf">clean</span><span class="o">:</span>
+<span class="w">	</span>rm<span class="w"> </span>-f<span class="w"> </span>summary.txt<span class="w"> </span>chart.txt<span class="w"> </span>report.txt</code></pre></div>
+<p>For each example you are given the files that exist and one command. <code>make -n</code> is a dry run: it prints the commands make would run, in order, without running any of them. Write exactly what the command prints.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>The files in the directory (<code>data.txt</code> always exists; <code>summary.txt</code>, <code>chart.txt</code>, and <code>report.txt</code> do not, unless listed).</li>
+<li>The command to run.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The recipe lines that make would run, one per line, in the order it would run them. Recipe lines are printed exactly as written in the Makefile, with no leading tab.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>$ ls
+Makefile  data.txt
+$ make -n</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>sort data.txt &gt; summary.txt
+wc -l data.txt &gt; chart.txt
+cat summary.txt chart.txt &gt; report.txt</pre></div></div></div><div class="why"><p>With no target given, make builds the first target, <code>all</code>. It depends on <code>report.txt</code>, which depends on <code>summary.txt</code> and then <code>chart.txt</code>. Those are built first, left to right, and then <code>report.txt</code>. <code>all</code> has no recipe, so nothing is printed for it.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>$ ls
+Makefile  clean  data.txt
+$ make -n clean</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>rm -f summary.txt chart.txt report.txt</pre></div></div></div><div class="why"><p>A file named <code>clean</code> exists, but <code>clean</code> is declared phony, so make ignores the file and runs the recipe whenever you ask for the target.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Every command is <code>make -n</code> with an optional target name.</li>
+<li>Only the files listed in the example exist.</li>
+<li>The <code>.PHONY</code> line is a declaration, not the default target.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Work out the default target first: it is the first target in the file that is not a special declaration such as <code>.PHONY</code>. Then ask for each target whether its file exists and what it depends on. Dependencies are handled before the target that needs them.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Example 1. The default target is <code>all</code>. It depends on <code>report.txt</code>, which does not exist, so make must build it. Before running its recipe, make has to bring its dependencies up to date, in the order they are listed. <code>summary.txt</code> does not exist and depends on <code>data.txt</code>, which exists and has no rule, so the <code>sort</code> recipe runs first. <code>chart.txt</code> is next, so the <code>wc</code> recipe follows. With both ready, the <code>cat</code> recipe for <code>report.txt</code> runs. <code>all</code> has no recipe of its own.</p>
+<p>Example 2. <code>clean</code> is a phony target with no dependencies, so its recipe runs when requested. Without the <code>.PHONY</code> declaration, make would see an existing file called <code>clean</code> with nothing to be newer than, decide it was up to date, and run nothing.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="21-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>What Needs Rebuilding?</h3>
+    <label class="solved"><input type="checkbox" data-solved="21-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A project has three source files and two headers. <code>main.cc</code> includes both headers, <code>geometry.cc</code> includes <code>geometry.hpp</code>, and <code>report.cc</code> includes <code>report.hpp</code>. This is its Makefile (recipe lines begin with a tab):</p>
+<div class="code"><div class="code-bar"><span class="code-lang">Makefile</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="nf">bin/app</span><span class="o">:</span><span class="w"> </span><span class="n">obj</span>/<span class="n">main</span>.<span class="n">o</span> <span class="n">obj</span>/<span class="n">geometry</span>.<span class="n">o</span> <span class="n">obj</span>/<span class="n">report</span>.<span class="n">o</span>
+<span class="w">	</span>clang++<span class="w"> </span>obj/main.o<span class="w"> </span>obj/geometry.o<span class="w"> </span>obj/report.o<span class="w"> </span>-o<span class="w"> </span>bin/app
+
+<span class="nf">obj/main.o</span><span class="o">:</span><span class="w"> </span><span class="n">src</span>/<span class="n">main</span>.<span class="n">cc</span> <span class="n">includes</span>/<span class="n">geometry</span>.<span class="n">hpp</span> <span class="n">includes</span>/<span class="n">report</span>.<span class="n">hpp</span>
+<span class="w">	</span>clang++<span class="w"> </span>-I<span class="w"> </span>includes<span class="w"> </span>-c<span class="w"> </span>src/main.cc<span class="w"> </span>-o<span class="w"> </span>obj/main.o
+
+<span class="nf">obj/geometry.o</span><span class="o">:</span><span class="w"> </span><span class="n">src</span>/<span class="n">geometry</span>.<span class="n">cc</span> <span class="n">includes</span>/<span class="n">geometry</span>.<span class="n">hpp</span>
+<span class="w">	</span>clang++<span class="w"> </span>-I<span class="w"> </span>includes<span class="w"> </span>-c<span class="w"> </span>src/geometry.cc<span class="w"> </span>-o<span class="w"> </span>obj/geometry.o
+
+<span class="nf">obj/report.o</span><span class="o">:</span><span class="w"> </span><span class="n">src</span>/<span class="n">report</span>.<span class="n">cc</span> <span class="n">includes</span>/<span class="n">report</span>.<span class="n">hpp</span>
+<span class="w">	</span>clang++<span class="w"> </span>-I<span class="w"> </span>includes<span class="w"> </span>-c<span class="w"> </span>src/report.cc<span class="w"> </span>-o<span class="w"> </span>obj/report.o</code></pre></div>
+<p>The project was built completely, and the file times are:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Files</th>
+<th>Last modified</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>all three <code>.cc</code> files and both <code>.hpp</code> files</td>
+<td>09:00</td>
+</tr>
+<tr>
+<td>the three <code>.o</code> files</td>
+<td>09:30</td>
+</tr>
+<tr>
+<td><code>bin/app</code></td>
+<td>10:00</td>
+</tr>
+</tbody>
+</table></div>
+<p>Then one or two changes happen. Write what <code>make -n</code> prints afterwards. (<code>-n</code> prints the commands make would run without running them.)</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>A list of changes made after 10:00: files edited (which gives them a modification time of 11:00) or files deleted.</li>
+<li>The command <code>make -n</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The commands make would run, one per line, in the order it would run them. If nothing needs rebuilding, make prints a message instead of commands (this does not occur in the examples).</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Edited at 11:00: includes/geometry.hpp
+$ make -n</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>clang++ -I includes -c src/main.cc -o obj/main.o
+clang++ -I includes -c src/geometry.cc -o obj/geometry.o
+clang++ obj/main.o obj/geometry.o obj/report.o -o bin/app</pre></div></div></div><div class="why"><p><code>geometry.hpp</code> is now newer than the objects that list it as a dependency: <code>main.o</code> and <code>geometry.o</code>. <code>report.o</code> does not list it, so it is left alone. Because two objects are rebuilt and become newer than <code>bin/app</code>, the executable is relinked too.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Deleted: obj/geometry.o
+Edited at 11:00: src/report.cc
+$ make -n</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>clang++ -I includes -c src/geometry.cc -o obj/geometry.o
+clang++ -I includes -c src/report.cc -o obj/report.o
+clang++ obj/main.o obj/geometry.o obj/report.o -o bin/app</pre></div></div></div><div class="why"><p><code>geometry.o</code> no longer exists, so it is built. <code>report.o</code> is older than <code>report.cc</code>, so it is rebuilt. <code>main.o</code> is newer than all of its dependencies and is skipped. Rebuilt objects are newer than <code>bin/app</code>, so it is relinked. The commands appear in the order the dependencies are listed on the <code>bin/app</code> line.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Every file not mentioned in a change keeps the time shown in the table.</li>
+<li>A target is rebuilt when it does not exist or when any dependency has a later modification time than the target.</li>
+<li>Only the dependencies written in the Makefile count, not what the source files really include.</li>
+<li>Targets are processed in the order they appear in the dependency list of <code>bin/app</code>.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>For each object file, compare its time with the times of everything on its dependency line. A rebuilt object counts as newer than <code>bin/app</code>, so the executable is relinked whenever any object is rebuilt. Take the objects in the order they are listed.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Go through the dependencies of <code>bin/app</code> in order and decide for each object whether to rebuild it.</p>
+<p>Example 1: <code>main.o</code> (09:30) depends on <code>geometry.hpp</code> (now 11:00), so it is older than a dependency. <code>geometry.o</code> (09:30) is older than <code>geometry.hpp</code> too. <code>report.o</code> depends on <code>report.cc</code> (09:00) and <code>report.hpp</code> (09:00), both older than 09:30, so it is up to date. Two objects were rebuilt, so <code>bin/app</code> (10:00) is out of date and the link command runs last.</p>
+<p>Example 2: <code>main.o</code> is up to date: all its dependencies are from 09:00 and it is from 09:30. <code>geometry.o</code> is missing, so its recipe runs. <code>report.o</code> (09:30) is older than <code>report.cc</code> (11:00), so its recipe runs. Then <code>bin/app</code> is relinked.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="21-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Expand the Variables</h3>
+    <label class="solved"><input type="checkbox" data-solved="21-3"><span>Solved</span></label></header>
+  <div class="prose"><p>Makefiles that use variables and automatic variables hide the real commands. To see what make will actually run, expand every variable by hand: <code>$(NAME)</code> is replaced by the text stored in <code>NAME</code>, <code>$@</code> is the target of the rule, <code>$&lt;</code> is the first dependency, and <code>$^</code> is all the dependencies separated by single spaces.</p>
+<p>For each example you get a Makefile (recipe lines begin with a tab) and the files that exist. Nothing has been built yet. Write exactly what <code>make -n</code> prints. (<code>-n</code> prints the commands make would run, without running them.)</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>A Makefile that uses variables.</li>
+<li>The files that already exist before the build.</li>
+<li>The command <code>make -n</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The fully expanded commands make would run, one per line, in the order it would run them. Each line is the recipe text with every variable replaced by its value.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Existing files: src/main.cc, src/stats.cc, includes/stats.hpp (obj/ and bin/ are empty directories)
+
+CXX = clang++
+CXX_FLAGS = -std=c++20 -I includes -Wall
+OBJS = obj/main.o obj/stats.o
+
+bin/stats: $(OBJS)
+	$(CXX) $(CXX_FLAGS) $^ -o $@
+
+obj/main.o: src/main.cc includes/stats.hpp
+	$(CXX) $(CXX_FLAGS) -c $&lt; -o $@
+
+obj/stats.o: src/stats.cc includes/stats.hpp
+	$(CXX) $(CXX_FLAGS) -c $&lt; -o $@
+
+$ make -n</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>clang++ -std=c++20 -I includes -Wall -c src/main.cc -o obj/main.o
+clang++ -std=c++20 -I includes -Wall -c src/stats.cc -o obj/stats.o
+clang++ -std=c++20 -I includes -Wall obj/main.o obj/stats.o -o bin/stats</pre></div></div></div><div class="why"><p>The default target <code>bin/stats</code> depends on <code>$(OBJS)</code>, which expands to the two object files, so both objects are built first, in that order. In the object rules, <code>$&lt;</code> is the first dependency, the <code>.cc</code> file, and <code>$@</code> is the object being built. In the link rule, <code>$^</code> is both objects and <code>$@</code> is <code>bin/stats</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Existing files: demo.cc, helper.hpp, helper.cc
+
+CXX = clang++
+WARN = -Wall -Wextra
+CXX_FLAGS = -std=c++20 $(WARN)
+
+demo: demo.o helper.o
+	$(CXX) $(CXX_FLAGS) -o $@ $^
+
+demo.o: demo.cc helper.hpp
+	$(CXX) $(CXX_FLAGS) -c $&lt;
+
+helper.o: helper.hpp helper.cc
+	$(CXX) $(CXX_FLAGS) -c $&lt;
+
+$ make -n</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>clang++ -std=c++20 -Wall -Wextra -c demo.cc
+clang++ -std=c++20 -Wall -Wextra -c helper.hpp
+clang++ -std=c++20 -Wall -Wextra -o demo demo.o helper.o</pre></div></div></div><div class="why"><p><code>CXX_FLAGS</code> contains another variable, <code>$(WARN)</code>, which is expanded too. The rule for <code>helper.o</code> lists the header <strong>first</strong>, so <code>$&lt;</code> is <code>helper.hpp</code> and the command tries to compile the header. The order of dependencies matters whenever a recipe uses <code>$&lt;</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The only variables used are the ones defined in the Makefile, plus <code>$@</code>, <code>$&lt;</code>, and <code>$^</code>.</li>
+<li>All the source and header files named in the example exist, and no target exists yet.</li>
+<li>The commands are printed in the order make runs them: dependencies before the target that needs them, left to right.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Start with the default target (the first rule). Before it can run, each dependency has to be built, so find those rules next. For each rule write down its target, its first dependency, and its full dependency list, then substitute into the recipe one word at a time.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Example 1. <code>OBJS</code> expands to <code>obj/main.o obj/stats.o</code>, so make builds <code>obj/main.o</code> first. For that rule <code>$&lt;</code> is <code>src/main.cc</code> and <code>$@</code> is <code>obj/main.o</code>. Then <code>obj/stats.o</code> the same way. Finally the link rule runs with <code>$^</code> equal to <code>obj/main.o obj/stats.o</code> and <code>$@</code> equal to <code>bin/stats</code>.</p>
+<p>Example 2. <code>CXX_FLAGS</code> expands to <code>-std=c++20 -Wall -Wextra</code>. The <code>demo</code> rule needs <code>demo.o</code> and <code>helper.o</code>. The <code>demo.o</code> rule has <code>$&lt;</code> equal to <code>demo.cc</code>, as intended. The <code>helper.o</code> rule lists <code>helper.hpp</code> first, so <code>$&lt;</code> is <code>helper.hpp</code> and that is what appears after <code>-c</code>. The link rule has <code>$@</code> equal to <code>demo</code> and <code>$^</code> equal to <code>demo.o helper.o</code>. The fix would be to list <code>helper.cc</code> first.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="21-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Why Is It Still the Old Number?</h3>
+    <label class="solved"><input type="checkbox" data-solved="21-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A program prints the value of a constant as seen by two different source files, <code>a.cc</code> and <code>b.cc</code>. The constant <code>kLimit</code> lives in <code>includes/limit.hpp</code>, which starts out as:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#ifndef LIMIT_HPP</span>
+<span class="cp">#define LIMIT_HPP</span>
+
+<span class="k">constexpr</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kLimit</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
+
+<span class="cp">#endif</span></code></pre></div>
+<p>These two files are the same in every example:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// src/main.cc</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">LimitSeenByA</span><span class="p">();</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">LimitSeenByB</span><span class="p">();</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">LimitSeenByA</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"b: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">LimitSeenByB</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// src/b.cc</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"limit.hpp"</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">LimitSeenByB</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">kLimit</span><span class="p">;</span><span class="w"> </span><span class="p">}</span></code></pre></div>
+<p>Each example gives <code>src/a.cc</code> (and possibly another header), a Makefile whose dependency lists may be incomplete (recipe lines begin with a tab), and a session. In every session the program is built and run, then the header is edited so that <code>kLimit</code> is 5 and saved, and <code>make</code> and the program are run again. The edit happens after the first build, so the header is newer than everything built from it.</p>
+<p>Write what the two runs of <code>./bin/app</code> print. Ignore what <code>make</code> itself prints.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li>The files and Makefile for the example.</li>
+<li>The session: <code>make</code>, <code>./bin/app</code>, an edit of <code>includes/limit.hpp</code> changing 3 to 5, <code>make</code>, <code>./bin/app</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Four lines: the two lines printed by the first run, then the two lines printed by the second run. Each line is <code>a: &lt;number&gt;</code> or <code>b: &lt;number&gt;</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>src/a.cc:
+  #include &quot;limit.hpp&quot;
+
+  int LimitSeenByA() { return kLimit; }
+
+Makefile:
+bin/app: obj/main.o obj/a.o obj/b.o
+	clang++ obj/main.o obj/a.o obj/b.o -o bin/app
+
+obj/main.o: src/main.cc
+	clang++ -I includes -c src/main.cc -o obj/main.o
+
+obj/a.o: src/a.cc includes/limit.hpp
+	clang++ -I includes -c src/a.cc -o obj/a.o
+
+obj/b.o: src/b.cc
+	clang++ -I includes -c src/b.cc -o obj/b.o
+
+Session:
+$ make
+$ ./bin/app
+(edit includes/limit.hpp so kLimit is 5)
+$ make
+$ ./bin/app</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>a: 3
+b: 3
+a: 5
+b: 3</pre></div></div></div><div class="why"><p>The first build compiles everything with <code>kLimit</code> equal to 3. After the edit, make rebuilds only the targets whose dependency lists name <code>limit.hpp</code> or another changed file. <code>obj/a.o</code> lists it, so it is recompiled. <code>obj/b.o</code> does not, even though <code>b.cc</code> includes the header, so make sees nothing newer than <code>b.o</code> and keeps the old object. The relinked program mixes the new <code>a.o</code> with the stale <code>b.o</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>includes/a.hpp:
+  #ifndef A_HPP
+  #define A_HPP
+
+  #include &quot;limit.hpp&quot;
+
+  int LimitSeenByA();
+
+  #endif
+
+src/a.cc:
+  #include &quot;a.hpp&quot;
+
+  int LimitSeenByA() { return kLimit; }
+
+Makefile:
+bin/app: obj/main.o obj/a.o obj/b.o
+	clang++ obj/main.o obj/a.o obj/b.o -o bin/app
+
+obj/main.o: src/main.cc
+	clang++ -I includes -c src/main.cc -o obj/main.o
+
+obj/a.o: src/a.cc includes/a.hpp
+	clang++ -I includes -c src/a.cc -o obj/a.o
+
+obj/b.o: src/b.cc includes/limit.hpp
+	clang++ -I includes -c src/b.cc -o obj/b.o
+
+Session:
+$ make
+$ ./bin/app
+(edit includes/limit.hpp so kLimit is 5)
+$ make
+$ ./bin/app</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>a: 3
+b: 3
+a: 3
+b: 5</pre></div></div></div><div class="why"><p>This time <code>b.o</code> lists <code>limit.hpp</code>, so it is rebuilt and sees 5. <code>a.cc</code> reaches <code>limit.hpp</code> only indirectly, through <code>a.hpp</code>. The Makefile lists <code>a.hpp</code>, which did not change, but not <code>limit.hpp</code>, which did. So <code>a.o</code> is left as it was and still holds 3.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Only the dependencies written in the Makefile matter to make, not what the source files actually include.</li>
+<li>The header edit is later than every file made by the first build.</li>
+<li>No other file changes between the two builds.</li>
+<li><code>make</code> succeeds both times.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>After the edit, go through each object and check whether its dependency line contains a file that changed. Only those objects are recompiled; the rest keep whatever value they were compiled with. Then ask which values the final executable contains. Watch for headers that are included by other headers.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>The first run is straightforward: everything is compiled from the original header, so both lines print 3.</p>
+<p>For the second run, only one file changed, <code>includes/limit.hpp</code>. An object file is rebuilt only if <code>limit.hpp</code> appears on its own dependency line, because that is the only way make knows the two are related.</p>
+<p>Example 1: <code>obj/main.o</code> and <code>obj/b.o</code> do not list <code>limit.hpp</code>, so they are not rebuilt. <code>obj/a.o</code> does list it, so it is rebuilt with <code>kLimit</code> equal to 5. Since <code>a.o</code> is now newer than <code>bin/app</code>, the program is relinked, and it contains a new <code>a.o</code> and an old <code>b.o</code>. The output is <code>a: 5</code> and <code>b: 3</code>.</p>
+<p>Example 2: <code>obj/a.o</code> depends on <code>a.cc</code> and <code>a.hpp</code>. Neither changed, so <code>a.o</code> is stale even though <code>a.hpp</code> includes <code>limit.hpp</code>. <code>obj/b.o</code> lists <code>limit.hpp</code> and is rebuilt. The output is <code>a: 3</code> and <code>b: 5</code>.</p>
+<p>The lesson: a dependency list must include every header a source file depends on, including headers that are included by other headers. When make does not rebuild something you changed, check the dependency lists, and use <code>make clean</code> followed by <code>make</code> to confirm that stale objects were the cause.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="21-compilation-and-execution-in-detail.html"><span>Previous</span><strong>Compilation and execution in detail</strong></a><a class="next" href="23-version-control-git.html"><span>Next lesson</span><strong>Version control: git</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/21.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

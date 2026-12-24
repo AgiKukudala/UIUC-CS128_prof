@@ -1,0 +1,696 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Dynamic allocation of objects on the free store, continued · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="40">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#returning-an-array-from-a-function" data-marks="q:40.loop-caller-owes"><span>Returning an array from a function</span></a></li><li><a href="#a-pointer-does-not-know-its-length" data-marks="q:40.sizeof-pointer q:40.copy-struct c:40.keep-evens"><span>A pointer does not know its length</span></a></li><li><a href="#size-versus-capacity" data-marks="q:40.append-slot q:40.full-test"><span>Size versus capacity</span></a></li><li><a href="#growing-an-array" data-marks="q:40.delete-too-early q:40.grow-by-value q:40.dangling-after-push c:40.shrink-to-fit"><span>Growing an array</span></a></li><li><a href="#how-much-to-grow-by" data-marks="q:40.count-resizes"><span>How much to grow by</span></a></li><li><a href="#inserting-and-removing-in-the-middle" data-marks="q:40.shift-wrong-way q:40.leftover-slot"><span>Inserting and removing in the middle</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:40.r-double-zero q:40.r-copy-count q:40.r-missing-release q:40.r-stale-twin"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="40-1"><span>Cumulative Rainfall</span></a></li><li><a href="#problem-2" data-pmark="40-2"><span>Growing Buffer</span></a></li><li><a href="#problem-3" data-pmark="40-3"><span>Shift In, Shift Out</span></a></li><li><a href="#problem-4" data-pmark="40-4"><span>Append One Buffer to Another</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 8, lesson 41 of 76</p>
+      <h1>Dynamic allocation of objects on the free store, continued</h1>
+      <p class="lede">A function can safely return an array it built with new[], and a dynamic array can grow by allocating a bigger one, copying the old elements, releasing the old array, and updating the pointer and capacity.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="returning-an-array-from-a-function">Returning an array from a function</h2>
+<p>Last lesson you learned that <code>new[]</code> creates an array on the free store and that <code>delete[]</code> releases it. This lesson uses those two operations to solve a problem the stack could not: a function that builds an array and gives it to its caller, and an array that can outgrow its original size.</p>
+<p>Start with the problem. A function wants to return a table of values it computed. The tempting version builds the table as a local array:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">MakeTable</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">table</span><span class="p">[</span><span class="mi">5</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">9</span><span class="p">,</span><span class="w"> </span><span class="mi">16</span><span class="p">,</span><span class="w"> </span><span class="mi">25</span><span class="p">};</span><span class="w">   </span><span class="c1">// lives in this call's stack frame</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">table</span><span class="p">;</span><span class="w">                       </span><span class="c1">// returns the address of that local array</span>
+<span class="p">}</span></code></pre></div>
+<p>This compiles, and the compiler is likely to warn about it. When <code>MakeTable</code> returns, its frame is popped and <code>table</code> ceases to exist. The caller receives an address, but the memory behind it now belongs to whatever function is called next. Reading it gives garbage, and writing to it corrupts someone else's variables. It is the same dangling pointer you met with <code>Problematic()</code> in the stack lessons, just with an array in place of an <code>int</code>.</p>
+<p>The free store fixes this, because free-store memory does not belong to any frame:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">MakeTable</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">table</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">5</span><span class="p">]{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">9</span><span class="p">,</span><span class="w"> </span><span class="mi">16</span><span class="p">,</span><span class="w"> </span><span class="mi">25</span><span class="p">};</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">table</span><span class="p">;</span><span class="w">                       </span><span class="c1">// the address is copied out; the array stays</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">t</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">MakeTable</span><span class="p">();</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">t</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">t</span><span class="p">;</span><span class="w">                         </span><span class="c1">// the caller now owns the array and must release it</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>1 4 9 16 25 </pre></div>
+<p>When <code>MakeTable</code> returns, the local pointer <code>table</code> is destroyed, but the array it pointed to is untouched, and <code>main</code> holds a copy of the address. There is one new responsibility. The function that created the array is gone, so the caller must call <code>delete[]</code>. A function that returns a freshly allocated block hands over the duty to free it, and a comment saying so is good practice: <code>// the caller must delete[] the result</code>.</p>
+<section class="deck" data-deck="40.loop-caller-owes" aria-label="Check yourself"></section>
+<h2 id="a-pointer-does-not-know-its-length">A pointer does not know its length</h2>
+<p><code>MakeTable</code> has a flaw that its caller can only handle by luck: nothing says the array has five elements. A pointer holds an address and a type. It has no length, and <code>sizeof(t)</code> is the size of the pointer itself, not of the array. The caller has to know the count from somewhere else.</p>
+<p>The usual fix is to keep the pointer and its count together. A struct does that, and it can be returned from a function by value:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">       </span><span class="c1">// number of elements in use</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">   </span><span class="c1">// number of elements data has room for</span>
+<span class="p">};</span>
+
+<span class="c1">// Returns a buffer holding from, from - 1, ..., 1. The caller must delete[] the data.</span>
+<span class="n">IntBuffer</span><span class="w"> </span><span class="nf">MakeCountdown</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">from</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="w">  </span><span class="n">result</span><span class="p">.</span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">from</span><span class="p">];</span>
+<span class="w">  </span><span class="n">result</span><span class="p">.</span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">from</span><span class="p">;</span>
+<span class="w">  </span><span class="n">result</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">from</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">from</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">result</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">from</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">i</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">countdown</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">MakeCountdown</span><span class="p">(</span><span class="mi">4</span><span class="p">);</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">countdown</span><span class="p">.</span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">countdown</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">countdown</span><span class="p">.</span><span class="n">data</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>4 3 2 1 </pre></div>
+<p>Copying a struct copies the pointer, not the array: <code>result</code> and <code>countdown</code> hold the same address, and exactly one <code>delete[]</code> is correct. <code>std::size_t</code> is the unsigned type the standard library uses for sizes and counts; it is what <code>std::vector::size()</code> returns.</p>
+<section class="deck" data-deck="40.sizeof-pointer 40.copy-struct" aria-label="Check yourself"></section><section class="exercise" id="ex-keep-evens" data-exercise="40.keep-evens" aria-label="Exercise"></section>
+<h2 id="size-versus-capacity">Size versus capacity</h2>
+<p>The struct has two counts, and they mean different things.</p>
+<ul>
+<li><strong>Size</strong> is how many elements are currently in use. Those are the ones your program has stored and may read.</li>
+<li><strong>Capacity</strong> is how many elements the array has room for, that is, the number you passed to <code>new[]</code>.</li>
+</ul>
+<p>Always <code>size &lt;= capacity</code>. Elements at indexes <code>0</code> up to <code>size - 1</code> are meaningful. The slots from <code>size</code> up to <code>capacity - 1</code> are allocated but unused, and you must not read them.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  data ---&gt; [ 11 | 29 | 34 |  ?  |  ?  |  ?  |  ?  |  ?  |  ?  |  ?  ]
+               0    1    2    3     4     5     6     7     8     9
+            |&lt;-- size = 3 --&gt;|
+            |&lt;-------------------- capacity = 10 -------------------&gt;|</code></pre></div>
+<p>Spare capacity is what makes appending cheap. With size 3 and capacity 10, adding a value is a store at <code>data[size]</code> and an increment. The array only needs to change when <code>size == capacity</code>: there is no room, and an array on the free store cannot be extended in place.</p>
+<section class="deck" data-deck="40.append-slot 40.full-test" aria-label="Check yourself"></section>
+<h2 id="growing-an-array">Growing an array</h2>
+<p>You cannot make an existing <code>new[]</code> array longer. What you can do is replace it with a bigger one. Resizing takes four steps, always in this order:</p>
+<ol>
+<li>Allocate a new array with the larger capacity.</li>
+<li>Copy the <code>size</code> elements in use from the old array into the new one.</li>
+<li>Release the old array with <code>delete[]</code>.</li>
+<li>Point the buffer at the new array and record the new capacity.</li>
+</ol>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  start:     data -&gt; [ 1 | 2 | 3 ]                         size 3, capacity 3
+
+  step 1:    bigger -&gt; [ ? | ? | ? | ? | ? | ? ]           allocate 6 slots
+  step 2:    bigger -&gt; [ 1 | 2 | 3 | ? | ? | ? ]           copy 3 elements
+
+  step 3:    old array released
+  step 4:    data -&gt; [ 1 | 2 | 3 | ? | ? | ? ]             size 3, capacity 6</code></pre></div>
+<p>In code, with a <code>PushBack</code> that grows only when it must:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Grow</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">new_capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">bigger</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">new_capacity</span><span class="p">];</span><span class="w">           </span><span class="c1">// 1. allocate</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">   </span><span class="c1">// 2. copy the elements in use</span>
+<span class="w">    </span><span class="n">bigger</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">;</span><span class="w">                             </span><span class="c1">// 3. release the old array</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">bigger</span><span class="p">;</span><span class="w">                             </span><span class="c1">// 4. adopt the new array</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">new_capacity</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">PushBack</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Grow</span><span class="p">(</span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="o">++</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">scores</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">6</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">PushBack</span><span class="p">(</span><span class="n">scores</span><span class="p">,</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">10</span><span class="p">);</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"size "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">scores</span><span class="p">.</span><span class="n">size</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", capacity "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">scores</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">scores</span><span class="p">.</span><span class="n">data</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>size 1, capacity 1
+size 2, capacity 2
+size 3, capacity 4
+size 4, capacity 4
+size 5, capacity 8
+size 6, capacity 8</pre></div>
+<p><code>buf</code> is a reference parameter, so <code>Grow</code> changes the caller's pointer and capacity, not a copy. The first push finds <code>0 == 0</code> and grows to capacity 1. After that the capacity doubles each time the buffer fills. The pushes that bring the size to 1, 2, 3, and 5 each find a full buffer and resize it, while the pushes that bring it to 4 and 6 find spare room and just store. An empty buffer starts with <code>data</code> equal to <code>nullptr</code>, which is fine because <code>delete[] nullptr</code> does nothing and the copy loop runs zero times.</p>
+<p>Each step has its own characteristic slip:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Slip</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Forget step 3</td>
+<td>The old array is never released: a leak every time the buffer grows.</td>
+</tr>
+<tr>
+<td>Do step 3 before step 2</td>
+<td>The copy reads from memory that has been released.</td>
+</tr>
+<tr>
+<td>Forget to update <code>data</code> (step 4)</td>
+<td><code>data</code> still holds the old, released address and every later access uses freed memory.</td>
+</tr>
+<tr>
+<td>Copy <code>new_capacity</code> elements instead of <code>size</code></td>
+<td>The loop reads past the end of the old array and copies unused slots.</td>
+</tr>
+<tr>
+<td>Forget to update <code>capacity</code></td>
+<td>The next push thinks there is still no room (or still room) and resizes again or writes past the end.</td>
+</tr>
+</tbody>
+</table></div>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: holding a pointer into an array that moved</p>
+<p>Growing replaces the array, so any pointer you took into the old one now dangles.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">;</span><span class="w">      </span><span class="c1">// address of element 0</span>
+<span class="n">PushBack</span><span class="p">(</span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="mi">99</span><span class="p">);</span><span class="w">          </span><span class="c1">// may reallocate and release the old array</span>
+<span class="o">*</span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span><span class="w">                 </span><span class="c1">// undefined behavior if it did</span></code></pre></div>
+<p>After any operation that can grow a buffer, re-read <code>buf.data</code> instead of reusing an old copy of it. This is the same reason <code>std::vector</code> warns you that growth invalidates your pointers and iterators.</p>
+</div>
+<section class="deck" data-deck="40.delete-too-early 40.grow-by-value 40.dangling-after-push" aria-label="Check yourself"></section><section class="exercise" id="ex-shrink-to-fit" data-exercise="40.shrink-to-fit" aria-label="Exercise"></section>
+<h2 id="how-much-to-grow-by">How much to grow by</h2>
+<p><code>PushBack</code> doubled the capacity, but growing by one would also work. The difference is how much copying each policy costs. This program counts element copies, with no allocation, to push 1,000 values under each policy:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1000</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">long</span><span class="w"> </span><span class="n">copies_by_one</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">   </span><span class="c1">// grow by one slot whenever full</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="n">size</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">size</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">copies_by_one</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">size</span><span class="p">;</span><span class="w">   </span><span class="c1">// a resize copies every element in use</span>
+<span class="w">      </span><span class="n">capacity</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">long</span><span class="w"> </span><span class="n">copies_doubling</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">  </span><span class="c1">// double the capacity whenever full</span>
+<span class="w">  </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="n">size</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">size</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">copies_doubling</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">size</span><span class="p">;</span>
+<span class="w">      </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">capacity</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"grow by one: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">copies_by_one</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" copies</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"doubling:    "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">copies_doubling</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" copies</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>grow by one: 499500 copies
+doubling:    1023 copies</pre></div>
+<p>Growing by one copies the whole array on every push, so the work adds up to roughly <code>n * n / 2</code>. Doubling resizes rarely, and the copies form the series 1 + 2 + 4 + ... which stays within about twice <code>n</code>. A fixed-size increase has the same problem as growing by one, only less severe. Doubling is the standard policy for this reason, and it is what <code>std::vector</code> does for you.</p>
+<section class="deck" data-deck="40.count-resizes" aria-label="Check yourself"></section>
+<h2 id="inserting-and-removing-in-the-middle">Inserting and removing in the middle</h2>
+<p>Capacity changes only when the array is replaced. Changing which elements are in use changes <code>size</code> alone.</p>
+<ul>
+<li><strong>Removing from the end</strong> is just <code>size--</code>. The array and its capacity stay as they were, and the old last value is simply ignored from then on.</li>
+<li><strong>Inserting or removing in the middle</strong> has to move the elements after the position, because the in-use elements stay packed together at the front.</li>
+</ul>
+<p>To insert, shift the tail one slot to the right, then store the new value in the gap. Shift starting from the <strong>end</strong>. Going front to back would copy each element over its right-hand neighbor before that neighbor had moved, and the same value would be smeared across the whole tail.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="c1">// Requires index &lt;= size and size &lt; capacity.</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">InsertAt</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">index</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">--</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">];</span><span class="w">   </span><span class="c1">// move the tail right, last element first</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">index</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="o">++</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="c1">// Requires index &lt; size.</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">RemoveAt</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">index</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">];</span><span class="w">   </span><span class="c1">// close the gap, first element first</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="o">--</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Print</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"(size "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", capacity "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">buf</span><span class="p">{</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">6</span><span class="p">]{</span><span class="mi">20</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="mi">30</span><span class="p">},</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">6</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">buf</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">InsertAt</span><span class="p">(</span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">15</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">buf</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">RemoveAt</span><span class="p">(</span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">buf</span><span class="p">);</span>
+
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="o">--</span><span class="p">;</span><span class="w">   </span><span class="c1">// remove the last element</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">buf</span><span class="p">);</span>
+
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>20 10 30 (size 3, capacity 6)
+20 15 10 30 (size 4, capacity 6)
+15 10 30 (size 3, capacity 6)
+15 10 (size 2, capacity 6)</pre></div>
+<p>Capacity stayed at 6 throughout, because nothing replaced the array. The loop in <code>InsertAt</code> counts down with <code>i &gt; index</code> rather than <code>i &gt;= 0</code>, because <code>i</code> is unsigned and an unsigned counter can never be negative: <code>i &gt;= 0</code> is always true, and decrementing it past zero wraps around to a huge number.</p>
+<div class="admonition tip">
+<p class="admonition-title">Combining the two</p>
+<p>An insert into a full buffer must grow first. A simple version calls <code>Grow</code> and then the shifting code. A more careful version allocates the new array, copies the first part, writes the new value into the gap, copies the rest, and releases the old array, which moves each element once instead of twice.</p>
+</div>
+<p>The next lesson sets out the rules that keep code like this safe. Classes that free their own arrays automatically (RAII) come later in the course; until then, whoever owns a buffer calls <code>delete[]</code> on it.</p>
+<section class="deck" data-deck="40.shift-wrong-way 40.leftover-slot" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>A function cannot safely return the address of a local array: the frame is popped and the pointer dangles. Allocate with <code>new[]</code> and return the pointer, and the array outlives the call.</li>
+<li>Whoever receives a returned <code>new[]</code> array owns it and must <code>delete[]</code> it exactly once. Say so in a comment.</li>
+<li>A pointer carries no length. Keep the pointer, the <strong>size</strong>, and the <strong>capacity</strong> together in a struct and pass them around as one unit.</li>
+<li><strong>Size</strong> is the number of elements in use. <strong>Capacity</strong> is the number the array has room for. <code>size &lt;= capacity</code> always, and slots from <code>size</code> onward must not be read.</li>
+<li>Growing means replacing the array. The four steps in order are: allocate a bigger array, copy the <code>size</code> elements in use, <code>delete[]</code> the old array, then update the pointer and the capacity.</li>
+<li>Pointers into an old array dangle after it is replaced. Re-read <code>buf.data</code> after any operation that can grow the buffer.</li>
+<li>Doubling the capacity when full makes the total copying work proportional to the number of pushes. Growing by one copies the whole array every time.</li>
+<li>Removing from the end changes only <code>size</code>. Inserting or removing in the middle shifts elements; shift right starting from the end, and shift left starting from the front.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="40.r-double-zero 40.r-copy-count 40.r-missing-release 40.r-stale-twin"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="40-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Cumulative Rainfall</h3>
+    <label class="solved"><input type="checkbox" data-solved="40-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A weather app stores daily rainfall amounts in an array and wants a second array of <strong>running totals</strong>: element <code>i</code> of the result is the sum of the amounts at positions <code>0</code> through <code>i</code>.</p>
+<p>A first attempt at the function builds the result in a local array and returns its address:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">RunningTotals</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">amounts</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">totals</span><span class="p">[</span><span class="mi">100</span><span class="p">];</span><span class="w">            </span><span class="c1">// lives in this call's stack frame</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">sum</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">sum</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">amounts</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="n">totals</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">sum</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">totals</span><span class="p">;</span><span class="w">              </span><span class="c1">// the frame is gone by the time the caller uses this</span>
+<span class="p">}</span></code></pre></div>
+<p>That version is broken, and it also cannot handle more than 100 days. Write a correct version:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">RunningTotals</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">amounts</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">);</span></code></pre></div>
+<p>The function must build the running totals in a new array on the free store and return a pointer to its first element. The caller will release the array. The input array must not be modified.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>amounts</code>: a pointer to the first of <code>count</code> daily amounts.</li>
+<li><code>count</code>: the number of amounts.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>A pointer to a new array of <code>count</code> ints in which element <code>i</code> is <code>amounts[0] + amounts[1] + ... + amounts[i]</code>. The examples print the elements of the returned array, separated by spaces.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int amounts[] = {3, 1, 4, 1, 5};
+int* totals = RunningTotals(amounts, 5);
+for (int i = 0; i &lt; 5; i++) {
+  std::cout &lt;&lt; totals[i] &lt;&lt; (i + 1 &lt; 5 ? &quot; &quot; : &quot;\n&quot;);
+}
+delete[] totals;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>3 4 8 9 14</pre></div></div></div><div class="why"><p>The totals are 3, 3 + 1, 3 + 1 + 4, and so on. The result lives on the free store, so it is still valid after <code>RunningTotals</code> returns, and the caller releases it with <code>delete[]</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int amounts[] = {10, -4, -6, 8};
+int* totals = RunningTotals(amounts, 4);
+for (int i = 0; i &lt; 4; i++) {
+  std::cout &lt;&lt; totals[i] &lt;&lt; (i + 1 &lt; 4 ? &quot; &quot; : &quot;\n&quot;);
+}
+delete[] totals;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>10 6 0 8</pre></div></div></div><div class="why"><p>Negative amounts lower the running total, which can pass through zero: 10, then 10 - 4 = 6, then 6 - 6 = 0, then 0 + 8 = 8.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= count &lt;= 100,000</code></li>
+<li><code>-1,000 &lt;= amounts[i] &lt;= 1,000</code>, so every running total fits in an <code>int</code>.</li>
+<li>Allocate the result with <code>new[]</code>. Do not return a pointer to a local array.</li>
+<li>Do not release the returned array inside the function; the caller owns it.</li>
+</ul></div>
+  <div class="vs" data-vs="40-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The size of the result is <code>count</code>, which is only known at run time, so the array must be created with <code>new int[count]</code>. Keep a running sum in an ordinary local variable and store it into the new array as you go.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">RunningTotals</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">amounts</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">totals</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">];</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">sum</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">sum</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">amounts</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="n">totals</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">sum</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">totals</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The array is created with <code>new int[count]</code>, so it belongs to the free store and not to the function's stack frame. Returning <code>totals</code> copies the address out to the caller, and the array stays valid until the caller calls <code>delete[]</code>. The running sum is a plain local <code>int</code>; it needs no special storage because only its value is copied into the array.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="40-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Growing Buffer</h3>
+    <label class="solved"><input type="checkbox" data-solved="40-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A logger collects an unknown number of integer events. It stores them in an <code>IntBuffer</code>, which holds a pointer to a free-store array together with the number of elements in use (<code>size</code>) and the number of elements the array has room for (<code>capacity</code>).</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write these three functions (include the struct definition above in your file):</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">Reserve</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">new_capacity</span><span class="p">);</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">PushBack</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">);</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">Destroy</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">);</span></code></pre></div>
+<ul>
+<li><code>Reserve</code> makes sure the buffer has room for at least <code>new_capacity</code> elements. If <code>new_capacity &lt;= buf.capacity</code> it does nothing. Otherwise it replaces the array with a new one of exactly <code>new_capacity</code> elements, keeps the <code>size</code> elements already stored, and releases the old array.</li>
+<li><code>PushBack</code> appends <code>value</code>. If the buffer is full (<code>size == capacity</code>), it first calls <code>Reserve</code> with twice the current capacity, or with 1 if the capacity is 0.</li>
+<li><code>Destroy</code> releases the array and resets the buffer to its initial empty state (<code>data</code> is <code>nullptr</code>, <code>size</code> and <code>capacity</code> are 0). It must be safe to call on an empty buffer.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>buf</code>: a buffer that is either empty (default-constructed) or was produced by earlier calls to these functions.</li>
+<li><code>new_capacity</code>: the number of elements to make room for.</li>
+<li><code>value</code>: the value to append.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The functions return nothing. Their effect is on <code>buf</code>. The examples print <code>size</code> and <code>capacity</code>, the contents, and whether the array was replaced.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>IntBuffer scores;
+for (int i = 1; i &lt;= 5; i++) {
+  PushBack(scores, i * 10);
+  std::cout &lt;&lt; &quot;size=&quot; &lt;&lt; scores.size &lt;&lt; &quot; capacity=&quot; &lt;&lt; scores.capacity &lt;&lt; &quot;\n&quot;;
+}
+for (std::size_t i = 0; i &lt; scores.size; i++) {
+  std::cout &lt;&lt; scores.data[i] &lt;&lt; (i + 1 &lt; scores.size ? &quot; &quot; : &quot;\n&quot;);
+}
+Destroy(scores);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>size=1 capacity=1
+size=2 capacity=2
+size=3 capacity=4
+size=4 capacity=4
+size=5 capacity=8
+10 20 30 40 50</pre></div></div></div><div class="why"><p>The capacity doubles each time a push finds the buffer full (0 to 1, 1 to 2, 2 to 4, 4 to 8), so pushes that bring the size to 4 find room and do not resize. All five values survive every resize.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>IntBuffer buf;
+Reserve(buf, 4);
+const int* before = buf.data;
+PushBack(buf, 1);
+PushBack(buf, 2);
+PushBack(buf, 3);
+std::cout &lt;&lt; (buf.data == before ? &quot;same array&quot; : &quot;new array&quot;) &lt;&lt; &quot;\n&quot;;
+Reserve(buf, 2);
+std::cout &lt;&lt; &quot;size=&quot; &lt;&lt; buf.size &lt;&lt; &quot; capacity=&quot; &lt;&lt; buf.capacity &lt;&lt; &quot;\n&quot;;
+Reserve(buf, 10);
+std::cout &lt;&lt; &quot;size=&quot; &lt;&lt; buf.size &lt;&lt; &quot; capacity=&quot; &lt;&lt; buf.capacity
+          &lt;&lt; &quot; first=&quot; &lt;&lt; buf.data[0] &lt;&lt; &quot; last=&quot; &lt;&lt; buf.data[2] &lt;&lt; &quot;\n&quot;;
+Destroy(buf);
+std::cout &lt;&lt; (buf.data == nullptr ? &quot;empty&quot; : &quot;not empty&quot;) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>same array
+size=3 capacity=4
+size=3 capacity=10 first=1 last=3
+empty</pre></div></div></div><div class="why"><p><code>Reserve(buf, 4)</code> on an empty buffer creates the array, and the three pushes fit without replacing it. Asking for a smaller capacity does nothing, and asking for 10 replaces the array while preserving the three stored elements.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= new_capacity &lt;= 100,000</code></li>
+<li>A buffer's <code>data</code> is either <code>nullptr</code> (capacity 0) or a pointer returned by <code>new[]</code>.</li>
+<li>Use <code>new[]</code> and <code>delete[]</code>. Do not use <code>std::vector</code>.</li>
+<li>Copy only the <code>size</code> elements in use, never the whole capacity.</li>
+<li>Nothing may be left allocated after <code>Destroy</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="40-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Reserve is the four-step replacement from the tutorial: allocate, copy <code>size</code> elements, <code>delete[]</code> the old array, then update <code>data</code> and <code>capacity</code>. <code>PushBack</code> should not repeat that logic; it only decides whether to call <code>Reserve</code>. When <code>data</code> is <code>nullptr</code>, <code>delete[]</code> does nothing, so an empty buffer needs no special case.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Reserve</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">new_capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">new_capacity</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">bigger</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">new_capacity</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">bigger</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">;</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">bigger</span><span class="p">;</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">new_capacity</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">PushBack</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Reserve</span><span class="p">(</span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="o">++</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Destroy</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">;</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p><code>Reserve</code> follows the order that keeps every access valid: the new array exists before anything is copied, the copy reads the old array while it is still alive, and the old array is released only afterwards. The early return for a smaller or equal request is what leaves the array untouched in Example 2. <code>PushBack</code> delegates growth to <code>Reserve</code>, and <code>Destroy</code> resets the pointer to <code>nullptr</code> so that a second call, or a later <code>PushBack</code>, starts from a clean empty state.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="40-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Shift In, Shift Out</h3>
+    <label class="solved"><input type="checkbox" data-solved="40-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A playlist editor keeps song ids packed at the front of a free-store array, using the same <code>IntBuffer</code> as the tutorial: <code>size</code> ids are in use, and the array has room for <code>capacity</code> of them.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write these two functions (include the struct definition in your file):</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">InsertAt</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">RemoveAt</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">index</span><span class="p">);</span></code></pre></div>
+<p><code>InsertAt</code> inserts <code>value</code> so that it ends up at position <code>index</code>, and every element that was at <code>index</code> or later moves one position to the right. <code>index == buf.size</code> means "append". This function never grows the buffer. It throws <code>std::length_error</code> if <code>buf.size == buf.capacity</code>, and <code>std::out_of_range</code> if <code>index &gt; buf.size</code>. If both are true, throw <code>std::length_error</code>.</p>
+<p><code>RemoveAt</code> removes the element at <code>index</code>, moves every later element one position to the left, and returns the removed value. It throws <code>std::out_of_range</code> if <code>index &gt;= buf.size</code>.</p>
+<p>Neither function may allocate or release memory, and capacity never changes.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>buf</code>: a buffer whose <code>data</code> array has <code>capacity</code> elements, the first <code>size</code> of which are in use.</li>
+<li><code>index</code>: the position to insert at or remove from.</li>
+<li><code>value</code>: the value to insert.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>InsertAt</code> returns nothing and <code>RemoveAt</code> returns the removed element. Both change <code>buf</code> as described. The examples print the contents, <code>size</code>, and <code>capacity</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>IntBuffer buf{new int[6]{20, 10, 30}, 3, 6};
+InsertAt(buf, 1, 15);
+InsertAt(buf, 4, 99);
+int removed = RemoveAt(buf, 0);
+std::cout &lt;&lt; &quot;removed &quot; &lt;&lt; removed &lt;&lt; &quot;\n&quot;;
+for (std::size_t i = 0; i &lt; buf.size; i++) {
+  std::cout &lt;&lt; buf.data[i] &lt;&lt; &quot; &quot;;
+}
+std::cout &lt;&lt; &quot;(size &quot; &lt;&lt; buf.size &lt;&lt; &quot;, capacity &quot; &lt;&lt; buf.capacity &lt;&lt; &quot;)\n&quot;;
+delete[] buf.data;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>removed 20
+15 10 30 99 (size 4, capacity 6)</pre></div></div></div><div class="why"><p>Inserting 15 at index 1 gives <code>20 15 10 30</code>. Inserting 99 at index 4 (equal to the size) appends it: <code>20 15 10 30 99</code>. Removing index 0 returns 20 and shifts everything left, leaving <code>15 10 30 99</code>. The capacity stays at 6 throughout.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>IntBuffer full{new int[2]{1, 2}, 2, 2};
+try {
+  InsertAt(full, 0, 5);
+} catch (const std::length_error&amp;) {
+  std::cout &lt;&lt; &quot;full\n&quot;;
+}
+IntBuffer roomy{new int[4]{1, 2}, 2, 4};
+try {
+  InsertAt(roomy, 3, 7);
+} catch (const std::out_of_range&amp;) {
+  std::cout &lt;&lt; &quot;bad insert index\n&quot;;
+}
+try {
+  RemoveAt(roomy, 2);
+} catch (const std::out_of_range&amp;) {
+  std::cout &lt;&lt; &quot;bad remove index\n&quot;;
+}
+std::cout &lt;&lt; roomy.data[0] &lt;&lt; &quot; &quot; &lt;&lt; roomy.data[1] &lt;&lt; &quot; (size &quot; &lt;&lt; roomy.size &lt;&lt; &quot;)\n&quot;;
+delete[] full.data;
+delete[] roomy.data;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>full
+bad insert index
+bad remove index
+1 2 (size 2)</pre></div></div></div><div class="why"><p><code>full</code> has no spare room, so inserting is refused with <code>std::length_error</code>. In <code>roomy</code>, index 3 is past the end for an insert (valid inserts go up to index 2), and index 2 is past the last element for a remove (valid indexes are 0 and 1). The failed calls leave <code>roomy</code> exactly as it was.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= capacity &lt;= 100,000</code>, and <code>size &lt;= capacity</code>.</li>
+<li><code>-1,000,000 &lt;= value &lt;= 1,000,000</code>.</li>
+<li>Check the error conditions before changing anything, so a throwing call leaves the buffer untouched.</li>
+<li>Do not use <code>std::vector</code>, <code>std::copy</code>, or any other library routine to move elements; write the loops.</li>
+</ul></div>
+  <div class="vs" data-vs="40-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>To insert, move the tail first: start at the last element in use and copy each element one slot to the right, working backwards until you reach <code>index</code>. Then store <code>value</code>. To remove, save the value, then copy each later element one slot to the left, working forwards. Because the loop variable is unsigned, write the backward loop as <code>for (i = size; i &gt; index; i--)</code> so that it never needs to go below zero.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">InsertAt</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">length_error</span><span class="p">(</span><span class="s">"buffer is full"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">index</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"index out of range"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">index</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">--</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">index</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="o">++</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">RemoveAt</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">buf</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">index</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">index</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"index out of range"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">removed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">index</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">index</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">buf</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">buf</span><span class="p">.</span><span class="n">size</span><span class="o">--</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">removed</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The insert loop copies from the back so that no element is overwritten before it has been moved. <code>i</code> starts at <code>size</code>, which is a valid slot because <code>size &lt; capacity</code> has already been checked, and it stops at <code>index</code>, so <code>data[index]</code> is free for the new value. The remove loop runs forwards for the mirror-image reason. The test <code>i + 1 &lt; buf.size</code> stays inside the elements in use and, unlike <code>i &lt; buf.size - 1</code>, cannot wrap around when <code>size</code> is 0. The error checks come first, so a failed call changes nothing.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="40-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Append One Buffer to Another</h3>
+    <label class="solved"><input type="checkbox" data-solved="40-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A report builder joins sections together. Each section is an <code>IntBuffer</code>: a pointer to a free-store array, the number of elements in use (<code>size</code>), and the number of elements the array has room for (<code>capacity</code>).</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Write this function (include the struct definition in your file):</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">Append</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">dest</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">src</span><span class="p">);</span></code></pre></div>
+<p><code>Append</code> copies all of <code>src</code>'s elements onto the end of <code>dest</code>, in order. <code>src</code> itself is not modified.</p>
+<p>If <code>dest</code> has enough spare capacity, no new array is allocated. Otherwise <code>dest</code> must be given a bigger array: start from <code>dest.capacity</code> (or 1 if it is 0) and keep doubling until the capacity is at least the new total size. The elements already in <code>dest</code> are preserved, and the old array is released.</p>
+<p>The two arguments may be the <strong>same buffer</strong>: <code>Append(a, a)</code> must double <code>a</code>'s contents without reading freed memory and without looping forever.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>dest</code>: the buffer to extend. Empty (<code>data == nullptr</code>, capacity 0) or built from a <code>new[]</code> array.</li>
+<li><code>src</code>: the buffer to copy from. It may be empty, or it may be the same object as <code>dest</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns nothing. The examples print <code>dest</code>'s size and capacity and its contents.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>IntBuffer dest;
+IntBuffer first{new int[3]{5, 6, 7}, 3, 3};
+IntBuffer second{new int[1]{8}, 1, 1};
+Append(dest, first);
+std::cout &lt;&lt; &quot;size=&quot; &lt;&lt; dest.size &lt;&lt; &quot; capacity=&quot; &lt;&lt; dest.capacity &lt;&lt; &quot;\n&quot;;
+Append(dest, second);
+std::cout &lt;&lt; &quot;size=&quot; &lt;&lt; dest.size &lt;&lt; &quot; capacity=&quot; &lt;&lt; dest.capacity &lt;&lt; &quot;\n&quot;;
+for (std::size_t i = 0; i &lt; dest.size; i++) {
+  std::cout &lt;&lt; dest.data[i] &lt;&lt; (i + 1 &lt; dest.size ? &quot; &quot; : &quot;\n&quot;);
+}
+delete[] dest.data;
+delete[] first.data;
+delete[] second.data;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>size=3 capacity=4
+size=4 capacity=4
+5 6 7 8</pre></div></div></div><div class="why"><p>Appending 3 elements to an empty buffer needs capacity 3 or more. Doubling from 1 gives 1, 2, 4, so the new capacity is 4. The second append brings the size to 4, which fits in the remaining slot, so the capacity does not change.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>IntBuffer a{new int[2]{7, 8}, 2, 2};
+Append(a, a);
+std::cout &lt;&lt; &quot;size=&quot; &lt;&lt; a.size &lt;&lt; &quot; capacity=&quot; &lt;&lt; a.capacity &lt;&lt; &quot;\n&quot;;
+Append(a, a);
+std::cout &lt;&lt; &quot;size=&quot; &lt;&lt; a.size &lt;&lt; &quot; capacity=&quot; &lt;&lt; a.capacity &lt;&lt; &quot;\n&quot;;
+for (std::size_t i = 0; i &lt; a.size; i++) {
+  std::cout &lt;&lt; a.data[i] &lt;&lt; (i + 1 &lt; a.size ? &quot; &quot; : &quot;\n&quot;);
+}
+delete[] a.data;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>size=4 capacity=4
+size=8 capacity=8
+7 8 7 8 7 8 7 8</pre></div></div></div><div class="why"><p>Each self-append doubles the contents. The first one needs room for 4 and grows from 2 to 4. The second needs room for 8 and grows from 4 to 8. In both cases the elements being copied from <code>src</code> are the same elements being moved out of <code>dest</code>'s old array, so they must be read before that array is released.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= dest.size, src.size &lt;= 10,000</code></li>
+<li><code>dest.size &lt;= dest.capacity</code>, and <code>src.size &lt;= src.capacity</code>.</li>
+<li>Allocate with <code>new[]</code> and release with <code>delete[]</code>. Do not use <code>std::vector</code> or <code>std::copy</code>.</li>
+<li>Do not modify <code>src</code> or release any memory that belongs to it, except through the aliasing case described above.</li>
+<li>Nothing allocated by <code>Append</code> may leak.</li>
+</ul></div>
+  <div class="vs" data-vs="40-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Work out the total size and the final capacity before you change anything, and save <code>src.size</code> in a local variable, because when <code>src</code> and <code>dest</code> are the same object <code>src.size</code> changes as soon as you update <code>dest.size</code>. If a bigger array is needed, copy <code>dest</code>'s elements and then <code>src</code>'s elements into it while the old array still exists, and only then release the old array and update <code>data</code> and <code>capacity</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Append</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">dest</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">src</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">old_size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">dest</span><span class="p">.</span><span class="n">size</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">add</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">src</span><span class="p">.</span><span class="n">size</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">old_size</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">add</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">total</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="n">dest</span><span class="p">.</span><span class="n">capacity</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">add</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">dest</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">old_size</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">src</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">dest</span><span class="p">.</span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">new_capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">dest</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">dest</span><span class="p">.</span><span class="n">capacity</span><span class="p">;</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">new_capacity</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">total</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">new_capacity</span><span class="w"> </span><span class="o">*=</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">bigger</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">new_capacity</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">old_size</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">bigger</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">dest</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">add</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">bigger</span><span class="p">[</span><span class="n">old_size</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">src</span><span class="p">.</span><span class="n">data</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">dest</span><span class="p">.</span><span class="n">data</span><span class="p">;</span>
+<span class="w">  </span><span class="n">dest</span><span class="p">.</span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">bigger</span><span class="p">;</span>
+<span class="w">  </span><span class="n">dest</span><span class="p">.</span><span class="n">capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">new_capacity</span><span class="p">;</span>
+<span class="w">  </span><span class="n">dest</span><span class="p">.</span><span class="n">size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The sizes are captured in locals first. If the caller passes the same buffer for both parameters, <code>dest.size</code> and <code>src.size</code> are one variable, and a loop that bounded itself by <code>src.size</code> while updating <code>dest.size</code> would never finish. When growth is needed, the new array is filled from both sources before the old array is released, so when <code>src</code> aliases <code>dest</code> the reads from <code>src.data</code> still see a live array. Only after both copies are done is the old array released and the buffer pointed at the new one. When <code>total</code> already fits, the elements are copied into the spare slots in place; in the aliased case this reads elements <code>0</code> to <code>add - 1</code> and writes to <code>old_size</code> and beyond, which do not overlap because <code>total &lt;= capacity</code>.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="40-dynamic-allocation-of-objects-on-the-free-store.html"><span>Previous</span><strong>Dynamic allocation of objects on the free store</strong></a><a class="next" href="42-an-implicit-contract-with-the-free-store-manager.html"><span>Next lesson</span><strong>An implicit contract with the free store manager</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/40.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

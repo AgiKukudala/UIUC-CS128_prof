@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>References and argument passing · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="27">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-argument-passing-matters" data-marks=""><span>Why argument passing matters</span></a></li><li><a href="#parameters-are-initialized-by-copying" data-marks="q:27.copy-param"><span>Parameters are initialized by copying</span></a></li><li><a href="#references" data-marks="q:27.rebind-trap q:27.bad-binding q:27.make-alias"><span>References</span></a></li><li><a href="#pass-by-reference" data-marks="q:27.which-signature q:27.loop-copy c:27.cap-all"><span>Pass by reference</span></a></li><li><a href="#const-references" data-marks="q:27.const-blocks q:27.literal-argument c:27.first-negative"><span>Const references</span></a></li><li><a href="#pass-by-address" data-marks="q:27.optional-output"><span>Pass by address</span></a></li><li><a href="#choosing-how-to-pass" data-marks="q:27.choose-param"><span>Choosing how to pass</span></a></li><li><a href="#mistakes-to-watch-for" data-marks="q:27.alias-both q:27.predict-alias"><span>Mistakes to watch for</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:27.r-three-ways q:27.r-const-view q:27.r-loop-strings q:27.r-local-ref q:27.r-ref-vs-pointer"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="27-1"><span>Split a Duration</span></a></li><li><a href="#problem-2" data-pmark="27-2"><span>Longest Word</span></a></li><li><a href="#problem-3" data-pmark="27-3"><span>Tally the Ballots</span></a></li><li><a href="#problem-4" data-pmark="27-4"><span>Fill the Orders</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 6, lesson 28 of 76</p>
+      <h1>References and argument passing</h1>
+      <p class="lede">Function arguments are copied by default; a reference is another name for an existing object, letting a function change or read the caller's data without copying it.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-argument-passing-matters">Why argument passing matters</h2>
+<p>Every function call has to get its arguments into the function, and by default C++ <strong>copies</strong> them. That default causes two problems.</p>
+<p>The first is that a function cannot change the caller's variable. Lesson 25 showed one cure: pass the variable's address and write through the pointer. It works, but it makes every use of the parameter look like <code>*n</code>.</p>
+<p>The second is cost. Copying an <code>int</code> is free for all practical purposes. Copying a <code>std::vector&lt;int&gt;</code> with a million elements, or a long <code>std::string</code>, means allocating memory and duplicating every element, and if a function does that on every call the program slows to a crawl. The function usually only wanted to look at the data.</p>
+<p>This lesson covers the three ways to pass an argument, <strong>by value</strong>, <strong>by reference</strong>, and <strong>by address</strong>, and gives you rules for picking one. The new tool is the <strong>reference</strong>.</p>
+<h2 id="parameters-are-initialized-by-copying">Parameters are initialized by copying</h2>
+<p>Before references, look at what happens when you copy a variable:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span>
+<span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span><span class="w">    </span><span class="c1">// b is a new object, initialized with a copy of a's value</span>
+<span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">99</span><span class="p">;</span><span class="w">       </span><span class="c1">// changes b only; a is still 10</span></code></pre></div>
+<p>Calling a function does the same thing for each parameter. When you write <code>AddOne(count)</code> and the parameter is <code>int n</code>, the program creates a new object <code>n</code> and initializes it from <code>count</code>, as if you had written <code>int n = count;</code>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">AddOne</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">   </span><span class="c1">// n starts out as int n = count;</span>
+<span class="w">  </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"inside:  "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="w">  </span><span class="n">AddOne</span><span class="p">(</span><span class="n">count</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"outside: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>inside:  6
+outside: 5</pre></div>
+<p>That is <strong>pass by value</strong>: the function works on its own copy, and the caller's variable is safe. There are two other ways to initialize a name from <code>a</code>, and each one corresponds to a way of passing arguments:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Declaration</th>
+<th>What <code>b</code> is</th>
+<th>Parameter form</th>
+<th>Name</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>int b = a;</code></td>
+<td>A new <code>int</code> holding a copy of <code>a</code>'s value</td>
+<td><code>void F(int b)</code></td>
+<td>pass by value</td>
+</tr>
+<tr>
+<td><code>int&amp; b = a;</code></td>
+<td>Another name for <code>a</code> itself</td>
+<td><code>void F(int&amp; b)</code></td>
+<td>pass by reference</td>
+</tr>
+<tr>
+<td><code>int* b = &amp;a;</code></td>
+<td>A new pointer holding <code>a</code>'s address</td>
+<td><code>void F(int* b)</code></td>
+<td>pass by address</td>
+</tr>
+</tbody>
+</table></div>
+<section class="deck" data-deck="27.copy-param" aria-label="Check yourself"></section>
+<h2 id="references">References</h2>
+<p>A <strong>reference</strong> is another name for an object that already exists. You declare one by writing <code>&amp;</code> after the type, and you must initialize it in the same statement:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span><span class="w">          </span><span class="c1">// r is another name for a</span>
+
+<span class="w">  </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span><span class="w">              </span><span class="c1">// this is a = 10</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">b</span><span class="p">;</span><span class="w">               </span><span class="c1">// not "make r refer to b": this is a = b</span>
+<span class="w">  </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span><span class="w">               </span><span class="c1">// a again; b is untouched</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", b = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">boolalpha</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">a</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>a = 10
+a = 3, b = 2
+true</pre></div>
+<p>A reference is an <strong>alias</strong>, not a copy and not a new object. Reading <code>r</code> reads <code>a</code>, and assigning to <code>r</code> assigns to <code>a</code>. Taking the address of <code>r</code> gives the address of <code>a</code>, which is why the last line prints <code>true</code>. Three rules follow from "another name":</p>
+<ul>
+<li>A reference must be initialized when it is declared. There is no such thing as an unset reference.</li>
+<li>A reference cannot be re-aimed. <code>r = b</code> does not make <code>r</code> refer to <code>b</code>; it copies <code>b</code>'s value into the object <code>r</code> already names.</li>
+<li>There is no null reference. Unlike a pointer, a reference always names a real object.</li>
+</ul>
+<p>An ordinary (non-<code>const</code>) reference can only be bound to an existing variable of the matching type. Anything else is an error:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">d</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.5</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">r1</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span><span class="w">     </span><span class="c1">// error: 5 is not a variable you can alias</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">r2</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">d</span><span class="p">;</span><span class="w">     </span><span class="c1">// error: d is a double, not an int</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The <code>&amp;</code> symbol now has two jobs, just as <code>*</code> does. In a declaration after a type, as in <code>int&amp; r</code>, it makes a reference. In an expression in front of an object, as in <code>&amp;a</code>, it takes an address.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th>Reference <code>int&amp; r = a;</code></th>
+<th>Pointer <code>int* p = &amp;a;</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Must be initialized</td>
+<td>Yes</td>
+<td>No (but it should be)</td>
+</tr>
+<tr>
+<td>Can be re-aimed at another object</td>
+<td>No</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Can be null</td>
+<td>No</td>
+<td>Yes, <code>nullptr</code></td>
+</tr>
+<tr>
+<td>Reach the object with</td>
+<td><code>r</code></td>
+<td><code>*p</code></td>
+</tr>
+<tr>
+<td>Call site must write <code>&amp;</code></td>
+<td>No</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table></div>
+<section class="deck" data-deck="27.rebind-trap 27.bad-binding 27.make-alias" aria-label="Check yourself"></section>
+<h2 id="pass-by-reference">Pass by reference</h2>
+<p>If a parameter is a reference, it is initialized as an alias for the caller's argument. No copy is made, and anything the function does to the parameter happens to the caller's object.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">SwapByValue</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">temp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">temp</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">SwapByReference</span><span class="p">(</span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">temp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">temp</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">SwapByValue</span><span class="p">(</span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="n">y</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">SwapByReference</span><span class="p">(</span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="n">y</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>1 2
+2 1</pre></div>
+<p>The two functions have identical bodies. The only difference is the two <code>&amp;</code> characters in the parameter list, and it is the difference between swapping private copies and swapping the caller's variables. Note that the call site, <code>SwapByReference(x, y)</code>, looks exactly like the by-value call. Nothing there tells a reader that <code>x</code> and <code>y</code> may change; you have to check the function's signature.</p>
+<p>Because a non-<code>const</code> reference parameter needs an object to alias, you cannot pass a literal or an expression to it:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">SwapByReference</span><span class="p">(</span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">);</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="n">SwapByReference</span><span class="p">(</span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">);</span><span class="w">   </span><span class="c1">// error: 3 is not an object that can be modified</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>References also work on whole containers. A function that takes <code>std::vector&lt;int&gt;&amp; values</code> edits the caller's vector in place, and the vector is not copied.</p>
+<section class="deck" data-deck="27.which-signature" aria-label="Check yourself"></section>
+<h3 id="references-in-range-based-loops">References in range-based loops</h3>
+<p>The same copy-or-alias choice appears in a range-based <code>for</code> loop. The loop variable is a new object initialized from each element, so by default it is a copy:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Print</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">values</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">values</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">values</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">};</span>
+
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">values</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span><span class="w">      </span><span class="c1">// changes the copy only</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">values</span><span class="p">);</span>
+
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">values</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span><span class="w">      </span><span class="c1">// value is an alias for the element</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Print</span><span class="p">(</span><span class="n">values</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>1 2 3 
+10 20 30 </pre></div>
+<p><code>for (int value : values)</code> is pass by value, one element at a time. <code>for (int&amp; value : values)</code> makes <code>value</code> an alias for each element in turn, so assigning to it changes the vector.</p>
+<section class="deck" data-deck="27.loop-copy" aria-label="Check yourself"></section><section class="exercise" id="ex-cap-all" data-exercise="27.cap-all" aria-label="Exercise"></section>
+<h2 id="const-references">Const references</h2>
+<p>Passing by reference avoids the copy, but a plain reference parameter lets the function modify the caller's object, and often you only want to look. A <strong>const reference</strong> gives you both: no copy, and the compiler rejects any attempt to change the object through it.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CountLong</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">words</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">min_length</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">word</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">words</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">   </span><span class="c1">// no copy of any string</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">word</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">min_length</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">++</span><span class="n">count</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">words</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="s">"tea"</span><span class="p">,</span><span class="w"> </span><span class="s">"coffee"</span><span class="p">,</span><span class="w"> </span><span class="s">"milk"</span><span class="p">,</span><span class="w"> </span><span class="s">"lemonade"</span><span class="p">};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CountLong</span><span class="p">(</span><span class="n">words</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>2</pre></div>
+<p>Both <code>words</code> and the loop variable <code>word</code> are const references. The vector is not copied when the function is called, and no string is copied while the loop runs. <code>std::size_t</code> is the unsigned type <code>size()</code> returns, so comparing against it avoids a signed/unsigned mismatch.</p>
+<p>Trying to change something through a const reference is a compile error, which is the point:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">ClearFirst</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">values</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">   </span><span class="c1">// error: values is a reference to const</span>
+<span class="p">}</span></code></pre></div>
+<p>A const reference parameter also accepts things a plain reference cannot: literals, results of expressions, and values that need a conversion. The compiler builds a temporary object, lets the function look at it, and discards it afterward.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Shout</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">text</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"!</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"river"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Shout</span><span class="p">(</span><span class="n">name</span><span class="p">);</span><span class="w">          </span><span class="c1">// aliases name</span>
+<span class="w">  </span><span class="n">Shout</span><span class="p">(</span><span class="s">"hello"</span><span class="p">);</span><span class="w">       </span><span class="c1">// builds a temporary std::string from the literal</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>river!
+hello!</pre></div>
+<p>If <code>Shout</code> took <code>std::string&amp;</code> instead, the second call would not compile.</p>
+<p>Functions often combine the two kinds: inputs by const reference, extra results by plain reference. A function can only return one value, so these <strong>output parameters</strong> carry the rest:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="c1">// Requires values to be non-empty.</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">MinMax</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">smallest</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">largest</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">smallest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">];</span>
+<span class="w">  </span><span class="n">largest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">values</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">smallest</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">smallest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">value</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">largest</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">largest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">readings</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">9</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">};</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">low</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">high</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">MinMax</span><span class="p">(</span><span class="n">readings</span><span class="p">,</span><span class="w"> </span><span class="n">low</span><span class="p">,</span><span class="w"> </span><span class="n">high</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">low</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">high</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>2 9</pre></div>
+<section class="deck" data-deck="27.const-blocks 27.literal-argument" aria-label="Check yourself"></section><section class="exercise" id="ex-first-negative" data-exercise="27.first-negative" aria-label="Exercise"></section>
+<h2 id="pass-by-address">Pass by address</h2>
+<p>Lesson 25 already gave you the third option. A pointer parameter is initialized with the address of the caller's object, and the function reaches the object by dereferencing. Strictly speaking the pointer itself is passed by value (the function gets a copy of the address), but the object it points to is the caller's own.</p>
+<p>Compared with a reference, passing by address has two practical differences:</p>
+<ul>
+<li>The call site shows the intent. <code>Update(&amp;score)</code> visibly hands over the address, so a reader can see that <code>score</code> might change. <code>Update(score)</code> does not say.</li>
+<li>The pointer can be <code>nullptr</code>. That is a nuisance when you need an object, and useful when an output is optional. The function must check before it dereferences.</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="c1">// Returns a / b. If remainder is not nullptr, also stores a % b there.</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">Divide</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">remainder</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">b</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"division by zero"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">remainder</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">*</span><span class="n">remainder</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">rem</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">q</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Divide</span><span class="p">(</span><span class="mi">17</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">rem</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">q</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" remainder "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">rem</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Divide</span><span class="p">(</span><span class="mi">17</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>3 remainder 2
+3</pre></div>
+<p>A caller who does not care about the remainder passes <code>nullptr</code>, and the function skips the write. Passing by address and passing a non-<code>const</code> reference are two ways to say "this function modifies its argument". Teams usually choose one convention; follow the one in the code you are working on.</p>
+<section class="deck" data-deck="27.optional-output" aria-label="Check yourself"></section>
+<h2 id="choosing-how-to-pass">Choosing how to pass</h2>
+<p>Ask two questions about each parameter: is it cheap to copy, and does the function need to change the caller's object?</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Situation</th>
+<th>Parameter</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Small type (<code>int</code>, <code>double</code>, <code>char</code>, <code>bool</code>, a pointer), only read</td>
+<td>By value</td>
+<td><code>int Square(int n)</code></td>
+</tr>
+<tr>
+<td>Large type (<code>std::string</code>, <code>std::vector</code>, <code>std::map</code>, a big <code>struct</code>), only read</td>
+<td><code>const</code> reference</td>
+<td><code>const std::vector&lt;int&gt;&amp; values</code></td>
+</tr>
+<tr>
+<td>Must change the caller's object</td>
+<td>Reference, or pointer</td>
+<td><code>std::vector&lt;int&gt;&amp; values</code></td>
+</tr>
+<tr>
+<td>Needs its own modifiable copy anyway</td>
+<td>By value</td>
+<td><code>std::string Trimmed(std::string text)</code></td>
+</tr>
+<tr>
+<td>Output that may be skipped, or call site must show <code>&amp;</code></td>
+<td>Pointer</td>
+<td><code>int* remainder</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Passing a small type by <code>const</code> reference is not a win. Copying an <code>int</code> costs about the same as passing an address, so by value is simpler and often faster. The last by-value row is worth remembering: if a function would copy its argument into a local variable to modify it, accept it by value and the copy is made for you.</p>
+<section class="deck" data-deck="27.choose-param" aria-label="Check yourself"></section>
+<h2 id="mistakes-to-watch-for">Mistakes to watch for</h2>
+<p><strong>Forgetting the <code>&amp;</code>.</strong> If a function should change its argument but the parameter is <code>int a</code> and not <code>int&amp; a</code>, the code compiles, runs, and changes nothing. <code>SwapByValue</code> above is the classic case.</p>
+<p><strong>Looping with a copy.</strong> <code>for (int value : values)</code> cannot change the container, and <code>for (std::string word : words)</code> copies every string. Write <code>int&amp;</code> to modify and <code>const std::string&amp;</code> to just read.</p>
+<p><strong>Returning a reference to a local variable.</strong> A reference does not keep its object alive. This function hands back a name for an object that is destroyed as the function returns:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="nf">Greeting</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">text</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"hello"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">text</span><span class="p">;</span><span class="w">   </span><span class="c1">// BUG: text no longer exists when the caller gets this</span>
+<span class="p">}</span></code></pre></div>
+<p>Return it by value instead (<code>std::string Greeting()</code>). Compilers usually warn about this one.</p>
+<div class="admonition warning">
+<p class="admonition-title">A const reference only restricts you</p>
+<p><code>const</code> on a reference promises that <em>this function</em> will not change the object through that name. It does not promise that nothing else can. If two parameters refer to the same object, a change through one shows up in the other:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">AddTwice</span><span class="p">(</span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">target</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">amount</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">target</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">amount</span><span class="p">;</span>
+<span class="w">  </span><span class="n">target</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">amount</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="w">  </span><span class="n">AddTwice</span><span class="p">(</span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="n">y</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">z</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="w">  </span><span class="n">AddTwice</span><span class="p">(</span><span class="n">z</span><span class="p">,</span><span class="w"> </span><span class="n">z</span><span class="p">);</span><span class="w">   </span><span class="c1">// target and amount are the same object</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">z</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>15
+20</pre></div>
+<p>In the second call, the first <code>+=</code> doubles <code>z</code>, so <code>amount</code> is now 10 and the second <code>+=</code> adds 10, not 5. Be careful when a function mixes a plain reference with a <code>const</code> reference to the same type.</p>
+</div>
+<section class="deck" data-deck="27.alias-both 27.predict-alias" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>By default a function <strong>copies</strong> each argument: the parameter is a new object initialized from the argument, so changes to it do not reach the caller.</li>
+<li>A <strong>reference</strong> (<code>int&amp; r = a;</code>) is another name for an existing object. It must be initialized, cannot be re-aimed, and cannot be null. Assigning to a reference assigns to the object.</li>
+<li><strong>Pass by reference</strong> (<code>void F(int&amp; n)</code>) makes the parameter an alias for the caller's argument: no copy, and changes are visible to the caller. The call site looks like an ordinary call. It needs an actual object, not a literal.</li>
+<li>A <strong>const reference</strong> (<code>const std::vector&lt;int&gt;&amp; v</code>) avoids the copy and forbids modification. It also accepts literals and temporaries.</li>
+<li><strong>Pass by address</strong> (<code>void F(int* n)</code>) hands over a pointer, so the call site shows <code>&amp;</code> and the function must handle <code>nullptr</code>.</li>
+<li>Pass small types (<code>int</code>, <code>double</code>, <code>char</code>, <code>bool</code>, pointers) by value. Pass large read-only objects by <code>const</code> reference. Use a plain reference or a pointer when the function must change the caller's object.</li>
+<li>A range-based <code>for</code> variable is a copy unless you write <code>&amp;</code>.</li>
+<li>Never return a reference or pointer to a local variable.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="27.r-three-ways 27.r-const-view 27.r-loop-strings 27.r-local-ref 27.r-ref-vs-pointer"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="27-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Split a Duration</h3>
+    <label class="solved"><input type="checkbox" data-solved="27-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A video player stores a running time as a single count of seconds, but its progress bar wants hours, minutes, and seconds. A function can return only one value, so write one that hands back all three through <strong>reference parameters</strong>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">SplitDuration</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">total_seconds</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">hours</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">minutes</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">seconds</span><span class="p">);</span></code></pre></div>
+<p>After the call, <code>hours</code>, <code>minutes</code>, and <code>seconds</code> must hold the breakdown of <code>total_seconds</code>, with <code>minutes</code> and <code>seconds</code> each between 0 and 59. Whatever the three variables held before the call is replaced.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>total_seconds</code>: the duration to break down, passed by value.</li>
+<li><code>hours</code>, <code>minutes</code>, <code>seconds</code>: references to the caller's three <code>int</code> variables. Your function writes the results into them.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns nothing. Its effect is on the three caller variables. The examples print them on one line in the form <code>h:m:s</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int h = -1;
+int m = -1;
+int s = -1;
+SplitDuration(3725, h, m, s);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>1:2:5</pre></div></div></div><div class="why"><p>3725 seconds is one full hour (3600), plus 125 seconds, which is 2 minutes and 5 seconds. The starting values of -1 are overwritten.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int h = 7;
+int m = 7;
+int s = 7;
+SplitDuration(59, h, m, s);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0:0:59</pre></div></div></div><div class="why"><p>A duration shorter than a minute has no hours or minutes, so all three variables are written, and the two that are zero still get their zero.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= total_seconds &lt;= 1,000,000</code></li>
+<li><code>total_seconds</code> is a plain <code>int</code> parameter. The three outputs must be reference parameters, exactly as in the signature.</li>
+<li>Assign to all three outputs on every call.</li>
+</ul></div>
+  <div class="vs" data-vs="27-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Integer division and the remainder operator do all the work: whole hours are <code>total_seconds / 3600</code>, and what is left over after removing them can be split the same way into minutes and seconds. Assigning to a reference parameter assigns to the caller's variable, so there is nothing to return.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">SplitDuration</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">total_seconds</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">hours</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">minutes</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">seconds</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">hours</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">total_seconds</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">3600</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">remainder</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">total_seconds</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">3600</span><span class="p">;</span>
+<span class="w">  </span><span class="n">minutes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">remainder</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60</span><span class="p">;</span>
+<span class="w">  </span><span class="n">seconds</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">remainder</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">60</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Each of <code>hours</code>, <code>minutes</code>, and <code>seconds</code> is another name for one of the caller's variables, so the three assignments write straight into them. <code>total_seconds</code> is a small <code>int</code> that the function only reads, so it is passed by value.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="27-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Longest Word</h3>
+    <label class="solved"><input type="checkbox" data-solved="27-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A word-game app keeps a list of candidate words and wants to show the longest one. The list may be large, so the function must not copy it, and it must not modify it either.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">bool</span><span class="w"> </span><span class="nf">FindLongest</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">words</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">longest</span><span class="p">);</span></code></pre></div>
+<ul>
+<li>If <code>words</code> is empty, return <code>false</code> and leave <code>longest</code> exactly as it was.</li>
+<li>Otherwise store the longest word in <code>longest</code> and return <code>true</code>. When several words tie for the longest length, use the one that appears first in <code>words</code>.</li>
+</ul>
+<p>Include <code>&lt;string&gt;</code> and <code>&lt;vector&gt;</code> in your solution.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>words</code>: the list of words, passed by const reference. Words are non-empty.</li>
+<li><code>longest</code>: a reference to the caller's <code>std::string</code>, which receives the result.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return a <code>bool</code>: <code>true</code> if a longest word was found, <code>false</code> if the list was empty. The examples print the returned value and then the content of <code>longest</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::string&gt; words = {&quot;pear&quot;, &quot;banana&quot;, &quot;kiwi&quot;, &quot;cherry&quot;};
+std::string longest = &quot;none&quot;;
+bool found = FindLongest(words, longest);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>true banana</pre></div></div></div><div class="why"><p>"banana" and "cherry" both have six letters, and "banana" comes first, so it wins the tie.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::string&gt; words;
+std::string longest = &quot;unchanged&quot;;
+bool found = FindLongest(words, longest);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>false unchanged</pre></div></div></div><div class="why"><p>With no words there is no answer. The function returns <code>false</code> and must not touch <code>longest</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= words.size() &lt;= 100,000</code></li>
+<li><code>1 &lt;= words[i].size() &lt;= 100</code></li>
+<li><code>words</code> must be a <code>const</code> reference parameter, as in the signature, and must not be modified.</li>
+<li>Do not copy the vector or its strings while searching.</li>
+</ul></div>
+  <div class="vs" data-vs="27-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Remember the length of the best word so far, and replace it only when you see a strictly longer one; that keeps the first of any tie. In the range-based <code>for</code>, a <code>const std::string&amp;</code> loop variable avoids copying every word.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">FindLongest</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">words</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">longest</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">words</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">best</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">words</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">words</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">words</span><span class="p">[</span><span class="n">best</span><span class="p">].</span><span class="n">size</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">best</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">i</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">longest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">words</span><span class="p">[</span><span class="n">best</span><span class="p">];</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The function remembers the <em>index</em> of the best word and compares sizes with a strict <code>&gt;</code>, so a later word of equal length never replaces an earlier one. The empty check comes first, so <code>longest</code> is untouched when there is nothing to report. Only at the end does it assign through the <code>longest</code> reference, which copies a single string into the caller's variable. The input vector is read through a const reference, so nothing is copied or changed.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="27-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Tally the Ballots</h3>
+    <label class="solved"><input type="checkbox" data-solved="27-3"><span>Solved</span></label></header>
+  <div class="prose"><p>An election clerk counts ballots in batches. Each ballot is a string: a candidate's name, or the empty string <code>""</code> for a blank ballot. Totals from earlier batches are kept in a <code>std::map</code>, so each new batch must be <strong>added</strong> to the running totals.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">TallyVotes</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">ballots</span><span class="p">,</span>
+<span class="w">               </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">counts</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">blank</span><span class="p">);</span></code></pre></div>
+<ul>
+<li>For every non-blank ballot, add 1 to <code>counts[name]</code>. Existing entries keep their old values and are increased; do not clear <code>counts</code>.</li>
+<li>If <code>blank</code> is not <code>nullptr</code>, store the number of blank ballots <strong>in this batch</strong> in <code>*blank</code> (0 if there were none). If <code>blank</code> is <code>nullptr</code>, the caller does not want that number, and your function must not try to write it.</li>
+<li>Return the number of non-blank ballots in this batch.</li>
+</ul>
+<p>Include <code>&lt;map&gt;</code>, <code>&lt;string&gt;</code>, and <code>&lt;vector&gt;</code> in your solution.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>ballots</code>: the batch, passed by const reference.</li>
+<li><code>counts</code>: the running totals, passed by reference and updated in place.</li>
+<li><code>blank</code>: a pointer to an <code>int</code> that receives the blank-ballot count, or <code>nullptr</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return the number of non-blank ballots. The examples print the returned value, then the blank count if one was requested, then every entry of <code>counts</code> in key order as <code>name: count</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::string&gt; ballots = {&quot;oak&quot;, &quot;elm&quot;, &quot;&quot;, &quot;oak&quot;, &quot;&quot;};
+std::map&lt;std::string, int&gt; counts = {{&quot;elm&quot;, 4}};
+int blanks = -1;
+int valid = TallyVotes(ballots, counts, &amp;blanks);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>valid = 3
+blank = 2
+elm: 5
+oak: 2</pre></div></div></div><div class="why"><p>Three ballots name a candidate: <code>oak</code> twice and <code>elm</code> once. <code>elm</code> already had 4, so it rises to 5. Two ballots are blank, and the earlier value of -1 in <code>blanks</code> is replaced.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::string&gt; ballots = {&quot;fir&quot;, &quot;fir&quot;};
+std::map&lt;std::string, int&gt; counts;
+int valid = TallyVotes(ballots, counts, nullptr);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>valid = 2
+fir: 2</pre></div></div></div><div class="why"><p>The caller passed <code>nullptr</code>, so no blank count is stored. The function must check the pointer before writing through it.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= ballots.size() &lt;= 100,000</code></li>
+<li>Names contain only lowercase letters and are at most 20 characters long.</li>
+<li><code>counts</code> may already contain entries; its values never overflow an <code>int</code>.</li>
+<li><code>blank</code> may be <code>nullptr</code>. Never dereference it without checking.</li>
+</ul></div>
+  <div class="vs" data-vs="27-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p><code>counts[name]</code> creates the entry with value 0 if it is missing, so <code>++counts[name]</code> works whether or not the candidate has been seen before. Count the blank ballots in a local variable, and write it through the pointer once at the end, after checking for <code>nullptr</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">TallyVotes</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">ballots</span><span class="p">,</span>
+<span class="w">               </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">counts</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">blank</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">valid</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">blanks</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">ballot</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">ballots</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">ballot</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">++</span><span class="n">blanks</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">++</span><span class="n">counts</span><span class="p">[</span><span class="n">ballot</span><span class="p">];</span>
+<span class="w">      </span><span class="o">++</span><span class="n">valid</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">blank</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">*</span><span class="n">blank</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">blanks</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">valid</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The three parameters use the three tools from the lesson: a <code>const</code> reference for the large read-only input, a plain reference for the map that must be updated in place, and a pointer for an output that the caller may decline. The loop variable is also a <code>const std::string&amp;</code>, so no ballot is copied. Writing <code>*blank</code> happens exactly once, after the <code>nullptr</code> check.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="27-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Fill the Orders</h3>
+    <label class="solved"><input type="checkbox" data-solved="27-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A warehouse keeps its stock in a list of items, and customers' orders are processed one after another against it. Write the function that fills a whole batch of orders, updating the stock in place and reporting how many units could not be supplied.</p>
+<p>Define these two structs in your solution exactly as shown, then write the function:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Item</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Order</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">amount</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">FillOrders</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Item</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">stock</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Order</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">orders</span><span class="p">,</span>
+<span class="w">               </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">units_short</span><span class="p">);</span></code></pre></div>
+<p>Process the orders from first to last. For each order:</p>
+<ul>
+<li>Find the <strong>first</strong> item in <code>stock</code> whose <code>name</code> equals the order's <code>name</code>.</li>
+<li>If there is no such item, none of the order's <code>amount</code> can be supplied.</li>
+<li>Otherwise supply <code>min(item.count, amount)</code> units: subtract that many from <code>item.count</code>.</li>
+<li>Whatever part of <code>amount</code> could not be supplied counts toward <code>units_short</code>.</li>
+</ul>
+<p>An order is <strong>filled</strong> when all of its units were supplied. <code>FillOrders</code> returns the number of filled orders, and it sets <code>units_short</code> to the total number of units that could not be supplied across the whole batch (it replaces whatever value <code>units_short</code> had before, it does not add to it).</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>stock</code>: the items, passed by reference. Names are unique. Your function modifies the counts.</li>
+<li><code>orders</code>: the batch, passed by const reference, in processing order.</li>
+<li><code>units_short</code>: a reference to the caller's <code>int</code>, which receives the shortfall total.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Return the number of filled orders. The examples print the returned value, the shortfall, and then every item as <code>name: count</code> in stock order.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;Item&gt; stock = {{&quot;apple&quot;, 6}, {&quot;pear&quot;, 2}};
+std::vector&lt;Order&gt; orders = {{&quot;apple&quot;, 3}, {&quot;pear&quot;, 4}, {&quot;kiwi&quot;, 1}, {&quot;apple&quot;, 2}};
+int missing = -1;
+int filled = FillOrders(stock, orders, missing);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>filled = 2
+short = 3
+apple: 1
+pear: 0</pre></div></div></div><div class="why"><p>The first apple order takes 3 (3 left) and is filled. The pear order wants 4 but only 2 exist, so 2 units are short and pear drops to 0. The kiwi order has no matching item, so 1 more unit is short. The last apple order takes 2 (1 left) and is filled. Two orders were filled, and 2 + 1 = 3 units were short.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;Item&gt; stock = {{&quot;apple&quot;, 6}};
+std::vector&lt;Order&gt; orders;
+int missing = 99;
+int filled = FillOrders(stock, orders, missing);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>filled = 0
+short = 0
+apple: 6</pre></div></div></div><div class="why"><p>With no orders nothing changes, and the previous value of 99 in <code>missing</code> is replaced by 0, not left alone.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= stock.size(), orders.size() &lt;= 1,000</code></li>
+<li><code>0 &lt;= item.count &lt;= 1,000,000</code> and <code>1 &lt;= order.amount &lt;= 1,000,000</code></li>
+<li>Item names are unique; order names may repeat and may match no item.</li>
+<li>Do not copy the <code>orders</code> vector, and do not copy <code>stock</code>.</li>
+<li>Process the orders strictly in the given order. An earlier order can use up stock that a later one wanted.</li>
+</ul></div>
+  <div class="vs" data-vs="27-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>To change an item that lives inside the caller's vector, you need to reach the item itself and not a copy of it: a range-based loop with <code>Item&amp;</code> (or an index into <code>stock</code>) does that, while <code>Item item : stock</code> quietly edits a copy. Set <code>units_short</code> to 0 at the start, then add to it as you go.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Item</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Order</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">amount</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">FillOrders</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Item</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">stock</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Order</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">orders</span><span class="p">,</span>
+<span class="w">               </span><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="n">units_short</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">units_short</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">filled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Order</span><span class="o">&amp;</span><span class="w"> </span><span class="n">order</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">orders</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">supplied</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">Item</span><span class="o">&amp;</span><span class="w"> </span><span class="n">item</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">stock</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">item</span><span class="p">.</span><span class="n">name</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">order</span><span class="p">.</span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">supplied</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">item</span><span class="p">.</span><span class="n">count</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">order</span><span class="p">.</span><span class="n">amount</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">item</span><span class="p">.</span><span class="n">count</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">order</span><span class="p">.</span><span class="n">amount</span><span class="p">;</span>
+<span class="w">        </span><span class="n">item</span><span class="p">.</span><span class="n">count</span><span class="w"> </span><span class="o">-=</span><span class="w"> </span><span class="n">supplied</span><span class="p">;</span>
+<span class="w">        </span><span class="k">break</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">missing</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">order</span><span class="p">.</span><span class="n">amount</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">supplied</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">missing</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">++</span><span class="n">filled</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">units_short</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">missing</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">filled</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The outer loop reads each order through a <code>const Order&amp;</code>, which avoids a copy and promises not to change it. The inner loop uses <code>Item&amp;</code>, so <code>item.count -= supplied</code> subtracts from the element inside the caller's vector. If the inner loop were written <code>for (Item item : stock)</code>, the subtraction would affect a throwaway copy and the stock would never change. <code>supplied</code> stays 0 when no item matches, so the missing amount is the whole order. <code>units_short</code> is assigned 0 first, because the caller's old value must not be added to.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="27-arrays.html"><span>Previous</span><strong>Arrays</strong></a><a class="next" href="29-testing-and-debugging.html"><span>Next lesson</span><strong>Testing and debugging</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/27.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

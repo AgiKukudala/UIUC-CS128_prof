@@ -1,0 +1,520 @@
+
+[[mcq]]
+id = "what-gets-copied"
+after = "The class we are completing"
+ask = '''`Tree` writes no copy constructor. What does this print?'''
+code = '''
+struct Node { int value; };
+
+struct Tree {
+  Node* root_ = nullptr;
+};
+
+int main() {
+  Node n{4};
+  Tree a;
+  a.root_ = &n;
+  Tree b = a;
+  b.root_->value = 9;
+  std::cout << a.root_->value << " " << (a.root_ == b.root_);
+}
+'''
+verify = "output"
+right = ['''`9 1`''', '''The generated copy duplicates the member, which is just an address. Both trees point at the one node, so a write through `b` is seen through `a`.''']
+wrong = [
+  ['''`4 0`''', '''This would be a deep copy. The compiler does not follow `root_` to copy what it points at.'''],
+  ['''`9 0`''', '''The write is seen through `a` precisely because the two pointers are equal.'''],
+  ['''`4 1`''', '''If the pointers are equal there is only one `value`, and it was just set to 9.'''],
+]
+
+[[mcq]]
+id = "clear-calls"
+after = "Freeing a tree in postorder"
+ask = '''`Clear` runs on a tree of 4 nodes. What does this print?'''
+code = '''
+struct Node { int value; Node* left = nullptr; Node* right = nullptr; };
+int calls = 0;
+
+void Clear(Node* node) {
+  ++calls;
+  if (node == nullptr) { return; }
+  Clear(node->left);
+  Clear(node->right);
+  delete node;
+}
+
+int main() {
+  Node* root = new Node{5};
+  root->left = new Node{3};
+  root->left->left = new Node{1};
+  root->right = new Node{8};
+  Clear(root);
+  std::cout << calls;
+}
+'''
+verify = "output"
+right = ['''`9`''', '''There is one call per node, plus one for each of the 5 empty child pointers, which return at the base case.''']
+wrong = [
+  ['''`4`''', '''This counts only the nodes. The recursion also calls `Clear` on every null child before it finds out it is null.'''],
+  ['''`5`''', '''5 is the number of calls that receive `nullptr`. The 4 real nodes each had a call too.'''],
+  ['''`8`''', '''This counts the two calls each node makes on its children. The first call, from `main` on the root, adds one more.'''],
+]
+
+[[mcq]]
+id = "inorder-clear"
+after = "Freeing a tree in postorder"
+ask = '''What is wrong with this `Clear`?'''
+code = '''
+struct Node { int value; Node* left; Node* right; };
+
+void Clear(Node* node) {
+  if (node == nullptr) { return; }
+  Clear(node->left);
+  delete node;
+  Clear(node->right);
+}
+
+int main() {
+  Node* root = new Node{5, nullptr, nullptr};
+  Clear(root);
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''It reads `node->right` after freeing `node`''', '''The last call needs a pointer stored inside the deleted node. Even for a leaf, that read is undefined behavior.''']
+wrong = [
+  ['''It leaks every node in the left subtrees''', '''The left subtree is cleared before the node is deleted, so nothing there is lost.'''],
+  ['''It deletes some of the nodes a second time''', '''Each node is reached by one call and deleted once. The fault is a read after the delete.'''],
+  ['''Nothing, as a leaf's `right` is `nullptr`''', '''It was `nullptr` while the node existed. Reading a member of a freed object is never allowed.'''],
+]
+
+[[mcq]]
+id = "shallow-assign"
+after = "Why the compiler's copy fails"
+ask = '''A tree class has a correct destructor but no `operator=`. Trees `a` and `b` each own some nodes, then `b = a;` runs. What goes wrong?'''
+right = ['''`b`'s old nodes leak, and `a`'s are freed twice''', '''Only `root_` is overwritten. Nothing points at the old nodes of `b` any more, and both destructors will free the nodes of `a`.''']
+wrong = [
+  ['''`b`'s old nodes are freed, then shared''', '''The generated assignment never calls `delete`. It only copies the pointer.'''],
+  ['''`b` ends up with both sets of nodes''', '''Assigning a pointer replaces it. Nothing merges the two trees.'''],
+  ['''`b` gets its own copy, but its old one leaks''', '''The generated assignment is shallow. No new nodes are made.'''],
+]
+
+[[mcq]]
+id = "copy-left"
+after = "Copying a subtree in preorder"
+ask = '''Which expression makes the left subtree an independent copy?'''
+code = '''
+struct Node { int value; Node* left = nullptr; Node* right = nullptr; };
+
+Node* CopyTree(const Node* node) {
+  if (node == nullptr) { return nullptr; }
+  Node* copy = new Node{node->value};
+  copy->left = ____;
+  return copy;
+}
+
+int main() {
+  Node low{2};
+  Node top{7, &low};
+  Node* c = CopyTree(&top);
+  low.value = 99;
+  std::cout << c->left->value;
+}
+'''
+verify = "fill"
+prints = "2"
+right = ['''`CopyTree(node->left)`''', '''The call builds new nodes for everything on the source's left and returns their root, which the new node stores.''']
+wrong = [
+  ['''`node->left`''', '''This points the new node at the source's child. Changing the original then changes the copy.'''],
+  ['''`CopyTree(copy->left)`''', '''`copy->left` is still `nullptr` here, so nothing is copied. Recurse on the source.'''],
+  ['''`new Node{node->value}`''', '''This creates a child holding the parent's value, not a copy of the source's left subtree.'''],
+]
+
+[[mcq]]
+id = "old-parent"
+after = "When nodes have a parent pointer"
+ask = '''This copy sets `parent` from the source. What does the program print?'''
+code = '''
+struct Node { int value; Node* left; Node* parent; };
+
+Node* CopyTree(const Node* node) {
+  if (node == nullptr) { return nullptr; }
+  Node* copy = new Node{node->value, nullptr, node->parent};
+  copy->left = CopyTree(node->left);
+  return copy;
+}
+
+int main() {
+  Node top{8, nullptr, nullptr};
+  Node low{3, nullptr, &top};
+  top.left = &low;
+  Node* c = CopyTree(&top);
+  std::cout << (c->left->parent == c) << (c->left->parent == &top);
+}
+'''
+verify = "output"
+right = ['''`01`''', '''The copied child's parent is read from the source node, so it is the original root. Pass the new node down as the parent instead.''']
+wrong = [
+  ['''`10`''', '''This needs the recursive call to receive `copy`. Nothing translates an old address into a new one.'''],
+  ['''`00`''', '''`low.parent` is `&top`, and that exact address is what gets copied, so the second test is true.'''],
+  ['''`11`''', '''`c` and `&top` are two different objects, so one pointer cannot equal both.'''],
+]
+
+[[mcq]]
+id = "skip-clear"
+after = "Copy assignment: clear, then copy"
+ask = '''This assignment leaves out one step. What does the program print?'''
+code = '''
+int live = 0;
+struct Node {
+  Node() { ++live; }
+  Node(const Node&) { ++live; }
+  ~Node() { --live; }
+};
+class Box {
+ public:
+  Box() : node_(new Node) {}
+  ~Box() { delete node_; }
+  Box& operator=(const Box& other) {
+    if (this != &other) { node_ = new Node(*other.node_); }
+    return *this;
+  }
+ private:
+  Node* node_;
+};
+
+int main() {
+  { Box a, b; b = a; }
+  std::cout << live;
+}
+'''
+verify = "output"
+right = ['''`1`''', '''`b`'s first node is overwritten without being deleted, so it is never destroyed. The two nodes the boxes hold at the end are freed normally.''']
+wrong = [
+  ['''`0`''', '''That needs `delete node_;` before the new pointer is stored. The old address is otherwise lost.'''],
+  ['''`2`''', '''Only one node is orphaned: `b`'s first. The node of `a` and the copy are both deleted.'''],
+  ['''`3`''', '''The destructors do run at the closing brace and free the two nodes still held.'''],
+]
+
+[[mcq]]
+id = "no-guard"
+after = "Copy assignment: clear, then copy"
+ask = '''The self-assignment guard is removed. What happens during `t = same;`, where `same` refers to `t`?'''
+code = '''
+Tree& operator=(const Tree& other) {
+  Clear(root_);
+  root_ = CopyTree(other.root_);
+  return *this;
+}
+'''
+lang = "text"
+right = ['''`CopyTree` reads nodes that were just freed''', '''`other` is the same object, so `Clear` destroys the source. `other.root_` still holds the old address.''']
+wrong = [
+  ['''The tree ends up empty, with no error''', '''`Clear` does not set `root_` to `nullptr`, so `CopyTree` walks the freed nodes.'''],
+  ['''A second set of nodes is built and leaked''', '''The copy is built from freed memory, and nothing orphans a second set.'''],
+  ['''It works, since `other` is a `const` reference''', '''`const` stops writes through `other`. The object can still change through `this`.'''],
+]
+
+[[type]]
+id = "guard-line"
+after = "Copy assignment: clear, then copy"
+ask = '''Complete the self-assignment guard inside `Tree& operator=(const Tree& other)`.'''
+code = '''
+struct Tree {
+  int size = 3;
+  Tree& operator=(const Tree& other) {
+    if (____) {
+      return *this;
+    }
+    size = other.size;
+    std::cout << "copied";
+    return *this;
+  }
+};
+
+int main() {
+  Tree t;
+  Tree& same = t;
+  t = same;
+  std::cout << "done";
+}
+'''
+verify = "fill"
+prints = "done"
+answers = ["this == &other", "&other == this"]
+why = '''`this` is a pointer, so compare it with the address of `other`. It asks whether both are the same object, not whether they hold equal values.'''
+
+[[mcq]]
+id = "which-member"
+after = "Putting it together and testing it"
+ask = '''What does this print?'''
+code = '''
+struct Tree {
+  Tree() = default;
+  Tree(const Tree&) { std::cout << "C "; }
+  Tree& operator=(const Tree&) {
+    std::cout << "A ";
+    return *this;
+  }
+};
+
+int main() {
+  Tree x;
+  Tree y = x;
+  Tree z;
+  z = x;
+}
+'''
+verify = "output"
+right = ['''`C A`''', '''`Tree y = x;` creates `y`, so it uses the copy constructor despite the `=`. `z` already exists, so `z = x;` is assignment.''']
+wrong = [
+  ['''`A A`''', '''The `=` in a declaration does not call `operator=`. There is no old object to assign to.'''],
+  ['''`C C`''', '''`z` was built by the default constructor first. Giving it a new value later is assignment.'''],
+  ['''`A C`''', '''The order is swapped: the initialization comes first and it constructs.'''],
+]
+
+[[mcq]]
+id = "by-value"
+after = "Putting it together and testing it"
+ask = '''A tree class has a destructor but relies on the generated copy. `void Show(Tree t)` is called as `Show(a);`. What happens?'''
+right = ['''`a`'s nodes are freed when `Show` returns''', '''The parameter is a shallow copy, and its destructor runs at the end of the call. `a` is left pointing at freed nodes.''']
+wrong = [
+  ['''Only the copy's own nodes are freed''', '''The copy has no nodes of its own. Its `root_` holds the same address as `a`'s.'''],
+  ['''Nothing, since `Show` only reads the tree''', '''The damage comes from destroying the parameter, whatever the body does.'''],
+  ['''The call fails to compile without a copy''', '''The compiler generates a copy constructor, so it builds without complaint.'''],
+]
+
+[[code]]
+id = "copy-with-parents"
+after = "When nodes have a parent pointer"
+title = "Copy, with parent links"
+kind = "function"
+prompt = '''
+Write `CopyTree`. It returns a deep copy of the subtree at `node`, and every copied node's `parent` must point into the **new** tree. `parent` is what the returned root's `parent` should be.
+'''
+given = '''
+struct Node {
+  int value;
+  Node* left = nullptr;
+  Node* right = nullptr;
+  Node* parent = nullptr;
+};
+
+void Free(Node* node) {
+  if (node != nullptr) {
+    Free(node->left);
+    Free(node->right);
+    delete node;
+  }
+}
+
+Node* Make(int value, Node* left, Node* right) {
+  Node* n = new Node{value, left, right};
+  if (left != nullptr) {
+    left->parent = n;
+  }
+  if (right != nullptr) {
+    right->parent = n;
+  }
+  return n;
+}
+
+void Show(const Node* node) {
+  if (node != nullptr) {
+    std::cout << node->value;
+    if (node->parent != nullptr) {
+      std::cout << "^" << node->parent->value;
+    }
+    std::cout << " ";
+    Show(node->left);
+    Show(node->right);
+  }
+}
+'''
+starter = '''
+Node* CopyTree(const Node* node, Node* parent) {
+  // your code here
+  return nullptr;
+}
+'''
+solution = '''
+Node* CopyTree(const Node* node, Node* parent) {
+  if (node == nullptr) {
+    return nullptr;
+  }
+  Node* copy = new Node{node->value};
+  copy->parent = parent;
+  copy->left = CopyTree(node->left, copy);
+  copy->right = CopyTree(node->right, copy);
+  return copy;
+}
+'''
+hint = '''Create the new node before recursing, because its children need its address as their parent.'''
+takeaway = '''Copy in preorder: the new parent has to exist before its children can point to it.'''
+leaks = true
+[[code.tests]]
+run = '''Node* a = Make(5, Make(3, Make(1, nullptr, nullptr), nullptr), Make(8, nullptr, nullptr));
+Node* b = CopyTree(a, nullptr);
+Free(a);  // the copy must survive this
+Show(b);
+Free(b);'''
+expect = "5 3^5 1^3 8^5"
+[[code.tests]]
+run = '''Node* a = Make(2, nullptr, Make(4, nullptr, nullptr));
+Node* b = CopyTree(a, nullptr);
+Free(a);
+Show(b);
+Free(b);'''
+expect = "2 4^2"
+[[code.tests]]
+run = '''Show(CopyTree(nullptr, nullptr));
+std::cout << "empty";'''
+expect = "empty"
+
+[[code]]
+id = "top-levels"
+after = "Copying a subtree in preorder"
+title = "Copy only the top"
+kind = "function"
+prompt = '''
+Return a deep copy of just the top `levels` levels of the tree. With `levels` equal to 1 that is the root alone, and with 0 it is an empty tree.
+'''
+given = '''
+struct Node {
+  int value;
+  Node* left = nullptr;
+  Node* right = nullptr;
+};
+
+void Free(Node* node) {
+  if (node != nullptr) {
+    Free(node->left);
+    Free(node->right);
+    delete node;
+  }
+}
+
+void Show(const Node* node) {
+  if (node != nullptr) {
+    std::cout << node->value << " ";
+    Show(node->left);
+    Show(node->right);
+  }
+}
+
+Node* Sample() {
+  Node* low = new Node{1};
+  Node* three = new Node{3, low};
+  Node* nine = new Node{9};
+  return new Node{5, three, nine};
+}
+'''
+starter = '''
+Node* CopyTop(const Node* node, int levels) {
+  // your code here
+  return nullptr;
+}
+'''
+solution = '''
+Node* CopyTop(const Node* node, int levels) {
+  if (node == nullptr || levels == 0) {
+    return nullptr;
+  }
+  Node* copy = new Node{node->value};
+  copy->left = CopyTop(node->left, levels - 1);
+  copy->right = CopyTop(node->right, levels - 1);
+  return copy;
+}
+'''
+hint = '''It is the ordinary tree copy with one more reason to stop. Each step down uses up one level.'''
+takeaway = '''A recursive copy can carry extra information down, and can stop early by returning `nullptr`.'''
+leaks = true
+[[code.tests]]
+run = '''Node* a = Sample();
+Node* b = CopyTop(a, 2);
+Free(a);
+Show(b);
+Free(b);'''
+expect = "5 3 9"
+[[code.tests]]
+run = '''Node* a = Sample();
+Node* b = CopyTop(a, 10);
+Free(a);
+Show(b);
+Free(b);'''
+expect = "5 3 1 9"
+[[code.tests]]
+run = '''Node* a = Sample();
+Node* b = CopyTop(a, 0);
+std::cout << (b == nullptr ? "empty" : "not empty");
+Free(a);
+Free(b);'''
+expect = "empty"
+
+[[mcq]]
+id = "r-live-count"
+recall = true
+ask = '''`Tree` follows the rule of three correctly. `a` holds 4 nodes and `c` holds 2. After `Tree b(a); c = b;`, how many nodes are alive?'''
+right = ['''12''', '''Each tree ends with its own 4 nodes. The 2 old nodes of `c` are freed by the assignment before the copy.''']
+wrong = [
+  ['''14''', '''This keeps `c`'s old 2 nodes alive. Copy assignment clears them first.'''],
+  ['''4''', '''This would mean the three trees share nodes, which is a shallow copy.'''],
+  ['''8''', '''`b` and `c` are both separate deep copies, so there are three sets of 4.'''],
+]
+
+[[mcq]]
+id = "r-inorder-copy"
+recall = true
+ask = '''Someone copies a BST by inserting the source's **inorder** listing into an empty tree. What is the result?'''
+right = ['''Same values, but arranged as one chain''', '''Inorder is sorted, so every insert goes right. A preorder copy keeps the shape, because each node is made before its children.''']
+wrong = [
+  ['''An exact copy with the same shape''', '''Shape depends on insertion order. Sorted order loses all the branching.'''],
+  ['''A mirror image of the source tree''', '''Larger values still go right. Nothing is flipped.'''],
+  ['''A tree that shares the source's nodes''', '''`Insert` allocates a new node for every value, so nothing is shared.'''],
+]
+
+[[mcq]]
+id = "r-build-first"
+recall = true
+ask = '''This version has no self-assignment guard. What happens on self-assignment?'''
+code = '''
+Tree& operator=(const Tree& other) {
+  Node* fresh = CopyTree(other.root_);
+  Clear(root_);
+  root_ = fresh;
+  return *this;
+}
+'''
+lang = "text"
+right = ['''It works: the copy exists before the clear''', '''The source is read while it is still alive. The old nodes are then freed and replaced by the copy, at the cost of some extra work.''']
+wrong = [
+  ['''It reads freed nodes while copying them''', '''`CopyTree` runs before `Clear`, so nothing has been freed when it reads.'''],
+  ['''It leaves `root_` pointing at freed nodes''', '''`root_` is reassigned to `fresh`, which was never cleared.'''],
+  ['''It leaks the copy that was just made''', '''`root_` takes ownership of `fresh`, so the destructor will free it.'''],
+]
+
+[[mcq]]
+id = "r-chain-return"
+recall = true
+ask = '''`operator=` is declared to return `void`. Which statement stops compiling?'''
+code = '''
+struct Tree {
+  void operator=(const Tree&) {}
+};
+
+int main() {
+  Tree a, b, c;
+  a = b;
+  b = c;
+  a = b = c;
+  Tree d = a;
+}
+'''
+verify = "error"
+error_line = 9
+right = ['''`a = b = c;`''', '''It means `a = (b = c)`. The inner assignment produces nothing, so there is no `Tree` to assign to `a`. Returning `*this` fixes it.''']
+wrong = [
+  ['''`a = b;`''', '''A single assignment does not use the return value.'''],
+  ['''`b = c;`''', '''This is the same kind of single assignment, and `void` is fine for it.'''],
+  ['''`Tree d = a;`''', '''This uses the copy constructor, which is separate from `operator=`.'''],
+]

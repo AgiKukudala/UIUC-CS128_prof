@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>An implicit contract with the free store manager · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="41">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#a-contract-nobody-checks" data-marks=""><span>A contract nobody checks</span></a></li><li><a href="#clause-1-return-what-you-borrow" data-marks="q:41.lost-blocks c:41.best-so-far-leak"><span>Clause 1: return what you borrow</span></a></li><li><a href="#clause-2-stop-using-what-you-returned" data-marks="q:41.alias-null-check"><span>Clause 2: stop using what you returned</span></a></li><li><a href="#passing-a-pointer-by-reference" data-marks="q:41.copy-and-ref q:41.ref-to-pointer c:41.clear-array"><span>Passing a pointer by reference</span></a></li><li><a href="#clause-3-return-only-what-you-borrowed" data-marks="q:41.legal-release q:41.which-line-doubles"><span>Clause 3: return only what you borrowed</span></a></li><li><a href="#which-clause" data-marks="q:41.two-clauses"><span>Which clause?</span></a></li><li><a href="#one-owner-per-block" data-marks="q:41.moved-ownership q:41.borrower-deletes"><span>One owner per block</span></a></li><li><a href="#cleaning-up-on-every-path" data-marks="q:41.which-return-leaks q:41.rethrow"><span>Cleaning up on every path</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:41.r-read-after-free q:41.r-same-block-twice q:41.r-struct-scope q:41.r-check-first"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="41-1"><span>Curved Total Without the Leak</span></a></li><li><a href="#problem-2" data-pmark="41-2"><span>The Hand-Off Slot</span></a></li><li><a href="#problem-3" data-pmark="41-3"><span>Release Shared Handles</span></a></li><li><a href="#problem-4" data-pmark="41-4"><span>Parse Without Leaking</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 8, lesson 42 of 76</p>
+      <h1>An implicit contract with the free store manager</h1>
+      <p class="lede">Memory from new is on loan under three rules: give back every block, stop using a block once it is returned, and return only blocks you borrowed. Each broken rule has a name and a symptom.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="a-contract-nobody-checks">A contract nobody checks</h2>
+<p>Stack memory takes care of itself: a variable is created when its scope begins and destroyed when it ends, and you never have to think about it. Free-store memory does not. When you write <code>new</code>, you borrow a <strong>block</strong> of memory from the <strong>free store manager</strong>, the part of the runtime that tracks which blocks are handed out and which are available. The block stays on loan until you hand it back with <code>delete</code> or <code>delete[]</code>.</p>
+<p>Using the free store correctly means keeping three promises to that manager. Together they are an <strong>implicit contract</strong>: implicit because the compiler never checks it, and because breaking it usually causes no error at the line where you break it. The damage shows up later, somewhere else, or not at all on the day you test.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Clause</th>
+<th>The rule</th>
+<th>Breaking it gives you</th>
+<th>Typical symptom</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Return every block you borrow</td>
+<td>A <strong>memory leak</strong></td>
+<td>Memory use grows until the program slows down or dies</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Stop using a block once you have returned it</td>
+<td>A <strong>dangling pointer</strong></td>
+<td>Garbage values, or a program that works until it suddenly does not</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Return only blocks you borrowed, and only once</td>
+<td>A <strong>runtime error</strong></td>
+<td>A crash inside <code>delete</code>, or a silently corrupted free store</td>
+</tr>
+</tbody>
+</table></div>
+<p>The rest of the lesson takes the clauses in turn, then shows the habits that keep a program inside the contract.</p>
+<h2 id="clause-1-return-what-you-borrow">Clause 1: return what you borrow</h2>
+<p>A <strong>memory leak</strong> is a block that was never returned, so it stays allocated for the rest of the program with no way to release it. The most common cause is losing the last pointer to a block. A pointer is an ordinary variable. It disappears when its scope ends and it is overwritten when you assign to it, and in neither case does the block it pointed to go anywhere.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">Forgot</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">1</span><span class="p">};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span><span class="w">   </span><span class="c1">// p is destroyed here, the int is not: the block is leaked</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">1</span><span class="p">};</span>
+<span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">2</span><span class="p">};</span><span class="w">   </span><span class="c1">// the only pointer to the first int was just overwritten</span>
+<span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span><span class="w">         </span><span class="c1">// releases the second int; the first can never be released</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  after   p = new int{1};            after   p = new int{2};
+
+   p [•]-----&gt; [ 1 ]                  p [•]-----&gt; [ 2 ]          [ 1 ]  &lt;- nothing points here,
+                                                                          so nobody can delete it</code></pre></div>
+<p>Leaks compound inside loops, because every iteration borrows a new block and returns none:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">temp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="n">i</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">i</span><span class="p">};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">temp</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span><span class="w">   </span><span class="c1">// three blocks borrowed, none returned</span></code></pre></div>
+<p>The fix is to return the block before the pointer forgets it:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">temp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="n">i</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">i</span><span class="p">};</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">temp</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">delete</span><span class="w"> </span><span class="n">temp</span><span class="p">;</span><span class="w">             </span><span class="c1">// give the block back before the next iteration</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">1</span><span class="p">};</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span><span class="w">                  </span><span class="c1">// release the old block first ...</span>
+<span class="w">  </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">2</span><span class="p">};</span><span class="w">            </span><span class="c1">// ... and only then let p point somewhere new</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>1
+4
+9
+2</pre></div>
+<p>A leak does not change what your program prints, which is what makes it easy to miss. When a program ends, the operating system takes back all of its memory, so a short program that leaks looks fine. A program that runs for hours, or loops a million times, does not get that mercy.</p>
+<section class="deck" data-deck="41.lost-blocks" aria-label="Check yourself"></section><section class="exercise" id="ex-best-so-far-leak" data-exercise="41.best-so-far-leak" aria-label="Exercise"></section>
+<h2 id="clause-2-stop-using-what-you-returned">Clause 2: stop using what you returned</h2>
+<p><code>delete p;</code> returns the block, but it does not change <code>p</code>. The pointer still holds the old address, and that address now belongs to the free store manager, which may give it to the next <code>new</code>. A pointer in this state is <strong>dangling</strong>, and using it is a <strong>use after free</strong>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">5</span><span class="p">};</span>
+<span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">   </span><span class="c1">// undefined behavior: the block was returned</span>
+<span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">9</span><span class="p">;</span><span class="w">                    </span><span class="c1">// worse: this may overwrite whatever now lives there</span></code></pre></div>
+<p>The result is undefined. The program may print 5 because nothing has reused that memory yet, print something else, or crash. The "prints 5" outcome is the dangerous one, because it makes the bug look like it is not there until the code changes and the memory is reused.</p>
+<p>Setting the pointer to <code>nullptr</code> right after you delete it is a good habit. Dereferencing a null pointer crashes immediately, in the place where the mistake is, instead of reading stale memory quietly. And a null pointer can be tested, so code can ask whether a block exists. But the habit has a limit: it fixes only the pointer you wrote it for.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">owner</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">10</span><span class="p">};</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">alias</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">owner</span><span class="p">;</span><span class="w">            </span><span class="c1">// two pointers, one block</span>
+<span class="k">delete</span><span class="w"> </span><span class="n">owner</span><span class="p">;</span>
+<span class="n">owner</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span><span class="w">               </span><span class="c1">// owner is now safe ...</span>
+<span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">alias</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">   </span><span class="c1">// ... but alias still holds the old address: dangling</span></code></pre></div>
+<p>Other pointers to the same block, including copies handed to other functions or stored in other structs, know nothing about the delete. Keeping track of which pointers refer to a block is your job.</p>
+<p>The same clause covers the stack lessons' dangling pointers (the address of a local variable that outlived its frame) and the pointer into a replaced array from the last lesson. Wherever the memory came from, a pointer to something that no longer exists is a dangling pointer.</p>
+<section class="deck" data-deck="41.alias-null-check" aria-label="Check yourself"></section>
+<h2 id="passing-a-pointer-by-reference">Passing a pointer by reference</h2>
+<p>A function that frees a block should also null the caller's pointer, or the caller is left holding a dangling one. That needs a reference to the pointer, not a copy of it. Compare:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">ReleaseByCopy</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="w">  </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span><span class="w">      </span><span class="c1">// changes only the function's own copy of the address</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">ReleaseByReference</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">p</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="w">  </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span><span class="w">      </span><span class="c1">// p is the caller's pointer itself</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">1</span><span class="p">};</span>
+<span class="w">  </span><span class="n">ReleaseByReference</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a is null: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">"yes"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"no"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">2</span><span class="p">};</span>
+<span class="w">  </span><span class="n">ReleaseByCopy</span><span class="p">(</span><span class="n">b</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"b is null: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">b</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">"yes"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"no"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span><span class="w">      </span><span class="c1">// b dangles; we repair it by hand and never follow it</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>a is null: yes
+b is null: no</pre></div>
+<p>Read the parameter type <code>int*&amp; p</code> from right to left: <code>p</code> is a <strong>reference to a pointer to an <code>int</code></strong>. A reference is another name for an existing object, and here the existing object is a pointer. So inside <code>ReleaseByReference</code>, <code>p</code> and the caller's <code>a</code> are two names for the same pointer variable, and assigning to <code>p</code> assigns to <code>a</code>. In <code>ReleaseByCopy</code>, <code>p</code> is a separate pointer that merely holds the same address, so <code>delete p</code> returns the block but nulling <code>p</code> does not reach <code>b</code>. Looking at <code>b</code>'s value as the program does is tolerated, but following it is not.</p>
+<p>Use <code>int*&amp;</code> whenever a function must change which block a caller's pointer refers to: freeing and nulling it, or pointing it at a new block.</p>
+<section class="deck" data-deck="41.copy-and-ref 41.ref-to-pointer" aria-label="Check yourself"></section><section class="exercise" id="ex-clear-array" data-exercise="41.clear-array" aria-label="Exercise"></section>
+<h2 id="clause-3-return-only-what-you-borrowed">Clause 3: return only what you borrowed</h2>
+<p>The free store manager keeps a ledger of the blocks it has lent out. <code>delete</code> asks it to cross a block off that ledger, and the manager trusts that you only ask for blocks it lent to you, once each. These all break that trust:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">1</span><span class="p">};</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">q</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="k">delete</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="k">delete</span><span class="w"> </span><span class="n">q</span><span class="p">;</span><span class="w">                     </span><span class="c1">// double delete: the block was already returned</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="k">delete</span><span class="w"> </span><span class="o">&amp;</span><span class="n">x</span><span class="p">;</span><span class="w">                    </span><span class="c1">// x lives on the stack, not on loan from the free store</span>
+
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">arr</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="mi">4</span><span class="p">]{};</span>
+<span class="k">delete</span><span class="w"> </span><span class="p">(</span><span class="n">arr</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span><span class="w">             </span><span class="c1">// an address inside a block is not the block's address</span>
+<span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">arr</span><span class="p">;</span></code></pre></div>
+<p>Passing the wrong form, such as <code>delete</code> for a <code>new[]</code> block or <code>free</code> for a <code>new</code> block, belongs to this clause too. In each case you hand the manager an address it did not lend, or lent and already took back. The result is undefined behavior. The usual outcomes are an immediate crash with a message from the allocator such as "pointer being freed was not allocated," or silent damage to the ledger that crashes a later, unrelated <code>new</code> or <code>delete</code>.</p>
+<p><code>delete nullptr;</code> is the one safe repeat, because it asks for nothing. So nulling a pointer after you delete it turns an accidental second <code>delete p;</code> into a no-op, for that pointer. It does not help with a second pointer that holds the same address, as in the <code>p</code>/<code>q</code> example.</p>
+<section class="deck" data-deck="41.legal-release 41.which-line-doubles" aria-label="Check yourself"></section>
+<h2 id="which-clause">Which clause?</h2>
+<p>The three clauses each have a signature. Here is one snippet per clause:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// A</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">Reset</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">slot</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">slot</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">0</span><span class="p">};</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">counter</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">7</span><span class="p">};</span>
+<span class="w">  </span><span class="n">Reset</span><span class="p">(</span><span class="n">counter</span><span class="p">);</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">counter</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// B</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">4</span><span class="p">};</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">second</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">first</span><span class="p">;</span>
+<span class="k">delete</span><span class="w"> </span><span class="n">first</span><span class="p">;</span>
+<span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">second</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="c1">// C</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">4</span><span class="p">};</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">second</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">first</span><span class="p">;</span>
+<span class="k">delete</span><span class="w"> </span><span class="n">first</span><span class="p">;</span>
+<span class="k">delete</span><span class="w"> </span><span class="n">second</span><span class="p">;</span></code></pre></div>
+<p><strong>A is Clause 1.</strong> <code>Reset</code> overwrites <code>counter</code> with a new block while the 7 is still allocated, and the only pointer to it is gone. The final <code>delete</code> returns the new block and leaves the old one leaked. <strong>B is Clause 2.</strong> Nulling <code>first</code> does nothing for <code>second</code>, which still holds the address of a returned block and is then dereferenced. <strong>C is Clause 3.</strong> Two names, one block, two <code>delete</code>s.</p>
+<section class="deck" data-deck="41.two-clauses" aria-label="Check yourself"></section>
+<h2 id="one-owner-per-block">One owner per block</h2>
+<p>The way to keep the three promises is to decide, for every block, which pointer is its <strong>owner</strong>: the one pointer, in one place in the code, responsible for the single <code>delete</code>. Every other pointer to the block is a borrower. A borrower may read and write the block while it exists, but it never deletes it, and it must not be used after the owner has deleted.</p>
+<p>A few conventions make ownership visible:</p>
+<ul>
+<li>A function that returns the result of <code>new</code> gives ownership to its caller. Say so in a comment: <code>// caller must delete the result</code>.</li>
+<li>A function that receives a pointer only to read or modify the object does not own it and never calls <code>delete</code> on it.</li>
+<li>When ownership has to move, move it explicitly and null the old owner, so that no two pointers both think they are responsible.</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="c1">// Moves ownership of the block from `from` to the caller. `from` ends up null.</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">Take</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">from</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">block</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">from</span><span class="p">;</span>
+<span class="w">  </span><span class="n">from</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">block</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="c1">// Releases whatever a and b own, exactly once per block. Returns how many</span>
+<span class="c1">// blocks were released. Both pointers end up null.</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">ReleaseTwo</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">released</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">          </span><span class="c1">// aliases (or both null): count the block only once</span>
+<span class="w">    </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">    </span><span class="n">released</span><span class="o">++</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">b</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">    </span><span class="n">released</span><span class="o">++</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">released</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">shelf</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">99</span><span class="p">};</span><span class="w">   </span><span class="c1">// shelf owns the block</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">mine</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Take</span><span class="p">(</span><span class="n">shelf</span><span class="p">);</span><span class="w">    </span><span class="c1">// now mine owns it, and shelf owns nothing</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"shelf is null: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">shelf</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nb">nullptr</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">"yes"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"no"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"mine = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">mine</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">twin</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">mine</span><span class="p">;</span><span class="w">           </span><span class="c1">// a second pointer to the same block</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"released "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">ReleaseTwo</span><span class="p">(</span><span class="n">mine</span><span class="p">,</span><span class="w"> </span><span class="n">twin</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">1</span><span class="p">};</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">{</span><span class="mi">2</span><span class="p">};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"released "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">ReleaseTwo</span><span class="p">(</span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="n">y</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>shelf is null: yes
+mine = 99
+released 1
+released 2</pre></div>
+<p>After <code>Take</code>, exactly one pointer owns the block, which is the property that makes a single <code>delete</code> possible. <code>ReleaseTwo</code> must handle the case where its two arguments are aliases of one block. It checks <code>a == b</code> before deleting anything, because after the first <code>delete</code>, comparing the pointers would involve a dangling one.</p>
+<section class="deck" data-deck="41.moved-ownership 41.borrower-deletes" aria-label="Check yourself"></section>
+<h2 id="cleaning-up-on-every-path">Cleaning up on every path</h2>
+<p>A function that borrows a block has to return it on every way out: every <code>return</code>, and every exception that can pass through. Code that frees the block only at the bottom leaks as soon as there is a way out above that line.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">Average</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">   </span><span class="c1">// assumes count &gt; 0</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">scratch</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">];</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span><span class="w">                  </span><span class="c1">// early return: scratch is leaked</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">scratch</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">scratch</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">scratch</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>There are two straightforward remedies. The first is to do every check <strong>before</strong> you borrow, so that the early exits happen while there is nothing to return. The second is to <code>delete[]</code> before each <code>return</code>. Exceptions need a third tool, because a throw can leave the function from any line that calls something that might throw. You catch whatever is thrown, return the block, and pass the exception on:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdexcept&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CheckedDouble</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="p">(</span><span class="s">"negative value"</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">SumDoubled</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">values</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">scratch</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">];</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">scratch</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">CheckedDouble</span><span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span><span class="w">   </span><span class="c1">// may throw</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(...)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">scratch</span><span class="p">;</span><span class="w">   </span><span class="c1">// return the block before the exception leaves the function</span>
+<span class="w">    </span><span class="k">throw</span><span class="p">;</span><span class="w">              </span><span class="c1">// then let the same exception continue upward</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">scratch</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">scratch</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">good</span><span class="p">[]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">};</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">bad</span><span class="p">[]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">-1</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">SumDoubled</span><span class="p">(</span><span class="n">good</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">SumDoubled</span><span class="p">(</span><span class="n">bad</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">invalid_argument</span><span class="o">&amp;</span><span class="w"> </span><span class="n">e</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"caught: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>12
+caught: negative value</pre></div>
+<p><code>catch (...)</code> catches an exception of any type, and a bare <code>throw;</code> inside it re-throws that same exception unchanged, so the caller still sees <code>std::invalid_argument</code>. The <code>delete[]</code> in the handler runs on the way out, so the failing call leaves nothing behind.</p>
+<p>Writing this by hand in every function is tedious and easy to get wrong, and the language has a better answer: classes that return their own memory automatically (RAII), which come a few lessons from now, together with tools such as AddressSanitizer and Valgrind that find leaks and bad frees for you. Until then, keeping the contract is a matter of discipline.</p>
+<section class="deck" data-deck="41.which-return-leaks 41.rethrow" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Every <code>new</code> or <code>new[]</code> borrows a block from the free store manager. The three clauses of the implicit contract are: return every block, stop using a block after you return it, and return only blocks you borrowed, once.</li>
+<li><strong>Clause 1, leak.</strong> A block with no <code>delete</code> is leaked, and so is a block whose last pointer was overwritten or went out of scope. Delete before you reassign, before each <code>return</code>, and before an exception escapes.</li>
+<li><strong>Clause 2, dangling pointer.</strong> <code>delete p;</code> does not change <code>p</code>. Using a pointer after its block is returned is undefined behavior. Set <code>p = nullptr;</code> after deleting, knowing that other pointers to the same block still dangle.</li>
+<li><strong>Clause 3, runtime error.</strong> Do not delete the same block twice, delete a non-<code>new</code> object, delete an address inside a block, or mix <code>delete</code>, <code>delete[]</code>, and <code>free</code>. Deleting <code>nullptr</code> is harmless.</li>
+<li><code>int*&amp; p</code> is a reference to a pointer. Use it when a function must change the caller's pointer, such as freeing a block and nulling it.</li>
+<li>Give every block one owner. Borrowers never delete. Move ownership explicitly and null the old owner. When two pointers might name the same block, compare them before you delete.</li>
+<li>Check conditions before you allocate where you can, and use <code>catch (...)</code> with <code>delete[]</code> and <code>throw;</code> when a call after the allocation might throw.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="41.r-read-after-free 41.r-same-block-twice 41.r-struct-scope 41.r-check-first"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="41-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Curved Total Without the Leak</h3>
+    <label class="solved"><input type="checkbox" data-solved="41-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A gradebook function adds 5 bonus points to every score and returns the class total. It works on a scratch copy stored on the free store so the original scores are left alone, and it rejects bad data: a score below 0 or above 100 makes the whole call return <code>-1</code>.</p>
+<p>Here is a first version. It computes the right totals, but it leaks memory on the rejection path:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">CurvedTotal</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">scores</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">curved</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">100</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span><span class="w">                  </span><span class="c1">// leaves curved allocated</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">curved</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">curved</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">curved</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Write a version with the same behavior that returns every block it borrows on every path:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">CurvedTotal</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">scores</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">);</span></code></pre></div></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>scores</code>: a pointer to the first of <code>count</code> scores.</li>
+<li><code>count</code>: the number of scores.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns the sum of <code>scores[i] + 5</code> over all <code>i</code>, or <code>-1</code> if any score is outside <code>[0, 100]</code>. The examples print the returned value.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int scores[] = {70, 85, 90};
+std::cout &lt;&lt; CurvedTotal(scores, 3) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>260</pre></div></div></div><div class="why"><p>Each score gains 5, giving 75, 90, and 95, which sum to 260.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int scores[] = {60, 80, 101};
+std::cout &lt;&lt; CurvedTotal(scores, 3) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>-1</pre></div></div></div><div class="why"><p>The last score is above 100, so the call is rejected after two scratch values have already been written. The function returns <code>-1</code>, and nothing may remain allocated.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= count &lt;= 1,000</code></li>
+<li><code>-1,000 &lt;= scores[i] &lt;= 1,000</code></li>
+<li>The scores array must not be modified.</li>
+<li>Every path out of the function must leave no block allocated.</li>
+</ul></div>
+  <div class="vs" data-vs="41-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>There are two fixes, and either is fine. You can <code>delete[]</code> the scratch array just before the early <code>return -1</code>, or you can check all the scores for validity in a first loop, before you allocate anything, so there is nothing to give back when you reject.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">CurvedTotal</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">scores</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">100</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">curved</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">count</span><span class="p">];</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">curved</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">curved</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">curved</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>This version validates every score first, so the early return happens before anything is borrowed and there is nothing to leak. After validation there is a single exit, and it is preceded by <code>delete[]</code>. The other valid fix is to keep the original loop structure and add <code>delete[] curved;</code> immediately before <code>return -1;</code>; the leak checker would accept either.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="41-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>The Hand-Off Slot</h3>
+    <label class="solved"><input type="checkbox" data-solved="41-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A chat server passes one pending message at a time between two parts of the program through a <strong>slot</strong>. The slot is just a pointer variable owned by the caller. Whoever puts a message in the slot hands over ownership of the free-store <code>int</code> that holds it, and whoever takes the message out becomes its owner.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">Give</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">slot</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">item</span><span class="p">);</span>
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">Take</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">slot</span><span class="p">);</span></code></pre></div>
+<p><code>Give</code> makes <code>slot</code> own <code>item</code>:</p>
+<ul>
+<li>If <code>slot</code> already holds a different block, that block is released first, because the slot is about to forget it.</li>
+<li>If <code>item</code> is the very block the slot already holds, nothing happens. The block must not be released.</li>
+<li><code>item</code> may be <code>nullptr</code>; then the slot ends up empty (after releasing anything it held).</li>
+</ul>
+<p><code>Take</code> hands the slot's block to the caller and leaves the slot empty (<code>nullptr</code>). It returns <code>nullptr</code> if the slot was already empty. It never releases anything: the returned block belongs to the caller.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>slot</code>: the caller's pointer. It is <code>nullptr</code> (empty) or points to a block created with <code>new int</code>.</li>
+<li><code>item</code>: <code>nullptr</code> or a block created with <code>new int</code> that no other owner is responsible for (except in the case where it is the block already in the slot).</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>Give</code> returns nothing and <code>Take</code> returns the block that was in the slot. The examples print values through the returned pointer and whether the slot is empty.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* slot = nullptr;
+Give(slot, new int{10});
+Give(slot, new int{20});
+int* taken = Take(slot);
+std::cout &lt;&lt; &quot;taken &quot; &lt;&lt; *taken &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;slot empty: &quot; &lt;&lt; (slot == nullptr ? &quot;yes&quot; : &quot;no&quot;) &lt;&lt; &quot;\n&quot;;
+delete taken;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>taken 20
+slot empty: yes</pre></div></div></div><div class="why"><p>The second <code>Give</code> replaces the 10 with the 20, so the 10's block must be released (otherwise it leaks). <code>Take</code> returns the 20 and leaves the slot empty; the caller deletes it.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* slot = nullptr;
+Give(slot, new int{5});
+int* same = slot;
+Give(slot, same);
+std::cout &lt;&lt; &quot;slot holds &quot; &lt;&lt; *slot &lt;&lt; &quot;\n&quot;;
+int* first = Take(slot);
+int* second = Take(slot);
+std::cout &lt;&lt; &quot;first &quot; &lt;&lt; *first &lt;&lt; &quot;, second is null: &quot; &lt;&lt; (second == nullptr ? &quot;yes&quot; : &quot;no&quot;) &lt;&lt; &quot;\n&quot;;
+delete first;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>slot holds 5
+first 5, second is null: yes</pre></div></div></div><div class="why"><p><code>Give(slot, same)</code> gives the slot the block it already owns. A version that always releases the old block before storing the new one would release the only copy of the 5 and then store a dangling pointer. The first <code>Take</code> returns the block, and the second finds the slot empty and returns <code>nullptr</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Allocate nothing inside either function; both only move or release blocks that already exist.</li>
+<li>Release a block with <code>delete</code>, never <code>delete[]</code>; every block is a single <code>int</code>.</li>
+<li>After <code>Take</code>, the slot must be <code>nullptr</code>.</li>
+<li>The driver releases every block that is still owned at the end, so a leaked or double-released block makes the run fail.</li>
+</ul></div>
+  <div class="vs" data-vs="41-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>In <code>Give</code>, compare <code>slot</code> and <code>item</code> before you delete anything. Deleting <code>nullptr</code> is harmless, so the empty slot needs no special case. In <code>Take</code>, copy the pointer into a local variable before you overwrite the slot, then return the local.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">Give</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">slot</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">item</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">slot</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">item</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="w"> </span><span class="n">slot</span><span class="p">;</span>
+<span class="w">  </span><span class="n">slot</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">item</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">Take</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">slot</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">block</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">slot</span><span class="p">;</span>
+<span class="w">  </span><span class="n">slot</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">block</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The parameter <code>int*&amp; slot</code> is a reference to the caller's pointer, so both functions change the caller's variable rather than a copy. <code>Give</code> returns early when the slot already holds <code>item</code>, which prevents releasing a block and then storing the address of the released block. In every other case the old block is no longer reachable once <code>slot</code> is overwritten, so it is released first. <code>Take</code> moves ownership: after it, exactly one pointer, the returned one, refers to the block.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="41-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Release Shared Handles</h3>
+    <label class="solved"><input type="checkbox" data-solved="41-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A drawing program keeps three <strong>handles</strong> to shapes. Each handle is an <code>int*</code> pointing to a free-store block that holds a shape id. Handles are cheap to copy, so two or three of them may point to the <strong>same</strong> block, and any of them may be <code>nullptr</code>.</p>
+<p>Write a function that releases everything the three handles refer to, exactly once per block, and leaves all three handles null:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">ReleaseHandles</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">c</span><span class="p">);</span></code></pre></div>
+<p>It returns the number of distinct blocks it released. Handles that hold <code>nullptr</code> do not count. Two handles that hold the same address refer to one block, and that block must be released only once.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>a</code>, <code>b</code>, <code>c</code>: the caller's three pointers. Each is <code>nullptr</code> or the address of a block created with <code>new int</code>. Different pointers either hold the same address or point to different blocks; none points anywhere else.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns the number of blocks released (0 to 3). After the call <code>a</code>, <code>b</code>, and <code>c</code> are all <code>nullptr</code>. The examples print the count and whether all three handles are null.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* a = new int{1};
+int* b = new int{2};
+int* c = a;
+int released = ReleaseHandles(a, b, c);
+std::cout &lt;&lt; &quot;released &quot; &lt;&lt; released &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;all null: &quot; &lt;&lt; ((a == nullptr &amp;&amp; b == nullptr &amp;&amp; c == nullptr) ? &quot;yes&quot; : &quot;no&quot;) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>released 2
+all null: yes</pre></div></div></div><div class="why"><p><code>a</code> and <code>c</code> hold the same address, so there are two distinct blocks: the one shared by <code>a</code> and <code>c</code>, and the one <code>b</code> points to. The first is released once, not twice.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int* a = new int{7};
+int* b = nullptr;
+int* c = a;
+std::cout &lt;&lt; &quot;released &quot; &lt;&lt; ReleaseHandles(a, b, c) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;all null: &quot; &lt;&lt; ((a == nullptr &amp;&amp; b == nullptr &amp;&amp; c == nullptr) ? &quot;yes&quot; : &quot;no&quot;) &lt;&lt; &quot;\n&quot;;
+
+int* x = nullptr;
+int* y = nullptr;
+int* z = nullptr;
+std::cout &lt;&lt; &quot;released &quot; &lt;&lt; ReleaseHandles(x, y, z) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>released 1
+all null: yes
+released 0</pre></div></div></div><div class="why"><p>The two aliases <code>a</code> and <code>c</code> are separated by a null handle, so a check that only compares neighbors would miss them. With three null handles there is nothing to release and the count is 0.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>Release blocks with <code>delete</code>; every block is a single <code>int</code>.</li>
+<li>Every comparison between handles must happen before the first block is released.</li>
+<li>Never release the same block twice, and never leave a handle non-null.</li>
+<li>Do not allocate anything.</li>
+</ul></div>
+  <div class="vs" data-vs="41-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Work out which handles are duplicates before you delete anything. For example, copy each distinct non-null address into a local variable (leaving <code>nullptr</code> in the local for a handle that repeats an earlier one), then set all three handles to <code>nullptr</code>, then delete the locals and count the non-null ones.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">ReleaseHandles</span><span class="p">(</span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">c</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">second</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">b</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">a</span><span class="p">)</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">third</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">released</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">first</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="w"> </span><span class="n">first</span><span class="p">;</span>
+<span class="w">    </span><span class="n">released</span><span class="o">++</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">second</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="w"> </span><span class="n">second</span><span class="p">;</span>
+<span class="w">    </span><span class="n">released</span><span class="o">++</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">third</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="w"> </span><span class="n">third</span><span class="p">;</span>
+<span class="w">    </span><span class="n">released</span><span class="o">++</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">released</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The three locals are the owners: <code>first</code> is always <code>a</code>'s address, <code>second</code> is <code>b</code>'s address unless it repeats <code>a</code>, and <code>third</code> is <code>c</code>'s address unless it repeats <code>a</code> or <code>b</code>. All comparisons happen while every handle still holds a valid value. Only then are the handles nulled and the owners deleted, so no block is deleted twice and no handle is left dangling. When two handles are both null they compare equal, and <code>delete</code> is skipped for them, so null handles contribute nothing to the count.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="41-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Parse Without Leaking</h3>
+    <label class="solved"><input type="checkbox" data-solved="41-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A data loader turns a list of text tokens into an array of ints. The number of tokens is only known at run time, so the result must be a <code>new[]</code> array on the free store. Some tokens may not be numbers, and then the conversion throws an exception. The loader must leave nothing behind when that happens.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="nf">ParseInto</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">tokens</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">out</span><span class="p">);</span></code></pre></div>
+<p><code>ParseInto</code> converts every token with <code>std::stoi</code>, in order.</p>
+<ul>
+<li><strong>On success</strong> it makes <code>out</code> point to a new array of <code>tokens.size()</code> ints holding the converted values, and returns <code>tokens.size()</code>. The caller owns the array and will release it with <code>delete[]</code>.</li>
+<li><strong>On failure</strong> (any exception thrown by <code>std::stoi</code>) the exception must propagate to the caller <strong>unchanged</strong>, <code>out</code> must be left exactly as it was before the call, and no memory allocated by the call may remain allocated.</li>
+</ul>
+<p><code>ParseInto</code> never releases anything that <code>out</code> pointed to before the call. That block is the caller's responsibility.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>tokens</code>: the tokens to convert. Not empty.</li>
+<li><code>out</code>: the caller's pointer. It may be <code>nullptr</code> or it may point to a block the caller owns. On success it is overwritten, so a caller who still needs the old block must keep another pointer to it.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns the number of values parsed. The examples print the values (success case) or the exception type and the value <code>out</code> holds (failure case).</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::string&gt; tokens = {&quot;12&quot;, &quot;7&quot;, &quot;-3&quot;};
+int* out = nullptr;
+std::size_t n = ParseInto(tokens, out);
+std::cout &lt;&lt; &quot;n=&quot; &lt;&lt; n &lt;&lt; &quot;\n&quot;;
+for (std::size_t i = 0; i &lt; n; i++) {
+  std::cout &lt;&lt; out[i] &lt;&lt; (i + 1 &lt; n ? &quot; &quot; : &quot;\n&quot;);
+}
+delete[] out;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>n=3
+12 7 -3</pre></div></div></div><div class="why"><p>All three tokens are valid, so <code>out</code> ends up pointing to a new array <code>12 7 -3</code> and the function returns 3. The caller releases the array.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::string&gt; tokens = {&quot;4&quot;, &quot;x9&quot;, &quot;6&quot;};
+int* out = new int[1]{99};
+try {
+  ParseInto(tokens, out);
+} catch (const std::invalid_argument&amp;) {
+  std::cout &lt;&lt; &quot;invalid_argument\n&quot;;
+}
+std::cout &lt;&lt; &quot;out still holds &quot; &lt;&lt; out[0] &lt;&lt; &quot;\n&quot;;
+delete[] out;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>invalid_argument
+out still holds 99</pre></div></div></div><div class="why"><p><code>"x9"</code> is not a number, so <code>std::stoi</code> throws <code>std::invalid_argument</code> after the function has already converted the first token and allocated its array. That array must be released before the exception leaves the function, and <code>out</code> must still point at the caller's own block, which the caller then releases.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= tokens.size() &lt;= 1,000</code></li>
+<li>Convert with <code>std::stoi</code>. Do not catch an exception and throw a different one.</li>
+<li>Do not assign to <code>out</code> until the whole conversion has succeeded.</li>
+<li>Do not release the block <code>out</code> held on entry.</li>
+<li>Use <code>new[]</code> and <code>delete[]</code>. A temporary <code>std::vector&lt;int&gt;</code> is allowed if you prefer it.</li>
+</ul></div>
+  <div class="vs" data-vs="41-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Put the new array in a local pointer, not in <code>out</code>. If you allocate before parsing, wrap the parsing in <code>try</code>, and in a <code>catch (...)</code> block release the array and then write <code>throw;</code> to pass the same exception on. Only after parsing has succeeded should you copy the local pointer into <code>out</code>. A different approach is to convert into a temporary <code>std::vector&lt;int&gt;</code> first, which frees itself on any path, and allocate and copy only once the conversion has succeeded.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="nf">ParseInto</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">tokens</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*&amp;</span><span class="w"> </span><span class="n">out</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">tokens</span><span class="p">.</span><span class="n">size</span><span class="p">()];</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">tokens</span><span class="p">.</span><span class="n">size</span><span class="p">();</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">result</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">stoi</span><span class="p">(</span><span class="n">tokens</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(...)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="w">    </span><span class="k">throw</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">out</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">tokens</span><span class="p">.</span><span class="n">size</span><span class="p">();</span>
+<span class="p">}</span></code></pre></div>
+<p>The array is built in the local <code>result</code>, so the caller's <code>out</code> is untouched while parsing runs. If <code>std::stoi</code> throws, control jumps to the <code>catch (...)</code> block, which returns the array with <code>delete[]</code> and re-throws the very same exception with <code>throw;</code>, so the caller still sees <code>std::invalid_argument</code> (or <code>std::out_of_range</code> for a number too large for an <code>int</code>). On the success path the handler is skipped, <code>out</code> is assigned only at the very end, and ownership of the array moves to the caller. Assigning to <code>out</code> earlier would leave it pointing at a half-filled array, or at nothing, on failure, and would lose the caller's original block.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="41-dynamic-allocation-of-objects-on-the-free-store-continued.html"><span>Previous</span><strong>Dynamic allocation of objects on the free store, continued</strong></a><a class="next" href="43-two-dimensional-arrays-on-the-free-store.html"><span>Next lesson</span><strong>Two-dimensional arrays on the free store</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/41.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

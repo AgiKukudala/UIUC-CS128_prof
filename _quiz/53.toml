@@ -1,0 +1,384 @@
+[[mcq]]
+id = "label-stale-write"
+after = "The errors worth knowing"
+ask = '''Which label will AddressSanitizer print for this program?'''
+code = '''
+int main() {
+  int* p = new int{1};
+  int* q = p;
+  delete q;
+  *p = 2;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''`heap-use-after-free`''', '''`p` and `q` name one block. It was returned through `q`, so writing through `p` touches freed memory.''']
+wrong = [
+  ['''`double-free`''', '''There is only one `delete`. Two pointers to a block are not two frees of it.'''],
+  ['''`heap-buffer-overflow`''', '''An overflow is an access beyond the edge of a live block. This access is inside a block that is no longer live.'''],
+  ['''`bad-free`''', '''`bad-free` is about what you pass to `delete`. Here `q` holds exactly what `new` returned.'''],
+]
+
+[[mcq]]
+id = "which-stack-label"
+after = "The errors worth knowing"
+ask = '''Which statement would be reported as `stack-buffer-overflow`?'''
+code = '''
+int local[3] = {};
+int* heap = new int[3]{};
+int i = 3;
+'''
+verify = "compiles"
+right = ['''`local[i] = 1;`''', '''`local` is an array in the stack frame and index 3 is one past its end.''']
+wrong = [
+  ['''`heap[i] = 1;`''', '''`heap` is a local pointer, but the block it points to is on the free store, so this is a `heap-buffer-overflow`.'''],
+  ['''`local[i - 1] = 1;`''', '''Index 2 is the last valid element of a three-element array, so nothing is reported.'''],
+  ['''`heap = local;`''', '''This only changes a pointer and accesses no element. It loses the block, which is a leak, not an overflow.'''],
+]
+
+[[mcq]]
+id = "compile-without-link"
+after = "Building with AddressSanitizer"
+ask = '''What happens with these two commands?'''
+code = '''
+clang++ -g -fsanitize=address -c main.cc -o main.o
+clang++ main.o -o main
+'''
+lang = "sh"
+right = ['''The link step fails''', '''The object file calls into the ASan runtime, which is linked in only when `-fsanitize=address` is also on the link command.''']
+wrong = [
+  ['''It builds, with checking fully on''', '''The checks are in `main.o`, but the functions they call are missing. The flag is needed at both steps.'''],
+  ['''It builds, with checking off''', '''Leaving the flag off does not strip the checks already compiled into `main.o`.'''],
+  ['''The compile step fails''', '''`-c` with `-fsanitize=address` is exactly how one file is compiled for ASan.'''],
+]
+
+[[mcq]]
+id = "index-from-report"
+after = "Anatomy of an ASan report"
+ask = '''The array was made with `new int[3]`. Which access produced this report?'''
+code = '''
+WRITE of size 4 at 0x6020000000e0
+0x6020000000e0 is located 4 bytes after 12-byte region
+'''
+lang = "text"
+right = ['''`a[4] = 9;`''', '''The block is indices 0 to 2. "0 bytes after" would be index 3, and 4 bytes, one `int`, further on is index 4.''']
+wrong = [
+  ['''`a[3] = 9;`''', '''One past the end starts right where the block stops, which the report calls "0 bytes after".'''],
+  ['''`a[7] = 9;`''', '''This adds 4 as an element count. The report counts bytes, and 4 bytes is one `int`.'''],
+  ['''`a[-1] = 9;`''', '''An access below the array is reported as a number of bytes "before" the region.'''],
+]
+
+[[mcq]]
+id = "which-line-freed"
+after = "Use after free"
+ask = '''Which line released the block?'''
+code = '''
+ERROR: AddressSanitizer: heap-use-after-free
+READ of size 4
+    #0 in Total(int*, int) game.cc:8
+freed by thread T0 here:
+    #1 in Reset(int*) game.cc:14
+previously allocated by thread T0 here:
+    #1 in main game.cc:20
+'''
+lang = "text"
+right = ['''Line 14''', '''The trace under `freed by` shows the `delete`. It ran inside `Reset`.''']
+wrong = [
+  ['''Line 8''', '''The first trace, above any "freed by" line, is where the program touched the dead block.'''],
+  ['''Line 20''', '''The last trace is where the block was created with `new`.'''],
+  ['''The report does not say''', '''A use-after-free report records the `delete` in its own `freed by` trace.'''],
+]
+
+[[mcq]]
+id = "mac-mismatch"
+after = "Mismatched new and delete"
+ask = '''On a Mac, `new int[5]` is released with plain `delete`. You built with `-fsanitize=address`. How do you get ASan to report it?'''
+right = ['''Set `ASAN_OPTIONS=alloc_dealloc_mismatch=1`''', '''The check exists on macOS but is off by default. The variable switches it on when you run the program.''']
+wrong = [
+  ['''Nothing: ASan always reports it''', '''That is the Linux default. On a Mac a clean run can hide the mismatch.'''],
+  ['''Add `-fsanitize=leak` to the build''', '''Leak detection concerns blocks never freed. This block is freed, with the wrong form.'''],
+  ['''Rebuild with `-O2` as well''', '''Optimization does not turn on checks, and you should leave it off while debugging.'''],
+]
+
+[[mcq]]
+id = "line-versus-bug"
+after = "From report to fix"
+ask = '''Which line holds the mistake that needs fixing?'''
+code = '''
+int n = 4;                       // line 1
+int* v = new int[n]{1, 2, 3, 4}; // line 2
+int last = n;                    // line 3
+int total = v[0];                // line 4
+total += v[last];                // line 5
+delete[] v;                      // line 6
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-buffer-overflow"
+right = ['''Line 3''', '''The report stops at line 5, where the bad index is used, but the wrong value was chosen on line 3. The last index is `n - 1`.''']
+wrong = [
+  ['''Line 5''', '''Line 5 is where the program stopped. Reading `v[last]` is what you want to do, with a correct `last`.'''],
+  ['''Line 2''', '''This is the line in the allocation trace. Four slots hold the four values given; making it bigger would only hide the bug.'''],
+  ['''Line 6''', '''The release matches the `new[]` and runs after the last use.'''],
+]
+
+[[mcq]]
+id = "real-fix"
+after = "From report to fix"
+ask = '''ASan reports a write 0 bytes after the block. Which change fixes the cause?'''
+code = '''
+int* squares = new int[6];
+for (int i = 0; i <= 6; ++i) {
+  squares[i] = i * i;
+}
+std::cout << squares[5];
+delete[] squares;
+'''
+verify = "sanitizer"
+right = ['''Change the loop test to `i < 6`''', '''Six elements have indices 0 to 5. The extra pass is the whole bug.''']
+wrong = [
+  ['''Change the `new` to `new int[7]`''', '''The report goes away, but the loop still produces a value the program never asked room for. You changed the symptom.'''],
+  ['''Start the loop at `i = 1`''', '''The last pass still writes `squares[6]`, and now `squares[0]` is left unset.'''],
+  ['''Change `delete[]` to `delete`''', '''The report is about a write in the loop. This would add a mismatched release.'''],
+]
+
+[[mcq]]
+id = "clean-run-meaning"
+after = "What a clean run does not prove"
+ask = '''This runs under ASan with no report. What has been shown?'''
+code = '''
+int At(const int* v, int i) {
+  return v[i];
+}
+
+int main() {
+  int v[3] = {1, 2, 3};
+  std::cout << At(v, 2);
+}
+'''
+verify = "output"
+prints = "3"
+right = ['''The accesses in this run were legal''', '''ASan checks what executes. It has seen one call with one index, and says nothing about other arguments.''']
+wrong = [
+  ['''`At` is safe for any index''', '''`At(v, 3)` would overflow. No call made that access, so nothing checked it.'''],
+  ['''`At` returns the correct value''', '''ASan does not judge results. A function can read legal memory and still give the wrong answer.'''],
+  ['''The program has no memory leaks''', '''That is a separate check, and a clean access run is not evidence about it, least of all on a Mac.'''],
+]
+
+[[mcq]]
+id = "silent-under-asan"
+after = "What a clean run does not prove"
+ask = '''Which mistake can run under ASan without any report?'''
+right = ['''Reading `new int[4]` before writing it''', '''The bytes belong to you, so the access is legal. They just hold no meaningful value.''']
+wrong = [
+  ['''Reading `a[4]` of `int a[4]`''', '''The bytes just past a stack array are poisoned, so this is a `stack-buffer-overflow`.'''],
+  ['''Reading `*p` after `delete p;`''', '''Freed blocks are poisoned and held back from reuse, so this is reported.'''],
+  ['''Running `delete p;` two times''', '''ASan remembers that the block was freed and reports `double-free`.'''],
+]
+
+[[type]]
+id = "asan-flag"
+after = "Building with AddressSanitizer"
+ask = '''Type the flag that turns AddressSanitizer on.'''
+code = '''
+clang++ -std=c++20 -g ____ -fno-omit-frame-pointer main.cc -o main
+'''
+lang = "sh"
+answers = ["-fsanitize=address"]
+why = '''`-fsanitize=address` adds the checks and links the ASan runtime. `-g` only adds the line numbers to the report.'''
+
+[[code]]
+id = "doubled-array"
+after = "Anatomy of an ASan report"
+title = "Read the report, fix the size"
+kind = "function"
+prompt = '''
+`Twice` should return a new array holding the `n` values of `v` followed by the same `n` values again. It crashes. Run it, read where the bad write lands, and fix the cause.
+'''
+starter = '''
+int* Twice(const int* v, int n) {
+  int* out = new int[n];
+  for (int i = 0; i < n; ++i) {
+    out[i] = v[i];
+    out[n + i] = v[i];
+  }
+  return out;
+}
+'''
+solution = '''
+int* Twice(const int* v, int n) {
+  int* out = new int[2 * n];
+  for (int i = 0; i < n; ++i) {
+    out[i] = v[i];
+    out[n + i] = v[i];
+  }
+  return out;
+}
+'''
+hint = '''Compare the largest index written with the number of elements requested.'''
+takeaway = '''"0 bytes after" the block means the first write past the end: check the size in the allocation trace against the indices you use.'''
+leaks = true
+[[code.tests]]
+run = '''int v[2] = {4, 5};
+int* t = Twice(v, 2);
+std::cout << t[0] << t[1] << t[2] << t[3];
+delete[] t;'''
+expect = "4545"
+[[code.tests]]
+run = '''int v[1] = {7};
+int* t = Twice(v, 1);
+std::cout << t[0] << t[1];
+delete[] t;'''
+expect = "77"
+
+[[code]]
+id = "free-grid-order"
+after = "From report to fix"
+title = "Fix the use after free"
+kind = "function"
+prompt = '''
+`SumAndFree` should add up every cell of a row-pointer grid, release the whole grid, and return the total. It stops with `heap-use-after-free`. Fix it so that it is clean and leaks nothing.
+'''
+given = '''
+int** Make(int rows, int cols) {
+  int** g = new int*[rows];
+  for (int r = 0; r < rows; ++r) {
+    g[r] = new int[cols];
+    for (int c = 0; c < cols; ++c) {
+      g[r][c] = r + c;
+    }
+  }
+  return g;
+}
+'''
+starter = '''
+int SumAndFree(int** g, int rows, int cols) {
+  int total = 0;
+  for (int r = 0; r < rows; ++r) {
+    for (int c = 0; c < cols; ++c) {
+      total += g[r][c];
+    }
+    delete[] g[r];
+    delete[] g;
+  }
+  return total;
+}
+'''
+solution = '''
+int SumAndFree(int** g, int rows, int cols) {
+  int total = 0;
+  for (int r = 0; r < rows; ++r) {
+    for (int c = 0; c < cols; ++c) {
+      total += g[r][c];
+    }
+    delete[] g[r];
+  }
+  delete[] g;
+  return total;
+}
+'''
+hint = '''How many times should the outer array be released, and at what point is it no longer needed?'''
+takeaway = '''Read the `freed by` trace: it points to the release that happened too early.'''
+leaks = true
+[[code.tests]]
+run = '''std::cout << SumAndFree(Make(2, 3), 2, 3);'''
+expect = "9"
+[[code.tests]]
+run = '''std::cout << SumAndFree(Make(1, 4), 1, 4);'''
+expect = "6"
+[[code.tests]]
+run = '''std::cout << SumAndFree(Make(3, 1), 3, 1);'''
+expect = "3"
+
+# ---- recall
+
+[[mcq]]
+id = "r-no-freed-trace"
+recall = true
+ask = '''A report shows the bad access and an `allocated by` trace, but no `freed by` trace. Which mistake fits?'''
+right = ['''An index past the end of a live array''', '''The block was never released, so there is no free to show. The access simply fell outside it.''']
+wrong = [
+  ['''Reading through a pointer after `delete`''', '''Then the block has been freed, and the report includes a `freed by` trace.'''],
+  ['''Deleting the same block a second time''', '''The first `delete` appears in such a report as the `freed by` trace.'''],
+  ['''Writing past the end of a local array''', '''A local array was never allocated with `new`, so there would be no `allocated by` trace either.'''],
+]
+
+[[mcq]]
+id = "r-bad-free"
+recall = true
+ask = '''What does ASan complain about here?'''
+code = '''
+int main() {
+  int x = 5;
+  int* p = &x;
+  delete p;
+}
+'''
+verify = "sanitizer"
+right = ['''Freeing an address `new` never returned''', '''`p` points at a stack variable. The report says the address was not `malloc()`-ed and names `x`.''']
+wrong = [
+  ['''Freeing the same block a second time''', '''No earlier `delete` has happened. This address was never handed out at all.'''],
+  ['''Using `x` after it has been freed''', '''Nothing reads `x` after the `delete`. The program stops at the `delete` itself.'''],
+  ['''Releasing an array with plain `delete`''', '''There is no array and no `new[]` here, only one local `int`.'''],
+]
+
+[[mcq]]
+id = "r-first-error-only"
+recall = true
+ask = '''This has two bugs. Which one does a run under ASan report?'''
+code = '''
+int main() {
+  int* a = new int[2]{};
+  int* b = new int{0};
+  delete b;
+  *b = 1;
+  a[2] = 1;
+  delete[] a;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''Only the use after free''', '''ASan stops at the first illegal access that executes. You see the second bug after fixing this one and running again.''']
+wrong = [
+  ['''Only the buffer overflow''', '''The overflow line comes later, and the program never gets that far.'''],
+  ['''Both, one report after the other''', '''ASan does not continue after an error, unlike a compiler listing every error.'''],
+  ['''Neither, since `b` still has its address''', '''Holding the address is not the same as owning the block. It was returned, so it is poisoned.'''],
+]
+
+[[mcq]]
+id = "r-offset-inside"
+recall = true
+ask = '''The block came from `new int[5]`. Which element was touched?'''
+code = '''
+ERROR: AddressSanitizer: heap-use-after-free
+READ of size 4
+0x603000000fa8 is located 8 bytes inside of 20-byte region
+'''
+lang = "text"
+right = ['''Index 2, after release''', '''8 bytes in is two `int`s past the start, so index 2. "Inside of" with use-after-free means the block had been freed.''']
+wrong = [
+  ['''Index 8, past the end''', '''The offset is in bytes, not elements, and it lies inside the 20-byte block.'''],
+  ['''Index 3, after release''', '''Index 3 would be 12 bytes in. Offsets start at 0 for index 0.'''],
+  ['''Index 7, past the end''', '''This adds the offset to the element count. The report gives the position within the block.'''],
+]
+
+[[mcq]]
+id = "r-before-region"
+recall = true
+ask = '''A report says `READ of size 4`, `4 bytes before 20-byte region`. Which loop body with `i` from 0 to 4 caused it?'''
+code = '''
+int* a = new int[5]{};
+int sum = 0;
+for (int i = 0; i < 5; ++i) {
+  ____
+}
+delete[] a;
+std::cout << sum;
+'''
+verify = "none"
+right = ['''`sum += a[i - 1];`''', '''On the first pass this reads `a[-1]`, which is one `int`, 4 bytes, before the block.''']
+wrong = [
+  ['''`sum += a[i + 1];`''', '''This goes wrong on the last pass, at `a[5]`, reported as "0 bytes after".'''],
+  ['''`sum += a[i * 2];`''', '''The first bad access is `a[6]`, which is beyond the end, not before the start.'''],
+  ['''`sum += a[4 - i];`''', '''This walks from index 4 down to 0, all inside the block.'''],
+]
+

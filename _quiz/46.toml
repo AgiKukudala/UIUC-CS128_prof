@@ -1,0 +1,469 @@
+[[mcq]]
+id = "half-linked"
+after = "The DNode and its list"
+ask = '''Three nodes were meant to be linked both ways. What does this print?'''
+code = '''
+struct DNode {
+  int value;
+  DNode* next = nullptr;
+  DNode* prev = nullptr;
+  DNode(int value) : value(value) {}
+};
+
+int main() {
+  DNode a(1), b(2), c(3);
+  a.next = &b;
+  b.next = &c;
+  c.prev = &b;
+  for (DNode* n = &a; n != nullptr; n = n->next) {
+    std::cout << n->value;
+  }
+  std::cout << " ";
+  for (DNode* n = &c; n != nullptr; n = n->prev) {
+    std::cout << n->value;
+  }
+}
+'''
+verify = "output"
+right = ['''`123 32`''', '''The forward links are complete, but `b.prev` was never set. The backward walk goes from `c` to `b` and stops.''']
+wrong = [
+  ['''`123 321`''', '''This needs `b.prev = &a;`. Setting `a.next = &b` does not set the matching `prev`.'''],
+  ['''`123 3`''', '''`c.prev = &b` was set, so the backward walk does reach `b`.'''],
+  ['''`12 32`''', '''`b.next = &c` was set, so the forward walk reaches all three nodes.'''],
+]
+
+[[type]]
+id = "mirror-link"
+after = "The DNode and its list"
+ask = '''Add the one statement that completes the two-way link between `a` and `b`.'''
+code = '''
+struct DNode {
+  int value;
+  DNode* next = nullptr;
+  DNode* prev = nullptr;
+  DNode(int value) : value(value) {}
+};
+
+int main() {
+  DNode a(5), b(6);
+  a.next = &b;
+  ____;
+  std::cout << b.prev->value;
+}
+'''
+verify = "fill"
+prints = "5"
+answers = ["b.prev = &a", "a.next->prev = &a"]
+why = '''`prev` holds the address of the node before. Every `next` link needs this mirror.'''
+
+[[mcq]]
+id = "pushback-order"
+after = "Pushing and popping at both ends"
+ask = '''`PushBack` on a non-empty list runs these lines. What does it print?'''
+code = '''
+struct DNode {
+  int value;
+  DNode* next = nullptr;
+  DNode* prev = nullptr;
+  DNode(int value) : value(value) {}
+};
+
+int main() {
+  DNode old(1), extra(2);
+  DNode* tail = &old;
+  DNode* fresh = &extra;
+
+  tail = fresh;
+  fresh->prev = tail;
+  tail->next = fresh;
+
+  std::cout << (fresh->prev == fresh) << " " << (old.next == fresh);
+}
+'''
+verify = "output"
+right = ['''`1 0`''', '''`tail` moved first, so `fresh->prev = tail` stores its own address, and `tail->next` then points it at itself. The old tail never learns about it.''']
+wrong = [
+  ['''`0 1`''', '''This is the correct order's result: `prev` leads to the old tail and the old tail's `next` is set.'''],
+  ['''`1 1`''', '''After `tail = fresh`, `old.next` is never written. The write to `tail->next` lands on the new node.'''],
+  ['''`0 0`''', '''`prev` is read from `tail` after `tail` changed, so it cannot name the old node.'''],
+]
+
+[[mcq]]
+id = "popback-dangling"
+after = "Pushing and popping at both ends"
+ask = '''`PopBack` moves `tail_` back and deletes the old tail, but skips `tail_->next = nullptr;`. What is wrong afterwards?'''
+right = ['''The new tail points at freed memory''', '''Its `next` still holds the deleted node's address, so a forward walk reads freed memory instead of stopping.''']
+wrong = [
+  ['''The deleted node is not freed''', '''`delete` still runs on the old tail. The problem is who still refers to it.'''],
+  ['''The new tail has a bad `prev`''', '''`prev` of the new tail was correct before and nothing changed it.'''],
+  ['''Nothing, `delete` nulls the link''', '''`delete` releases memory and changes no pointer, including this one.'''],
+]
+
+[[mcq]]
+id = "find-last"
+after = "Walking both ways"
+ask = '''What does this print?'''
+code = '''
+struct DNode {
+  int value;
+  DNode* next = nullptr;
+  DNode* prev = nullptr;
+  DNode(int value) : value(value) {}
+};
+
+void Link(DNode& x, DNode& y) { x.next = &y; y.prev = &x; }
+
+int main() {
+  DNode a(5), b(7), c(3), d(7), e(9);
+  Link(a, b); Link(b, c); Link(c, d); Link(d, e);
+  DNode* found = &e;
+  while (found != nullptr && found->value != 7) {
+    found = found->prev;
+  }
+  std::cout << found->prev->value;
+}
+'''
+verify = "output"
+right = ['''`3`''', '''The walk starts at the back and stops at the first 7 it meets, which is the later of the two. Its predecessor holds 3.''']
+wrong = [
+  ['''`5`''', '''This is the node before the first 7. The search starts from `tail`, not from the head.'''],
+  ['''`9`''', '''This is the node after the last 7. `prev` leads toward the front.'''],
+  ['''`7`''', '''`found->prev` is the neighbor before the match, not the match itself.'''],
+]
+
+[[mcq]]
+id = "insert-line-order"
+after = "Inserting in the middle"
+ask = '''Inserting `fresh` before `position`, the line `position->prev = fresh;` has been moved to the top. What does this print?'''
+code = '''
+struct DNode {
+  int value;
+  DNode* next = nullptr;
+  DNode* prev = nullptr;
+  DNode(int value) : value(value) {}
+};
+
+int main() {
+  DNode left(10), right(30), mid(20);
+  left.next = &right;
+  right.prev = &left;
+  DNode* position = &right;
+  DNode* fresh = &mid;
+
+  position->prev = fresh;
+  fresh->next = position;
+  fresh->prev = position->prev;
+  position->prev->next = fresh;
+
+  std::cout << (fresh->prev == fresh);
+}
+'''
+verify = "output"
+right = ['''`1`''', '''`fresh->prev = position->prev` now copies `fresh` itself, and `position->prev->next` writes into `fresh`. The node points at itself.''']
+wrong = [
+  ['''`0`''', '''This assumes `position->prev` still holds the old predecessor. The first line overwrote it.'''],
+  ['''It does not compile''', '''Every line assigns a `DNode*` to a `DNode*`. The mistake is in the order.'''],
+  ['''It crashes on a null pointer''', '''`position->prev` is `fresh` after the first line, which is a real node.'''],
+]
+
+[[mcq]]
+id = "insert-before-head"
+after = "Inserting in the middle"
+ask = '''The lines `fresh->next = position;`, `fresh->prev = position->prev;`, `position->prev->next = fresh;` and `position->prev = fresh;` run in that order, with `position` being the **first** node. Which one fails?'''
+right = ['''`position->prev->next = fresh;`''', '''The first node's `prev` is `nullptr`, so this writes through a null pointer. That case must go to `PushFront`.''']
+wrong = [
+  ['''`fresh->next = position;`''', '''`position` is a real node, and storing its address is always fine.'''],
+  ['''`fresh->prev = position->prev;`''', '''This reads a null value out of a real node and stores it, which is legal.'''],
+  ['''`position->prev = fresh;`''', '''This writes a member of a real node.'''],
+]
+
+[[code]]
+id = "insert-after"
+after = "Inserting in the middle"
+title = "Insert after a node"
+kind = "function"
+prompt = '''
+Write `InsertAfter`, which inserts a new node holding `value` directly after `position` (never null). Keep every `next` and `prev` link correct, and update `tail` when needed.
+'''
+given = '''
+struct DNode {
+  int value;
+  DNode* next = nullptr;
+  DNode* prev = nullptr;
+  DNode(int value) : value(value) {}
+};
+
+void PrintBothAndFree(DNode* head, DNode* tail) {
+  for (DNode* n = head; n != nullptr; n = n->next) {
+    std::cout << n->value << " ";
+  }
+  std::cout << "| ";
+  for (DNode* n = tail; n != nullptr; n = n->prev) {
+    std::cout << n->value << " ";
+  }
+  while (head != nullptr) {
+    DNode* following = head->next;
+    delete head;
+    head = following;
+  }
+}
+'''
+starter = '''
+void InsertAfter(DNode*& tail, DNode* position, int value) {
+  // your code here
+}
+'''
+solution = '''
+void InsertAfter(DNode*& tail, DNode* position, int value) {
+  DNode* fresh = new DNode(value);
+  fresh->prev = position;
+  fresh->next = position->next;
+  if (position->next == nullptr) {
+    tail = fresh;
+  } else {
+    position->next->prev = fresh;
+  }
+  position->next = fresh;
+}
+'''
+hint = '''Set the new node's two pointers first. Then fix whatever is on the right: either the next node's `prev`, or `tail`.'''
+takeaway = '''A middle insert is four links. At an end, one neighbor link is replaced by `head` or `tail`.'''
+leaks = true
+[[code.tests]]
+run = '''DNode* a = new DNode(1);
+DNode* b = new DNode(3);
+a->next = b;
+b->prev = a;
+DNode* t = b;
+InsertAfter(t, a, 2);
+PrintBothAndFree(a, t);'''
+expect = "1 2 3 | 3 2 1"
+[[code.tests]]
+run = '''DNode* a = new DNode(1);
+DNode* t = a;
+InsertAfter(t, a, 2);
+PrintBothAndFree(a, t);'''
+expect = "1 2 | 2 1"
+
+[[mcq]]
+id = "erase-middle"
+after = "Erasing a node"
+ask = '''The list is `1 <-> 2 <-> 3` and `target` is node 2. Only the first relinking line was written. What prints?'''
+code = '''
+struct DNode {
+  int value;
+  DNode* next = nullptr;
+  DNode* prev = nullptr;
+  DNode(int value) : value(value) {}
+};
+
+int main() {
+  DNode a(1), b(2), c(3);
+  a.next = &b; b.prev = &a;
+  b.next = &c; c.prev = &b;
+  DNode* target = &b;
+
+  target->prev->next = target->next;
+
+  for (DNode* n = &a; n != nullptr; n = n->next) { std::cout << n->value; }
+  std::cout << " ";
+  for (DNode* n = &c; n != nullptr; n = n->prev) { std::cout << n->value; }
+}
+'''
+verify = "output"
+right = ['''`13 321`''', '''The forward chain now skips node 2, but node 3's `prev` still names it, so the backward walk goes through 2.''']
+wrong = [
+  ['''`13 31`''', '''This needs `target->next->prev = target->prev;` too.'''],
+  ['''`123 31`''', '''The line that ran changes a `next` link, so it affects the forward walk.'''],
+  ['''`13 3`''', '''Node 3 still has a `prev`, and node 2 still has its own `prev` to node 1.'''],
+]
+
+[[code]]
+id = "erase-node"
+after = "Erasing a node"
+title = "Erase a known node"
+kind = "function"
+prompt = '''
+Write `Erase`, which unlinks `target` from the list and frees it. `target` is a node of the list. Keep `head`, `tail` and all neighbor links correct, including for the first, last and only node.
+'''
+given = '''
+struct DNode {
+  int value;
+  DNode* next = nullptr;
+  DNode* prev = nullptr;
+  DNode(int value) : value(value) {}
+};
+
+void Build(DNode*& head, DNode*& tail, int count) {
+  for (int i = 1; i <= count; ++i) {
+    DNode* n = new DNode(i);
+    n->prev = tail;
+    if (tail == nullptr) {
+      head = n;
+    } else {
+      tail->next = n;
+    }
+    tail = n;
+  }
+}
+
+void PrintBothAndFree(DNode* head, DNode* tail) {
+  for (DNode* n = head; n != nullptr; n = n->next) {
+    std::cout << n->value << " ";
+  }
+  std::cout << "| ";
+  for (DNode* n = tail; n != nullptr; n = n->prev) {
+    std::cout << n->value << " ";
+  }
+  while (head != nullptr) {
+    DNode* following = head->next;
+    delete head;
+    head = following;
+  }
+}
+'''
+starter = '''
+void Erase(DNode*& head, DNode*& tail, DNode* target) {
+  // your code here
+}
+'''
+solution = '''
+void Erase(DNode*& head, DNode*& tail, DNode* target) {
+  if (target->prev == nullptr) {
+    head = target->next;
+  } else {
+    target->prev->next = target->next;
+  }
+  if (target->next == nullptr) {
+    tail = target->prev;
+  } else {
+    target->next->prev = target->prev;
+  }
+  delete target;
+}
+'''
+hint = '''Treat the two sides separately: who points at `target` from the front, and who points at it from the back? Delete last.'''
+takeaway = '''Each side of an erase is its own decision: fix a neighbor, or fix `head` or `tail`.'''
+leaks = true
+[[code.tests]]
+run = '''DNode* h = nullptr;
+DNode* t = nullptr;
+Build(h, t, 3);
+Erase(h, t, h->next);
+PrintBothAndFree(h, t);'''
+expect = "1 3 | 3 1"
+[[code.tests]]
+run = '''DNode* h = nullptr;
+DNode* t = nullptr;
+Build(h, t, 3);
+Erase(h, t, h);
+PrintBothAndFree(h, t);'''
+expect = "2 3 | 3 2"
+[[code.tests]]
+run = '''DNode* h = nullptr;
+DNode* t = nullptr;
+Build(h, t, 3);
+Erase(h, t, t);
+PrintBothAndFree(h, t);'''
+expect = "1 2 | 2 1"
+[[code.tests]]
+run = '''DNode* h = nullptr;
+DNode* t = nullptr;
+Build(h, t, 1);
+Erase(h, t, h);
+PrintBothAndFree(h, t);'''
+expect = "|"
+
+[[mcq]]
+id = "which-faster"
+after = "Singly or doubly?"
+ask = '''You already hold a pointer to a node in the middle of a long list. What can a doubly linked list do in constant time that a singly linked one cannot?'''
+right = ['''Remove that node from the list''', '''Removal must change the predecessor's `next`. `prev` leads straight to it, with no walk from `head_`.''']
+wrong = [
+  ['''Insert a new node right after it''', '''Both can: the node's own `next` is all that is needed to splice after it.'''],
+  ['''Read the value stored in the node''', '''Both follow the pointer you hold. No links are involved.'''],
+  ['''Find the node's index in the list''', '''Both must walk the links and count, from the front or back to it. A second pointer does not record positions.'''],
+]
+
+# ---- recall
+
+[[mcq]]
+id = "r-neighbor-hop"
+recall = true
+ask = '''`p` is in the middle of a valid doubly linked list. Which expression is **not** guaranteed to equal `p`?'''
+right = ['''`p->next->prev->prev`''', '''The first two steps go forward and back to `p`, and the third then moves to the node before `p`.''']
+wrong = [
+  ['''`p->next->prev`''', '''Every `next` link is mirrored by `prev`, so going forward then back returns to `p`.'''],
+  ['''`p->prev->next`''', '''The node before `p` has `p` as its successor.'''],
+  ['''`p->prev->next->next->prev`''', '''Each forward step is undone by the matching backward step.'''],
+]
+
+[[mcq]]
+id = "r-erase-only"
+recall = true
+ask = '''A one-node list runs a general `Erase` of that node. Which values do `head_` and `tail_` end with?'''
+right = ['''Both are `nullptr`''', '''`head_` takes the node's `next` and `tail_` takes its `prev`, and both are null.''']
+wrong = [
+  ['''Both keep the old address''', '''Each missing neighbor means the matching list pointer must be updated.'''],
+  ['''Only `head_` is `nullptr`''', '''The two sides are checked separately, so `tail_` is updated too.'''],
+  ['''Only `tail_` is `nullptr`''', '''A node with no `prev` is the head, so `head_` is updated too.'''],
+]
+
+[[mcq]]
+id = "r-reverse-walk"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct DNode {
+  int value;
+  DNode* next = nullptr;
+  DNode* prev = nullptr;
+  DNode(int value) : value(value) {}
+};
+
+int main() {
+  DNode a(1), b(2), c(3);
+  a.next = &b; b.prev = &a;
+  b.next = &c; c.prev = &a;
+  for (DNode* n = &c; n != nullptr; n = n->prev) {
+    std::cout << n->value;
+  }
+  std::cout << a.next->value;
+}
+'''
+verify = "output"
+right = ['''`312`''', '''`c.prev` points at `a`, so the loop prints 3 then 1. `a.next` still leads to `b`, which adds the 2: the two directions disagree.''']
+wrong = [
+  ['''`321`''', '''That is what a mirrored list would give. Here `c.prev` skips `b`.'''],
+  ['''`31`''', '''These are the loop's two digits only. The last statement also prints `a.next->value`, which is 2.'''],
+  ['''`32`''', '''`c.prev` holds the address of `a`, so `b` is not visited.'''],
+]
+
+[[mcq]]
+id = "r-half-inserted"
+recall = true
+ask = '''`mid` is being inserted between `left` and `right`, but the last linking line, `right.prev = &mid;`, has not run yet. What does this print?'''
+code = '''
+struct DNode {
+  int value;
+  DNode* next = nullptr;
+  DNode* prev = nullptr;
+  DNode(int value) : value(value) {}
+};
+
+int main() {
+  DNode left(1), right(3), mid(2);
+  left.next = &right; right.prev = &left;
+  mid.next = &right;
+  mid.prev = &left;
+  left.next = &mid;
+  std::cout << left.next->next->value << right.prev->value;
+}
+'''
+verify = "output"
+right = ['''`31`''', '''Forward, `left` now leads through `mid` to 3. Backward, `right.prev` still names `left`, so the two directions disagree.''']
+wrong = [
+  ['''`32`''', '''This is the finished insert. Nothing has written `right.prev` yet.'''],
+  ['''`23`''', '''`left.next->next` takes two steps: to `mid`, then to `right`, which holds 3.'''],
+  ['''`21`''', '''Two forward steps from `left` pass `mid` and land on `right`.'''],
+]

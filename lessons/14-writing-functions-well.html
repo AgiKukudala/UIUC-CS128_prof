@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Writing functions well · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="13">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-function-quality-matters" data-marks=""><span>Why function quality matters</span></a></li><li><a href="#small-functions-that-do-one-thing" data-marks="q:13.one-job"><span>Small functions that do one thing</span></a></li><li><a href="#extracting-a-function" data-marks="q:13.extract-signature q:13.behavior-same c:13.extract-helper"><span>Extracting a function</span></a></li><li><a href="#one-level-of-abstraction" data-marks="q:13.mixed-levels"><span>One level of abstraction</span></a></li><li><a href="#naming-functions" data-marks="q:13.honest-name q:13.yes-no-name"><span>Naming functions</span></a></li><li><a href="#few-parameters-no-flags" data-marks="q:13.flag-split q:13.group-params"><span>Few parameters, no flags</span></a></li><li><a href="#side-effects" data-marks="q:13.global-state c:13.pure-function"><span>Side effects</span></a></li><li><a href="#dont-repeat-yourself" data-marks="q:13.dry-drift"><span>Don't repeat yourself</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:13.r-testable q:13.r-surprise-effect q:13.r-abstraction-fix q:13.r-contract"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="13-1"><span>Calendar Helpers</span></a></li><li><a href="#problem-2" data-pmark="13-2"><span>Two Ways to Ship</span></a></li><li><a href="#problem-3" data-pmark="13-3"><span>Summarize, Then Describe</span></a></li><li><a href="#problem-4" data-pmark="13-4"><span>Parking Fee in Layers</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 3, lesson 14 of 76</p>
+      <h1>Writing functions well</h1>
+      <p class="lede">Good functions are small, do one thing, work at one level of abstraction, have honest names, take few parameters, avoid side effects, and never repeat code.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-function-quality-matters">Why function quality matters</h2>
+<p>Imagine a program that works, but all of it lives in one <code>main</code> that is 200 lines long. A bug shows up in the average calculation. To find it, you have to read all 200 lines, because nothing says where the averaging starts or stops. To fix it, you have to avoid disturbing the other lines that share its variables. To check the fix, you have to run the entire program and study its output.</p>
+<p>Functions solve all three problems. A function gives a piece of logic a <strong>name</strong>, which makes the code readable. It can be <strong>called</strong> from many places, which makes it reusable. And it can be run on its own with chosen inputs, which makes it testable. If you do not know where a bug is, a well-built program lets you narrow it down to one small function.</p>
+<p>Having functions is not enough, though. A 150-line function with a vague name is just <code>main</code> in disguise. This lesson covers the habits that make a function worth having. They are guidelines drawn from professional practice, not laws of the language: the compiler accepts bad functions happily, and a person has to judge.</p>
+<h2 id="small-functions-that-do-one-thing">Small functions that do one thing</h2>
+<p>The Google C++ Style Guide, which this course follows, suggests that a function longer than about 40 lines is a candidate for splitting. In practice, good functions are usually far shorter, often under 15 lines. Two quick signs that a function is too big:</p>
+<ul>
+<li><strong>Deep nesting.</strong> Loops inside <code>if</code>s inside loops. Aim for an indentation depth of one or two.</li>
+<li><strong>Long blocks.</strong> The body of an <code>if</code> or a loop that runs to many lines. A good block is a single line, often a function call, because the called function's name documents what happens.</li>
+</ul>
+<p>Size is a symptom. The cause is usually that the function does more than one thing. The <strong>Single Responsibility Principle</strong> (SRP) says each function should have one well-defined job and therefore one reason to change. Compare "compute the average" with "print the average". If you decide the report should look different, you should not have to touch the averaging code. If you decide to ignore the lowest score when averaging, you should not have to touch the printing code. A function that does both has two reasons to change, and every edit risks breaking the other half.</p>
+<p>A quick test: describe the function in one sentence without using "and". "Returns the average of the scores" passes. "Computes the average, finds the highest score, and prints a report" does not, and it needs to be split.</p>
+<section class="deck" data-deck="13.one-job" aria-label="Check yourself"></section>
+<h2 id="extracting-a-function">Extracting a function</h2>
+<p>Here is a program that works but does everything in <code>main</code>. It reports on a list of exam scores, and a score of 60 or more counts as passing:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">scores</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">72</span><span class="p">,</span><span class="w"> </span><span class="mi">95</span><span class="p">,</span><span class="w"> </span><span class="mi">58</span><span class="p">,</span><span class="w"> </span><span class="mi">88</span><span class="p">,</span><span class="w"> </span><span class="mi">41</span><span class="p">,</span><span class="w"> </span><span class="mi">66</span><span class="p">};</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">score</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">average</span><span class="w"> </span><span class="o">=</span>
+<span class="w">      </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">double</span><span class="o">&gt;</span><span class="p">(</span><span class="n">total</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">double</span><span class="o">&gt;</span><span class="p">(</span><span class="n">scores</span><span class="p">.</span><span class="n">size</span><span class="p">());</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">highest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="mi">0</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">score</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">highest</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">highest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">score</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">passing</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">score</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="mi">60</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">++</span><span class="n">passing</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Average: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">average</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Highest: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">highest</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Passing: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">passing</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" of "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">scores</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Average: 70
+Highest: 95
+Passing: 4 of 6</pre></div>
+<p>To refactor (change the structure without changing the behavior), repeat these steps for each chunk of code that does a nameable job:</p>
+<ol>
+<li>Pick a chunk, such as the loop that adds up the scores.</li>
+<li>Decide what it needs (the variables it reads become <strong>parameters</strong>) and what it produces (the <strong>return value</strong>).</li>
+<li>Move it into a function named for what it does.</li>
+<li>Replace the original chunk with a call, then rebuild and confirm the output is unchanged.</li>
+</ol>
+<p>After three extractions, plus one for the passing rule and one for the printing, the program looks like this:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kPassingScore</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">60</span><span class="p">;</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">IsPassing</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">kPassingScore</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">double</span><span class="w"> </span><span class="nf">Average</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">score</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">double</span><span class="o">&gt;</span><span class="p">(</span><span class="n">total</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">double</span><span class="o">&gt;</span><span class="p">(</span><span class="n">scores</span><span class="p">.</span><span class="n">size</span><span class="p">());</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Highest</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">highest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="mi">0</span><span class="p">];</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">score</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">highest</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">highest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">score</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">highest</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CountPassing</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">IsPassing</span><span class="p">(</span><span class="n">score</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">++</span><span class="n">count</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">PrintReport</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Average: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Average</span><span class="p">(</span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Highest: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Highest</span><span class="p">(</span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Passing: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CountPassing</span><span class="p">(</span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" of "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">scores</span><span class="p">.</span><span class="n">size</span><span class="p">()</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">scores</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">72</span><span class="p">,</span><span class="w"> </span><span class="mi">95</span><span class="p">,</span><span class="w"> </span><span class="mi">58</span><span class="p">,</span><span class="w"> </span><span class="mi">88</span><span class="p">,</span><span class="w"> </span><span class="mi">41</span><span class="p">,</span><span class="w"> </span><span class="mi">66</span><span class="p">};</span>
+<span class="w">  </span><span class="n">PrintReport</span><span class="p">(</span><span class="n">scores</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Average: 70
+Highest: 95
+Passing: 4 of 6</pre></div>
+<p>The output is identical, and that is the point. The parameter type <code>const std::vector&lt;int&gt;&amp;</code> lets a function look at a vector without copying it and promises not to change it; copy that pattern for now and the details will come in a later lesson. Each function is short, <code>main</code> is just a few lines, and the rule for "passing" now lives in exactly one place.</p>
+<p>The functions also assume the vector is not empty: <code>Highest</code> reads <code>scores[0]</code>, and <code>Average</code> would divide by a size of 0. A function's contract (what it needs from its caller) is part of its design. When a function has such a requirement, state it in a comment, or check for it, so a later reader does not have to guess.</p>
+<section class="deck" data-deck="13.extract-signature 13.behavior-same" aria-label="Check yourself"></section><section class="exercise" id="ex-extract-helper" data-exercise="13.extract-helper" aria-label="Exercise"></section>
+<h2 id="one-level-of-abstraction">One level of abstraction</h2>
+<p>A function should read like a short outline in which every line is a step of about the same size. The <strong>level of abstraction</strong> is how much detail a line shows: "print the report" is high-level, "add <code>score</code> to <code>total</code>" is low-level. All statements in a function should sit one level below the function's own name. Mixing levels makes a function hard to follow, because the reader keeps changing gears:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">PrintReport</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Average: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Average</span><span class="p">(</span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">   </span><span class="c1">// high level: a named step</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">                                         </span><span class="c1">// low level: loop details</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">score</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="mi">60</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="o">++</span><span class="n">count</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Passing: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The first line calls a named step, while the lines after it spell out how counting works. The fix is the one you already saw: move the counting into <code>CountPassing</code>, and every line of <code>PrintReport</code> becomes a high-level step. Think of a recipe. "Make lasagna" lists "prepare the sauce, make the cheese mixture, assemble, bake". It does not list "blanch the tomatoes" in between; that belongs inside "prepare the sauce". Your program's functions form the same kind of tree:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>main
+└── PrintReport             what a report contains
+    ├── Average             how to average
+    ├── Highest             how to find the largest
+    └── CountPassing        how to count
+        └── IsPassing       the rule for passing</code></pre></div>
+<p>You read from the top until you know what you need, and you only open a lower function when you care about its details.</p>
+<section class="deck" data-deck="13.mixed-levels" aria-label="Check yourself"></section>
+<h2 id="naming-functions">Naming functions</h2>
+<p>A function's name is its documentation, and it is the part the caller reads every time. Long, descriptive names are fine; <code>CountPassing</code> beats <code>Cnt</code>. A few conventions help:</p>
+<ul>
+<li><strong>Actions get verb phrases:</strong> <code>PrintReport</code>, <code>FindHighest</code>, <code>RemoveDuplicates</code>.</li>
+<li><strong>Yes/no questions start with <code>Is</code> or <code>Has</code>:</strong> <code>IsPassing(score)</code>, <code>HasDuplicates(values)</code>. A call like <code>if (IsPassing(score))</code> then reads like a sentence.</li>
+<li><strong>Use one word for one idea.</strong> If searches are called <code>Find...</code> in one place, do not call another one <code>Get...</code> or <code>Locate...</code>.</li>
+<li><strong>Avoid empty words</strong> such as <code>Process</code>, <code>Handle</code>, <code>DoStuff</code>, <code>Data</code>, or <code>Check</code>. They could describe anything, so they describe nothing.</li>
+<li><strong>The name must tell the truth.</strong> A function called <code>Average</code> that also modifies something is lying.</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Weak name</th>
+<th>Better name</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Process(scores)</code></td>
+<td><code>CountPassing(scores)</code></td>
+<td>Says what is computed</td>
+</tr>
+<tr>
+<td><code>Check(score)</code></td>
+<td><code>IsPassing(score)</code></td>
+<td>A yes/no question reads as a question</td>
+</tr>
+<tr>
+<td><code>Calc(r)</code></td>
+<td><code>CircleArea(radius)</code></td>
+<td>Says what, and what the parameter means</td>
+</tr>
+<tr>
+<td><code>GetAverage(scores)</code> that also prints</td>
+<td><code>Average(scores)</code> plus <code>PrintAverage(scores)</code></td>
+<td>One name per job</td>
+</tr>
+</tbody>
+</table></div>
+<section class="deck" data-deck="13.honest-name 13.yes-no-name" aria-label="Check yourself"></section>
+<h2 id="few-parameters-no-flags">Few parameters, no flags</h2>
+<p>Every parameter is something the reader must understand and every caller must supply in the right order. Fewer is better:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameters</th>
+<th>Name</th>
+<th>Advice</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>niladic</td>
+<td>Ideal, though often impractical</td>
+</tr>
+<tr>
+<td>1</td>
+<td>monadic</td>
+<td>Common and easy. Usually asks a question about the argument (<code>IsPassing(score)</code>) or transforms it (<code>Average(scores)</code>)</td>
+</tr>
+<tr>
+<td>2</td>
+<td>dyadic</td>
+<td>Fine when the two belong together or have a natural order, such as <code>Power(base, exponent)</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td>triadic</td>
+<td>Needs thought. Each extra parameter multiplies the number of cases to test</td>
+</tr>
+<tr>
+<td>4 or more</td>
+<td>polyadic</td>
+<td>Requires strong justification</td>
+</tr>
+</tbody>
+</table></div>
+<p>When several parameters travel together, bundle them in a <code>struct</code> (which you met earlier). A circle's center is one idea, not two numbers:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Point</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">x</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">y</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Circle</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Point</span><span class="w"> </span><span class="n">center</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">radius</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Circle</span><span class="w"> </span><span class="nf">MakeCircle</span><span class="p">(</span><span class="kt">double</span><span class="w"> </span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">y</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">radius</span><span class="p">);</span><span class="w">   </span><span class="c1">// three parameters</span>
+<span class="n">Circle</span><span class="w"> </span><span class="nf">MakeCircle</span><span class="p">(</span><span class="n">Point</span><span class="w"> </span><span class="n">center</span><span class="p">,</span><span class="w"> </span><span class="kt">double</span><span class="w"> </span><span class="n">radius</span><span class="p">);</span><span class="w">         </span><span class="c1">// two, and clearer</span></code></pre></div>
+<p>A <strong>flag parameter</strong> is a <code>bool</code> that selects between two behaviors. It is a sign that the function does two things. It also makes calls unreadable, because <code>true</code> means nothing at the call site. Split the function in two:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="c1">// Before: Greeting("visitor", true)   -- true what?</span>
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">FormalGreeting</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="s">"Good evening, "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">"."</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">CasualGreeting</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="s">"Hey, "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">"!"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">FormalGreeting</span><span class="p">(</span><span class="s">"visitor"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">CasualGreeting</span><span class="p">(</span><span class="s">"visitor"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Good evening, visitor.
+Hey, visitor!</pre></div>
+<p>Each call now says exactly what it does, and each function has one job.</p>
+<section class="deck" data-deck="13.flag-split 13.group-params" aria-label="Check yourself"></section>
+<h2 id="side-effects">Side effects</h2>
+<p>A <strong>side effect</strong> is anything a function does besides computing and returning its result: printing, reading input, or changing a variable that lives outside the function. A function with no side effects depends only on its parameters, so the same arguments always give the same answer. That makes it easy to understand, reuse, and test.</p>
+<p>Hidden state breaks that guarantee. This function changes a <strong>global variable</strong>, one declared outside every function, each time it is called:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">next_ticket</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">TicketNumber</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">row</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">next_ticket</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">next_ticket</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w">   </span><span class="c1">// side effect: changes state outside the function</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">row</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">100</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">next_ticket</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">TicketNumber</span><span class="p">(</span><span class="mi">7</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">TicketNumber</span><span class="p">(</span><span class="mi">7</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>701
+702</pre></div>
+<p>The same call gave two different answers. To predict <code>TicketNumber(7)</code>, you have to know how many times anything has called it before, and a test of it can only pass when run in the right order.</p>
+<p>The most common side effect is printing from a function that is supposed to compute:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">double</span><span class="w"> </span><span class="nf">Average</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">scores</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">score</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">average</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">double</span><span class="o">&gt;</span><span class="p">(</span><span class="n">total</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">double</span><span class="o">&gt;</span><span class="p">(</span><span class="n">scores</span><span class="p">.</span><span class="n">size</span><span class="p">());</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Average: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">average</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">   </span><span class="c1">// surprise!</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">average</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Anyone who calls this just to get a number also gets text on the screen. The function now has two jobs, and the program can no longer reuse the calculation without the printing. Separate them: <code>Average</code> returns a number, and <code>PrintReport</code> prints.</p>
+<p>This does not mean functions may never print. <code>PrintReport</code> exists to print, and its name says so. The rule is that a function should do what its name announces and nothing more. Names like <code>Print...</code>, <code>Save...</code>, and <code>Reset...</code> tell the reader to expect an effect. Names like <code>Average</code> and <code>IsPassing</code> promise a plain calculation.</p>
+<section class="deck" data-deck="13.global-state" aria-label="Check yourself"></section><section class="exercise" id="ex-pure-function" data-exercise="13.pure-function" aria-label="Exercise"></section>
+<h2 id="dont-repeat-yourself">Don't repeat yourself</h2>
+<p>When the same logic appears in several places, a change must be made in every copy, and it is easy to miss one. This is the <strong>DRY</strong> principle: Don't Repeat Yourself. When you spot copied code, put it in a function.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kMinScore</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kMaxScore</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">100</span><span class="p">;</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">IsValidScore</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">kMinScore</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="n">kMaxScore</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">ReportScore</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">score</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">IsValidScore</span><span class="p">(</span><span class="n">score</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": ok</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": invalid</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">ReportScore</span><span class="p">(</span><span class="mi">72</span><span class="p">);</span>
+<span class="w">  </span><span class="n">ReportScore</span><span class="p">(</span><span class="mi">105</span><span class="p">);</span>
+<span class="w">  </span><span class="n">ReportScore</span><span class="p">(</span><span class="mi">-3</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>72: ok
+105: invalid
+-3: invalid</pre></div>
+<p>If the maximum score changes to 120, you edit one constant. Without <code>IsValidScore</code>, each <code>score &lt; 0 || score &gt; 100</code> test scattered through the program would need its own edit, and any copy you missed would silently disagree with the rest.</p>
+<div class="admonition tip">
+<p class="admonition-title">Do not split for its own sake</p>
+<p>Splitting is a means to readability, not a goal. A function whose name says no more than its single line (<code>Add(a, b)</code> wrapping <code>a + b</code>) adds a name to remember and nothing else. Extract a function when the name tells the reader something the code does not, or when the code is used in more than one place.</p>
+</div>
+<section class="deck" data-deck="13.dry-drift" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Functions give code a name (readable), let you reuse it, and let you test it alone. A function with a vague name and 150 lines gives you none of that.</li>
+<li>Keep functions small. About 40 lines is the point where the style guide says to start asking whether to split; most functions should be much shorter, with an indentation depth of one or two and one-line blocks.</li>
+<li>A function does <strong>one thing</strong> (the Single Responsibility Principle). If you cannot describe it without "and", split it by extracting new functions.</li>
+<li>To refactor, extract a chunk into a function, replace the chunk with a call, and confirm the behavior is unchanged.</li>
+<li>Every statement in a function should be at one level of abstraction, one level below the function's name, so the program reads like a top-down outline.</li>
+<li>Name functions with verb phrases (<code>CountPassing</code>), use <code>Is</code> or <code>Has</code> for yes/no questions, be consistent, and avoid empty names like <code>Process</code>.</li>
+<li>Prefer few parameters: zero to two is comfortable, three needs thought. Group related values in a <code>struct</code>.</li>
+<li>Replace a <code>bool</code> flag parameter with two separate functions.</li>
+<li>A function with <strong>no side effects</strong> depends only on its inputs. A function may have side effects, but its name must say so.</li>
+<li><strong>Don't repeat yourself</strong>: put repeated logic in one function so a change is made in one place.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="13.r-testable 13.r-surprise-effect 13.r-abstraction-fix 13.r-contract"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="13-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Calendar Helpers</h3>
+    <label class="solved"><input type="checkbox" data-solved="13-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A scheduling app needs to know how long months and years are. The leap-year rule is easy to get subtly wrong, so it must be written down in exactly one place, and everything else must ask that one place. Write these three functions:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">bool</span><span class="w"> </span><span class="nf">IsLeapYear</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">year</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">DaysInMonth</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">year</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">month</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">DaysInYear</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">year</span><span class="p">);</span></code></pre></div>
+<ul>
+<li><code>IsLeapYear</code> returns <code>true</code> for a year divisible by 4, except that a year divisible by 100 is a leap year only if it is also divisible by 400.</li>
+<li><code>DaysInMonth</code> returns the number of days in the given month (1 for January through 12 for December): 31 days in January, March, May, July, August, October, and December; 30 days in April, June, September, and November; and 28 days in February, or 29 in a leap year.</li>
+<li><code>DaysInYear</code> returns the total number of days in the year by adding up the twelve months.</li>
+</ul>
+<p>Do not repeat the leap-year rule in <code>DaysInMonth</code> or <code>DaysInYear</code>; call <code>IsLeapYear</code> (directly or through another function) instead. None of the functions may print anything.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>year</code>: a year, 1 or greater.</li>
+<li><code>month</code>: a month number from 1 to 12.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>IsLeapYear</code> returns a <code>bool</code>, and the other two return an <code>int</code>. In the examples, the driver prints each returned value on its own line, with <code>bool</code> values written as <code>true</code> or <code>false</code>.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>IsLeapYear(2024);
+IsLeapYear(1900);
+DaysInMonth(2024, 2);
+DaysInMonth(2023, 2);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>true
+false
+29
+28</pre></div></div></div><div class="why"><p>2024 is divisible by 4 and not by 100, so it is a leap year. 1900 is divisible by 100 but not by 400, so it is not. February therefore has 29 days in 2024 and 28 in 2023.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>IsLeapYear(2000);
+DaysInMonth(2023, 11);
+DaysInYear(2024);
+DaysInYear(2100);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>true
+30
+366
+365</pre></div></div></div><div class="why"><p>2000 is divisible by 400, so it is a leap year even though it is a century year. November has 30 days. A leap year has 366 days. 2100 is a century year not divisible by 400, so it has the ordinary 365.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= year &lt;= 9999</code></li>
+<li><code>1 &lt;= month &lt;= 12</code></li>
+<li>The leap-year rule appears only in <code>IsLeapYear</code>.</li>
+<li>No function may print.</li>
+</ul></div>
+  <div class="vs" data-vs="13-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Test the divisible-by-400 case first, then the divisible-by-100 case, then the divisible-by-4 case. <code>DaysInMonth</code> only needs <code>IsLeapYear</code> for February. <code>DaysInYear</code> is a loop over months 1 through 12 whose body is one call.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">bool</span><span class="w"> </span><span class="nf">IsLeapYear</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">year</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">year</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">400</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">year</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">100</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">year</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">4</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">DaysInMonth</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">year</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">month</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">month</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">2</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">IsLeapYear</span><span class="p">(</span><span class="n">year</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="mi">29</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">28</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">month</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">4</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">month</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">6</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">month</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">9</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">month</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">11</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">30</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">31</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">DaysInYear</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">year</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">month</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">month</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">12</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">month</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">DaysInMonth</span><span class="p">(</span><span class="n">year</span><span class="p">,</span><span class="w"> </span><span class="n">month</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Each function does one thing and sits one level above the next: <code>DaysInYear</code> uses <code>DaysInMonth</code>, which uses <code>IsLeapYear</code>. The rule for leap years is written once, so fixing or changing it is a one-place edit. Checking 400 first, then 100, then 4 handles the exceptions in order from most specific to least.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="13-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Two Ways to Ship</h3>
+    <label class="solved"><input type="checkbox" data-solved="13-2"><span>Solved</span></label></header>
+  <div class="prose"><p>An online shop prices shipping by weight. Its old code used one function with a flag parameter:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">ShippingCents</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">weight_grams</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">express</span><span class="p">);</span><span class="w">   </span><span class="c1">// old design: what does `true` mean at a call site?</span></code></pre></div>
+<p>Replace it with three functions that each do one thing:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">BaseShippingCents</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">weight_grams</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">StandardShippingCents</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">weight_grams</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">ExpressShippingCents</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">weight_grams</span><span class="p">);</span></code></pre></div>
+<ul>
+<li><code>BaseShippingCents</code> is the price table: up to and including 500 g costs 400 cents; over 500 g and up to and including 2000 g costs 700 cents; anything heavier costs 1200 cents.</li>
+<li><code>StandardShippingCents</code> costs the base price.</li>
+<li><code>ExpressShippingCents</code> costs twice the base price plus a 250-cent handling fee, but never more than 2500 cents.</li>
+</ul>
+<p>The price table must appear only once: the other two functions must call <code>BaseShippingCents</code>. No function may print.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>weight_grams</code>: the weight of the parcel in grams.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Each function returns an <code>int</code> number of cents. In the examples, the driver prints each returned value on its own line.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>BaseShippingCents(300);
+StandardShippingCents(300);
+ExpressShippingCents(300);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>400
+400
+1050</pre></div></div></div><div class="why"><p>300 g is in the lowest band, so the base price is 400 cents. Standard shipping costs exactly that. Express is 2 * 400 + 250 = 1050 cents, under the 2500 cap.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>BaseShippingCents(500);
+BaseShippingCents(501);
+BaseShippingCents(2000);
+BaseShippingCents(2001);
+ExpressShippingCents(3000);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>400
+700
+700
+1200
+2500</pre></div></div></div><div class="why"><p>The band boundaries belong to the lower band: 500 g and 2000 g are the last weights of their bands, and one gram more moves to the next price. For 3000 g the base price is 1200, so express would be 2 * 1200 + 250 = 2650, which the cap lowers to 2500.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= weight_grams &lt;= 50,000</code></li>
+<li>The band boundaries and prices above are exact.</li>
+<li><code>StandardShippingCents</code> and <code>ExpressShippingCents</code> call <code>BaseShippingCents</code> instead of repeating the price table.</li>
+<li>No function may print.</li>
+</ul></div>
+  <div class="vs" data-vs="13-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Write <code>BaseShippingCents</code> first, as a short chain of <code>if</code> statements. Express shipping is a little arithmetic on the base price followed by one comparison with the cap. Giving the numbers names (<code>const int kExpressFeeCents = 250;</code>) keeps the code readable.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kExpressFeeCents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">250</span><span class="p">;</span>
+<span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kExpressCapCents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2500</span><span class="p">;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">BaseShippingCents</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">weight_grams</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">weight_grams</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">500</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">400</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">weight_grams</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">2000</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">700</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">1200</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">StandardShippingCents</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">weight_grams</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">BaseShippingCents</span><span class="p">(</span><span class="n">weight_grams</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">ExpressShippingCents</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">weight_grams</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">cents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">BaseShippingCents</span><span class="p">(</span><span class="n">weight_grams</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">kExpressFeeCents</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">cents</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">kExpressCapCents</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">kExpressCapCents</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">cents</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The old <code>bool express</code> parameter is gone: choosing between the two services is now done by choosing which function to call, and the call sites say what they mean. The band table lives only in <code>BaseShippingCents</code>, so changing a price is a one-line edit that both services pick up. Because the weight bands are checked in increasing order with <code>&lt;=</code>, each boundary weight falls into the lower band.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="13-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Summarize, Then Describe</h3>
+    <label class="solved"><input type="checkbox" data-solved="13-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A statistics screen shows a short summary of a list of measurements. The first version did everything in one function that looped, computed, and printed. Split it so that computing and formatting are separate jobs, and neither one prints.</p>
+<p>Define this struct and these two functions:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">struct</span><span class="w"> </span><span class="nc">Summary</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">smallest</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">largest</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Summary</span><span class="w"> </span><span class="nf">Summarize</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">values</span><span class="p">);</span>
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Describe</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Summary</span><span class="o">&amp;</span><span class="w"> </span><span class="n">summary</span><span class="p">);</span></code></pre></div>
+<ul>
+<li><code>Summarize</code> finds the smallest value, the largest value, and the sum of all values.</li>
+<li><code>Describe</code> returns the text <code>smallest=S largest=L total=T</code>, with the three numbers filled in and a single space between the parts. For example, <code>smallest=2 largest=9 total=22</code>.</li>
+</ul>
+<p>Neither function may print anything. The caller decides what to do with the results.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>values</code>: the measurements. It contains at least one value.</li>
+<li><code>summary</code>: a <code>Summary</code> produced by <code>Summarize</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>Summarize</code> returns a <code>Summary</code>. <code>Describe</code> returns a <code>std::string</code>. The examples print some values with <code>std::cout</code> in the lines shown in the input.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;int&gt; values = {4, 9, 2, 7};
+Summary s = Summarize(values);
+std::cout &lt;&lt; s.largest - s.smallest &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; Describe(s) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>7
+smallest=2 largest=9 total=22</pre></div></div></div><div class="why"><p>The smallest value is 2, the largest is 9, and the sum is 4 + 9 + 2 + 7 = 22. The first printed line reads fields of the <code>Summary</code> directly (9 - 2 = 7), and the second prints the text from <code>Describe</code>.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;int&gt; values = {-5};
+Summary s = Summarize(values);
+std::cout &lt;&lt; s.largest - s.smallest &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; Describe(s) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0
+smallest=-5 largest=-5 total=-5</pre></div></div></div><div class="why"><p>With a single value, that value is the smallest, the largest, and the total. Negative numbers are written with their minus sign, and the difference between the largest and smallest is 0.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= values.size() &lt;= 100,000</code></li>
+<li><code>-1,000 &lt;= each value &lt;= 1,000</code></li>
+<li><code>Summarize</code> and <code>Describe</code> must not print or read anything.</li>
+<li>The struct must be named <code>Summary</code> and have exactly the fields <code>smallest</code>, <code>largest</code>, and <code>total</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="13-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Start <code>smallest</code> and <code>largest</code> from the first element (<code>values[0]</code>) so they hold real data, then loop over all values updating the three fields. <code>std::to_string(n)</code> turns an <code>int</code> into a <code>std::string</code>, and <code>std::string</code> objects can be joined with <code>+</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Summary</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">smallest</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">largest</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Summary</span><span class="w"> </span><span class="nf">Summarize</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">values</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Summary</span><span class="w"> </span><span class="n">summary</span><span class="p">{</span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span><span class="w"> </span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span><span class="w"> </span><span class="mi">0</span><span class="p">};</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">values</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">value</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">summary</span><span class="p">.</span><span class="n">smallest</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">summary</span><span class="p">.</span><span class="n">smallest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">value</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">summary</span><span class="p">.</span><span class="n">largest</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">summary</span><span class="p">.</span><span class="n">largest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">summary</span><span class="p">.</span><span class="n">total</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">summary</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Describe</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Summary</span><span class="o">&amp;</span><span class="w"> </span><span class="n">summary</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="s">"smallest="</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">summary</span><span class="p">.</span><span class="n">smallest</span><span class="p">)</span><span class="w"> </span><span class="o">+</span>
+<span class="w">         </span><span class="s">" largest="</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">summary</span><span class="p">.</span><span class="n">largest</span><span class="p">)</span><span class="w"> </span><span class="o">+</span>
+<span class="w">         </span><span class="s">" total="</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">summary</span><span class="p">.</span><span class="n">total</span><span class="p">);</span>
+<span class="p">}</span></code></pre></div>
+<p><code>Summarize</code> is a pure calculation: it reads <code>values</code> and returns a <code>Summary</code>, nothing else. <code>Describe</code> is a pure formatting step: it turns a <code>Summary</code> into text. Because neither prints, the caller can show the text on screen, save it to a file, or ignore it and use the numbers. Had <code>Summarize</code> printed its own report, a program that only wanted the total would have been stuck with the output as well. Starting <code>smallest</code> and <code>largest</code> from <code>values[0]</code> is what makes the single-value case in Example 2 come out right.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="13-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Parking Fee in Layers</h3>
+    <label class="solved"><input type="checkbox" data-solved="13-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A parking garage computes a fee from the length of a stay. The pricing has several separate rules, so write each rule as its own small function and build the final fee out of them. The fee is in cents.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">BilledHours</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">minutes</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">FeeForHours</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">hours</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">CapFee</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">cents</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">ParkingFee</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">minutes</span><span class="p">);</span></code></pre></div>
+<ul>
+<li><code>BilledHours(minutes)</code>: a stay of 10 minutes or less is free, so it bills 0 hours. A longer stay is billed in whole hours, rounding any part of an hour <strong>up</strong>. (11 minutes is 1 hour, 60 minutes is 1 hour, 61 minutes is 2 hours.)</li>
+<li><code>FeeForHours(hours)</code>: the first 2 billed hours cost 300 cents each; every hour after that costs 200 cents. 0 hours cost 0.</li>
+<li><code>CapFee(cents)</code>: a fee is never more than 2000 cents. Return <code>cents</code>, or 2000 if <code>cents</code> is larger.</li>
+<li><code>ParkingFee(minutes)</code>: the fee for a stay, built from the three functions above. Its body should be a single line that reads like a sentence.</li>
+</ul>
+<p>None of the functions may print anything.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>minutes</code>: the length of a stay in minutes. It is at least 0.</li>
+<li><code>hours</code>: a number of billed hours, at least 0.</li>
+<li><code>cents</code>: a fee in cents, at least 0.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>Each function returns an <code>int</code>. In the examples, the driver prints each returned value on its own line.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>BilledHours(10);
+BilledHours(11);
+BilledHours(121);
+FeeForHours(3);
+ParkingFee(121);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>0
+1
+3
+800
+800</pre></div></div></div><div class="why"><p>10 minutes is inside the free period, 11 minutes starts the first billed hour, and 121 minutes is 2 hours and 1 minute, which rounds up to 3 hours. Three hours cost 300 + 300 + 200 = 800 cents, which is under the cap, so <code>ParkingFee(121)</code> is also 800.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>FeeForHours(12);
+CapFee(2600);
+CapFee(1500);
+ParkingFee(600);
+ParkingFee(5);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>2600
+2000
+1500
+2000
+0</pre></div></div></div><div class="why"><p>Twelve hours cost 2 * 300 + 10 * 200 = 2600 cents before the cap, and <code>CapFee</code> lowers that to 2000. A fee of 1500 is already under the cap and is unchanged. A 600-minute stay bills 10 hours, which costs 600 + 8 * 200 = 2200 cents, capped to 2000. A 5-minute stay is free.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= minutes &lt;= 10,080</code> (one week).</li>
+<li><code>0 &lt;= hours &lt;= 168</code>, and <code>0 &lt;= cents &lt;= 1,000,000</code>.</li>
+<li>The rules above are exact, including the boundaries at 10, 60, and 120 minutes.</li>
+<li>Each rule appears in only one function, and <code>ParkingFee</code> calls the other three.</li>
+<li>No function may print.</li>
+</ul></div>
+  <div class="vs" data-vs="13-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>For rounding up to whole hours, <code>(minutes + 59) / 60</code> with integer division gives the ceiling of <code>minutes / 60</code>. Put the free-period check before it. <code>FeeForHours</code> has two cases: <code>hours</code> up to 2, and more than 2. Once the three helpers work, <code>ParkingFee</code> is <code>CapFee(FeeForHours(BilledHours(minutes)))</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kFreeMinutes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span>
+<span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kCheapHours</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kCheapRateCents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">300</span><span class="p">;</span>
+<span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kLaterRateCents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">200</span><span class="p">;</span>
+<span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kDailyCapCents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2000</span><span class="p">;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">BilledHours</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">minutes</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">minutes</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="n">kFreeMinutes</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="p">(</span><span class="n">minutes</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">59</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">FeeForHours</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">hours</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">hours</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="n">kCheapHours</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">hours</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">kCheapRateCents</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">kCheapHours</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">kCheapRateCents</span><span class="w"> </span><span class="o">+</span>
+<span class="w">         </span><span class="p">(</span><span class="n">hours</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">kCheapHours</span><span class="p">)</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">kLaterRateCents</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CapFee</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">cents</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">cents</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">kDailyCapCents</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">kDailyCapCents</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">cents</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">ParkingFee</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">minutes</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">CapFee</span><span class="p">(</span><span class="n">FeeForHours</span><span class="p">(</span><span class="n">BilledHours</span><span class="p">(</span><span class="n">minutes</span><span class="p">)));</span>
+<span class="p">}</span></code></pre></div>
+<p>Each function owns one rule: how time becomes billed hours, how hours become money, and the upper limit on money. <code>ParkingFee</code> then reads at the level of the problem statement: take the billed hours, price them, and cap the result. If the garage changes its hourly rate, only <code>FeeForHours</code> and its constants change. Rounding up with <code>(minutes + 59) / 60</code> works because adding 59 pushes any partial hour over the next multiple of 60 before the integer division truncates.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="13-std-map-and-std-set.html"><span>Previous</span><strong><code>std::map</code> and <code>std::set</code></strong></a><a class="next" href="15-navigating-the-command-line.html"><span>Next lesson</span><strong>Navigating the command line</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/13.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

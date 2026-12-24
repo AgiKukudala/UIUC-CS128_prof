@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Allocation of memory to variables on the stack · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="38">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-this-matters" data-marks=""><span>Why this matters</span></a></li><li><a href="#three-kinds-of-memory" data-marks="q:38.static-vs-auto q:38.keyword-static"><span>Three kinds of memory</span></a></li><li><a href="#how-locals-get-their-space" data-marks="q:38.same-layout-new-frame"><span>How locals get their space</span></a></li><li><a href="#sizes-fixed-at-compile-time" data-marks="q:38.array-size"><span>Sizes fixed at compile time</span></a></li><li><a href="#lifetime-ends-at-the-brace" data-marks="q:38.loop-fresh q:38.alive-not-visible"><span>Lifetime ends at the brace</span></a></li><li><a href="#whats-wrong-with-problematic" data-marks="q:38.which-dangles q:38.inner-block"><span>What's wrong with Problematic()</span></a></li><li><a href="#safe-ways-to-return-data" data-marks="q:38.safe-return q:38.static-ref c:38.fix-dangling c:38.two-results"><span>Safe ways to return data</span></a></li><li><a href="#limits-and-what-comes-next" data-marks="q:38.choose-storage"><span>Limits and what comes next</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:38.r-regions q:38.r-address-down q:38.r-recursion-static q:38.r-scope-shadow"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="38-1"><span>Range Out</span></a></li><li><a href="#problem-2" data-pmark="38-2"><span>Lifetimes and Static Counters</span></a></li><li><a href="#problem-3" data-pmark="38-3"><span>Remember the Square</span></a></li><li><a href="#problem-4" data-pmark="38-4"><span>Frog Hop Paths</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 8, lesson 39 of 76</p>
+      <h1>Allocation of memory to variables on the stack</h1>
+      <p class="lede">Local variables get automatic storage in a function's stack frame, sized at compile time and destroyed at the closing brace, which makes the stack fast and also limits what it can do.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-this-matters">Why this matters</h2>
+<p>Last lesson showed what a function call does to the stack: a frame holding the return address, the parameters, and the local variables is pushed when the function is called and popped when it returns. That arrangement is cheap and tidy. It is also rigid, and you will run into the rigidity quickly.</p>
+<p>Suppose you want a function to build a result and hand it back to the caller. Suppose you want an array whose length is only known once the program is running. Suppose you want an object that is created in one function and is still there after that function has finished. Each of these runs into the same machinery: the frame's size is fixed, and the frame disappears on return.</p>
+<p>This lesson looks at how variables get their memory on the stack, what rules follow from that, what goes wrong when a program breaks the rules, and which tools are available for the cases the stack cannot handle.</p>
+<h2 id="three-kinds-of-memory">Three kinds of memory</h2>
+<p>Every object in a C++ program lives in one of three places, and which one decides how long it lasts.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th>Stack</th>
+<th>Free store (heap)</th>
+<th>Static memory</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>What lives there</td>
+<td>Parameters and local variables</td>
+<td>Objects the program creates on request</td>
+<td>Global variables, <code>static</code> variables, string literals</td>
+</tr>
+<tr>
+<td>Created</td>
+<td>When the declaration runs, inside a frame pushed at the call</td>
+<td>When your code asks for it</td>
+<td>Before <code>main</code> starts (globals), or the first time execution reaches the declaration (<code>static</code> locals)</td>
+</tr>
+<tr>
+<td>Destroyed</td>
+<td>When execution leaves the enclosing block</td>
+<td>When your code releases it</td>
+<td>When the program ends</td>
+</tr>
+<tr>
+<td>Size fixed at</td>
+<td>Compile time</td>
+<td>Can be chosen at run time</td>
+<td>Compile time</td>
+</tr>
+<tr>
+<td>Managed by</td>
+<td>The compiler, automatically</td>
+<td>You, explicitly (next lessons)</td>
+<td>The compiler</td>
+</tr>
+</tbody>
+</table></div>
+<p>The stack holds <strong>automatic</strong> variables: ones the compiler creates and destroys for you as execution enters and leaves their block. This is the default for any variable you declare in a function. The free store is for objects that must outlive the function that makes them. The next three lessons teach how to use it. For now, think of it as "where objects go when they must outlive a function."</p>
+<p>Static memory holds objects that exist for the whole run. A local variable declared with the keyword <code>static</code> is the clearest way to see the difference from an automatic one:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">NextId</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">last</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">   </span><span class="c1">// one copy for the whole run, in static memory</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">fresh</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">         </span><span class="c1">// a new variable in the frame of every call</span>
+<span class="w">  </span><span class="n">last</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">last</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="n">fresh</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">fresh</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"last = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">last</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", fresh = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">fresh</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">last</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">NextId</span><span class="p">();</span>
+<span class="w">  </span><span class="n">NextId</span><span class="p">();</span>
+<span class="w">  </span><span class="n">NextId</span><span class="p">();</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>last = 1, fresh = 1
+last = 2, fresh = 1
+last = 3, fresh = 1</pre></div>
+<p><code>fresh</code> is created at the start of every call and thrown away at the end, so it is 1 every time. <code>last</code> is created once, the first time the call reaches its declaration. The <code>= 0</code> initialization runs only that one time, and the value survives from call to call because the variable does not live in any frame. Static variables that you do not initialize start at zero; automatic ones start with whatever bytes happen to be there.</p>
+<p>The name <code>last</code> is visible only inside <code>NextId</code>. Where a variable can be <em>named</em> and how long it <em>lives</em> are separate questions, and the rest of the lesson depends on keeping them apart.</p>
+<section class="deck" data-deck="38.static-vs-auto 38.keyword-static" aria-label="Check yourself"></section>
+<h2 id="how-locals-get-their-space">How locals get their space</h2>
+<p>When a function is compiled, the compiler goes through its parameters and local variables and decides where each will sit inside the frame. Take a function with two locals:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">Layout</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">double</span><span class="w"> </span><span class="n">average</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span>
+<span class="w">  </span><span class="c1">// ...</span>
+<span class="p">}</span></code></pre></div>
+<p>One possible layout of those locals, measured from the stack pointer, looks like this:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  SP --&gt; +----------------------+  offset 0
+         | count     (4 bytes)  |
+         +----------------------+  offset 4
+         | padding   (4 bytes)  |  unused: keeps average aligned
+         +----------------------+  offset 8
+         | average   (8 bytes)  |
+         +----------------------+  offset 16</code></pre></div>
+<p>An <code>int</code> takes four bytes and a <code>double</code> eight on most systems. A <code>double</code> usually has to start at an address divisible by eight, a rule called <strong>alignment</strong>, so the compiler leaves a gap. Real compilers may also reorder variables, or keep some of them in CPU registers instead of memory. You should never depend on a particular layout. What you can depend on is the principle behind every such layout: the compiler picks it while compiling, so each variable sits at a fixed offset from SP, and the total size of the frame is a constant.</p>
+<p>That is why stack allocation is fast. A call does not search for free memory. It moves SP by the frame's size, and every parameter and local has its place at once. A return moves SP back. The space for a variable is reserved by the call, though the variable itself only starts existing when its declaration runs and it is initialized.</p>
+<p>Because every call of a function uses the same layout, two calls of the same function have identical frames at different addresses. Each call gets its own fresh set of variables, which is why a recursive function can have many <code>n</code>s alive at once.</p>
+<section class="deck" data-deck="38.same-layout-new-frame" aria-label="Check yourself"></section>
+<h2 id="sizes-fixed-at-compile-time">Sizes fixed at compile time</h2>
+<p>The fixed layout has a consequence you have already met in the Arrays lesson: the size of a local array must be a <strong>compile-time constant</strong>, a value the compiler can work out while it compiles.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">kSlots</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4</span><span class="p">;</span>
+<span class="kt">int</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="n">kSlots</span><span class="p">];</span><span class="w">       </span><span class="c1">// fine: kSlots is a constant the compiler knows</span></code></pre></div>
+<p>Using a value that only exists at run time is not allowed:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">scores</span><span class="p">[</span><span class="n">n</span><span class="p">];</span><span class="w">          </span><span class="c1">// n is not known until the program runs</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The reason is the offset arithmetic above. If <code>scores</code> could have any length, the compiler could not tell where the variables declared after it start, and it could not tell how far to move SP when the function is called. Every other variable's offset would depend on a number that does not exist yet. Some compilers accept this code as a non-standard extension (the C language calls the feature a variable-length array), but standard C++ does not include it, the extension makes the layout more complicated, and code that relies on it is not portable. Our checks reject it.</p>
+<p>When the size really is only known at run time, use a <code>std::vector</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cin</span><span class="w"> </span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">squares</span><span class="p">(</span><span class="n">n</span><span class="p">);</span><span class="w">          </span><span class="c1">// length chosen at run time</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">squares</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">i</span><span class="p">;</span>
+<span class="w">    </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">squares</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"sum of "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" squares = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-input"><div class="io-label">Input</div><pre>4</pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>sum of 4 squares = 14</pre></div>
+<p>A <code>std::vector</code> fits the rule because the vector object itself has a fixed size, a few fields that sit in the frame like any other variable. The elements are kept somewhere else, in the free store, and that is where a length that is only known at run time becomes possible. The next lessons show how that works.</p>
+<section class="deck" data-deck="38.array-size" aria-label="Check yourself"></section>
+<h2 id="lifetime-ends-at-the-brace">Lifetime ends at the brace</h2>
+<p>A local variable has <strong>automatic storage duration</strong>. It comes into existence when execution reaches its declaration and it is destroyed when execution leaves the block it was declared in, meaning the closing brace of the nearest enclosing <code>{ }</code>. A block can be a function body, a loop body, an <code>if</code> branch, or a bare pair of braces. A parameter lives for the duration of its call.</p>
+<p>The <strong>scope</strong> of a name is the part of the source code where the name can be used. The <strong>lifetime</strong> of an object is the stretch of the program's execution during which it exists. For a local variable the two end at the same brace, but they are not the same thing. A loop body shows the lifetime clearly:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">outside</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">inside</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">   </span><span class="c1">// created here, destroyed at the closing brace</span>
+<span class="w">    </span><span class="n">outside</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">outside</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="n">inside</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">inside</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"i = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", outside = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">outside</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", inside = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">inside</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>i = 0, outside = 1, inside = 1
+i = 1, outside = 2, inside = 1
+i = 2, outside = 3, inside = 1</pre></div>
+<p>Each trip around the loop creates a brand-new <code>inside</code> set to 0 and destroys it at the closing brace, so it reads 1 every time. <code>outside</code> was declared in the enclosing block, so it lives across all three trips. After the loop, <code>i</code> and <code>inside</code> are gone and the names cannot even be written.</p>
+<p>Scope and lifetime differ when one function calls another. While <code>Helper</code> runs, the variable <code>count</code> in <code>Run</code> is not in scope: <code>Helper</code> cannot write its name. But <code>count</code> is very much alive, since <code>Run</code>'s frame is still on the stack below <code>Helper</code>'s.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Helper</span><span class="p">(</span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">where</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="o">*</span><span class="n">where</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">where</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Run</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Helper</span><span class="p">(</span><span class="o">&amp;</span><span class="n">count</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Helper</span><span class="p">(</span><span class="o">&amp;</span><span class="n">count</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">count</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Run</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>2</pre></div>
+<p>Passing the address of a local <em>down</em> to a function you call is always safe. The callee's frame is newer than the caller's, so the object it points to will outlive the callee. The next two sections are about the opposite direction.</p>
+<div class="admonition note">
+<p class="admonition-title">Declaring a variable with the same name in an inner block</p>
+<p>An inner block may declare a variable with the same name as one in an outer block. The inner one <strong>shadows</strong> the outer one: inside the block, the name refers to the new object. The two are separate objects. When the inner block ends, the inner variable is destroyed and the name refers to the outer variable again. Shadowing compiles, but it is a reliable source of confusion, so avoid it in your own code.</p>
+</div>
+<section class="deck" data-deck="38.loop-fresh 38.alive-not-visible" aria-label="Check yourself"></section>
+<h2 id="whats-wrong-with-problematic">What's wrong with Problematic()</h2>
+<p>Here is the bug that the whole lesson has been heading toward:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">Problematic</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">42</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">&amp;</span><span class="n">data</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p><code>data</code> is a local variable, so its lifetime ends at the closing brace of the function. The <code>return</code> hands the caller the address of an object that is destroyed an instant later. The caller receives a <strong>dangling pointer</strong>: a pointer that holds an address where no object lives anymore. Reading or writing through it is undefined behavior. Last lesson showed the mechanism: the frame is popped, and the next call may reuse the same bytes for something else.</p>
+<p>The same bug has other disguises. Returning a reference does exactly the same thing:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="nf">AlsoProblematic</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">42</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">data</span><span class="p">;</span><span class="w">          </span><span class="c1">// a reference to a variable that is about to be destroyed</span>
+<span class="p">}</span></code></pre></div>
+<p>A parameter passed <strong>by value</strong> is a local variable too, so a reference to it dangles just the same:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="nf">Echo</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">text</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">text</span><span class="p">;</span><span class="w">          </span><span class="c1">// text is a copy that lives in Echo's frame</span>
+<span class="p">}</span></code></pre></div>
+<p>And the lifetime does not have to end with a function. It ends with any closing brace:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">inner</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">7</span><span class="p">;</span>
+<span class="w">  </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">inner</span><span class="p">;</span>
+<span class="p">}</span><span class="w">                       </span><span class="c1">// inner is destroyed here</span>
+<span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="c1">// p dangles: undefined behavior</span></code></pre></div>
+<p>The common rule is that <strong>a pointer or reference must never outlive the object it refers to.</strong> Compilers catch some of these. clang warns about the first two with "address of stack memory associated with local variable 'data' returned", but a warning is not guaranteed in every disguise, and the program compiles anyway unless you treat warnings as errors. The older frame must never end up holding an address into a newer one that has since been popped.</p>
+<p>A pointer that leads down into an older frame is safe, because the older frame outlives the newer one:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  +--------------------+
+  | Helper             |
+  |   where = &amp;count   |----+
+  +--------------------+    |
+  | Run                |    |
+  |   count = 0        |&lt;---+
+  +--------------------+</code></pre></div>
+<p>A pointer that leads to a frame that has already been popped is not. After <code>Problematic</code> returns, <code>p</code> in <code>main</code> points into space that is no longer reserved:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  (dead: data = 42)  &lt;---------+
+                               |
+  +--------------------+       |
+  | main               |       |
+  |   p = &amp;data        |-------+
+  +--------------------+</code></pre></div>
+<section class="deck" data-deck="38.which-dangles 38.inner-block" aria-label="Check yourself"></section>
+<h2 id="safe-ways-to-return-data">Safe ways to return data</h2>
+<p>You have several correct options.</p>
+<p><strong>Return by value.</strong> The value is copied out of the frame before the frame disappears, so what the caller gets is its own object. This is the default choice, and it is cheaper than it looks: for objects such as <code>std::string</code>, the compiler can usually build the result directly in the caller's variable.</p>
+<p><strong>Write into the caller's variables.</strong> The caller creates variables, passes their addresses (or references), and the function fills them in. The caller's frame outlives the call, so the writes are safe. This is also how to return several results.</p>
+<p><strong>Return a reference or pointer to something that outlives the call</strong>: an object the caller passed in by reference or pointer, a static object, or a string literal, which lives in static memory.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Greeting</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">text</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"Hello, "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">"!"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">text</span><span class="p">;</span><span class="w">                       </span><span class="c1">// a copy goes back; the local dies safely</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">SplitSeconds</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">minutes</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">seconds</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="o">*</span><span class="n">minutes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60</span><span class="p">;</span><span class="w">             </span><span class="c1">// writes into the caller's variables</span>
+<span class="w">  </span><span class="o">*</span><span class="n">seconds</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">%</span><span class="w"> </span><span class="mi">60</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="nf">Longer</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="p">(</span><span class="n">b</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">size</span><span class="p">())</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">a</span><span class="p">;</span><span class="w">   </span><span class="c1">// refers to the caller's strings</span>
+<span class="p">}</span>
+
+<span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="nf">Label</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="s">"ready"</span><span class="p">;</span><span class="w">                    </span><span class="c1">// string literals live in static memory</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="o">&amp;</span><span class="w"> </span><span class="nf">Counter</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">count</span><span class="p">;</span><span class="w">                      </span><span class="c1">// static: it survives the return</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Greeting</span><span class="p">(</span><span class="s">"class"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">minutes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">seconds</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">SplitSeconds</span><span class="p">(</span><span class="mi">125</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">minutes</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">seconds</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">minutes</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" min "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">seconds</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" s</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"stack"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">second</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"free store"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Longer</span><span class="p">(</span><span class="n">first</span><span class="p">,</span><span class="w"> </span><span class="n">second</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Label</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">Counter</span><span class="p">();</span>
+<span class="w">  </span><span class="n">Counter</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"count = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Counter</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Hello, class!
+2 min 5 s
+free store
+ready
+count = 3</pre></div>
+<p>Each of these is safe for a reason you can state: the returned value is a copy, or the object returned lives in a caller's frame that is older than the call, or in static memory.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: a reference that is only as safe as its source</p>
+<p><code>Longer</code> returns a reference to one of the caller's strings, which is fine as long as those strings are still alive when the result is used. Temporaries break this: in <code>const std::string&amp; r = Longer(std::string("ab"), std::string("c"));</code>, the two temporary strings are destroyed at the end of that statement, and <code>r</code> is left dangling. A function that returns a reference is only safe to call with arguments that will outlive the use of the result.</p>
+</div>
+<p>Static state, as in <code>Counter</code>, works but costs you: every caller shares the one copy, which makes the function harder to test and reason about. Use it sparingly.</p>
+<section class="deck" data-deck="38.safe-return 38.static-ref" aria-label="Check yourself"></section><section class="exercise" id="ex-fix-dangling" data-exercise="38.fix-dangling" aria-label="Exercise"></section><section class="exercise" id="ex-two-results" data-exercise="38.two-results" aria-label="Exercise"></section>
+<h2 id="limits-and-what-comes-next">Limits and what comes next</h2>
+<p>The stack gives you cheap, automatic allocation, and the price is three limits:</p>
+<ol>
+<li><strong>Sizes are fixed at compile time.</strong> A frame has one layout, so local arrays need constant lengths, and you cannot grow a local variable.</li>
+<li><strong>Lifetime is tied to the block.</strong> A local object cannot outlive the function (or block) that declared it. Handing out its address is a bug.</li>
+<li><strong>The stack is small.</strong> Deep recursion or large locals can overflow it, as the last lesson showed.</li>
+</ol>
+<p>Here is how to choose a tool for the common cases:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>You need</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A small value that is only used inside one function</td>
+<td>An ordinary local variable</td>
+</tr>
+<tr>
+<td>To return one value</td>
+<td>Return by value</td>
+</tr>
+<tr>
+<td>To return several values</td>
+<td>Out-parameters (pointers or references), or return a <code>struct</code></td>
+</tr>
+<tr>
+<td>A collection whose length is decided at run time</td>
+<td><code>std::vector</code>, whose elements live on the free store</td>
+</tr>
+<tr>
+<td>State that survives between calls</td>
+<td>A <code>static</code> local or a constant at file scope, sparingly</td>
+</tr>
+<tr>
+<td>An object whose lifetime is not tied to one function, or which is too big for the stack</td>
+<td>The free store</td>
+</tr>
+</tbody>
+</table></div>
+<p>The last row is the topic of the next lessons. The free store is memory that is not part of any frame, so nothing pops it when a function returns. You ask for an object there explicitly, and you are responsible for releasing it explicitly. That gives you the flexibility the stack lacks, and a new set of mistakes to avoid.</p>
+<section class="deck" data-deck="38.choose-storage" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Objects live in one of three places: the <strong>stack</strong> (automatic variables, tied to a block), the <strong>free store</strong> (objects created and released on request), or <strong>static memory</strong> (globals, <code>static</code> variables, string literals, living for the whole run).</li>
+<li>Parameters and locals get their space in the call's frame. The compiler fixes every variable's offset and the frame's total size at compile time, so allocation is just moving the stack pointer.</li>
+<li>Because the layout is fixed, a local array's size must be a compile-time constant. Use <code>std::vector</code> when the size is only known at run time.</li>
+<li>A local has <strong>automatic storage duration</strong>: it is created when its declaration runs and destroyed at the closing brace of its block. A loop body makes a new variable on every trip.</li>
+<li><strong>Scope</strong> is where a name can be used; <strong>lifetime</strong> is when the object exists. A caller's local is alive, but not in scope, while a callee runs.</li>
+<li>Returning (or storing) a pointer or reference to a local, to a by-value parameter, or to a variable in an inner block creates a <strong>dangling</strong> pointer, and using it is undefined behavior.</li>
+<li>Safe ways to get data out: return by value, write into the caller's variables, or return a reference to something that outlives the call (the caller's own object, a <code>static</code>, a string literal).</li>
+<li>Pointers into older frames are safe; pointers that outlive their target are not.</li>
+<li>The stack's limits (fixed sizes, block-tied lifetime, small total size) are why the free store exists.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="38.r-regions 38.r-address-down 38.r-recursion-static 38.r-scope-shadow"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="38-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Range Out</h3>
+    <label class="solved"><input type="checkbox" data-solved="38-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A function should report both the smallest and the largest of three numbers. An earlier attempt built a small local array to hold the two answers and returned its address:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">RangeOf</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">c</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">result</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="n">a</span><span class="p">};</span><span class="w">   </span><span class="c1">// result[0] = smallest, result[1] = largest</span>
+<span class="w">  </span><span class="c1">// ... compare b and c against result[0] and result[1] ...</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span><span class="w">            </span><span class="c1">// BUG: result lives in this call's frame</span>
+<span class="p">}</span></code></pre></div>
+<p>That version is broken: <code>result</code> is destroyed when <code>RangeOf</code> returns, so the caller receives a dangling pointer. Write the safe replacement, which writes its answers into variables that belong to the caller:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">RangeOf</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">c</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">smallest</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">largest</span><span class="p">);</span></code></pre></div>
+<p>Store the smallest of <code>a</code>, <code>b</code>, <code>c</code> in the <code>int</code> that <code>smallest</code> points to, and the largest in the <code>int</code> that <code>largest</code> points to. Either pointer may be <code>nullptr</code>, which means the caller does not want that answer: skip it and write nothing for it.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>a</code>, <code>b</code>, <code>c</code>: the three numbers to compare.</li>
+<li><code>smallest</code>: pointer to the caller's <code>int</code> that should receive the smallest value, or <code>nullptr</code>.</li>
+<li><code>largest</code>: pointer to the caller's <code>int</code> that should receive the largest value, or <code>nullptr</code>.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns nothing. Its effect is on the caller's variables: the <code>int</code> behind <code>smallest</code> (if any) holds the smallest value and the <code>int</code> behind <code>largest</code> (if any) holds the largest. A variable whose pointer was <code>nullptr</code>, or that was not passed at all, is unchanged. The examples print the variables after the call.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int lo = 0;
+int hi = 0;
+RangeOf(7, -2, 4, &amp;lo, &amp;hi);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>lo = -2, hi = 7</pre></div></div></div><div class="why"><p>Of 7, -2, and 4, the smallest is -2 and the largest is 7. The function writes each one into the caller's variable through the pointer.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int lo = 99;
+RangeOf(3, 9, 6, &amp;lo, nullptr);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>lo = 3</pre></div></div></div><div class="why"><p>The caller only asked for the smallest value, so <code>largest</code> is <code>nullptr</code>. The function must write 3 into <code>lo</code> and must not try to dereference the null pointer.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>-1,000,000 &lt;= a, b, c &lt;= 1,000,000</code></li>
+<li><code>smallest</code> and <code>largest</code> are each either <code>nullptr</code> or the address of a valid <code>int</code> in the caller. They never point to each other's variable.</li>
+<li>Do not return a pointer or reference to anything in this function.</li>
+</ul></div>
+  <div class="vs" data-vs="38-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Work out the smallest and largest values in two ordinary local <code>int</code>s first. Only afterwards, check each pointer against <code>nullptr</code> and copy the value out through it. The locals die when the function returns, but copies of their values live on in the caller's variables.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">RangeOf</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">c</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">smallest</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">largest</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">low</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">high</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">b</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">low</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">low</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">low</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">low</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">c</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">b</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">high</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">high</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">high</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">high</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">c</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">smallest</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">*</span><span class="n">smallest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">low</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">largest</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">*</span><span class="n">largest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">high</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span></code></pre></div>
+<p><code>low</code> and <code>high</code> are ordinary locals in <code>RangeOf</code>'s frame, and they are fine to use inside the function. The function never lets their addresses escape. It copies their values into the caller's variables, which sit in a frame that is older than this call and therefore still alive when the function returns. A pointer that leads down into the caller's frame is safe; a pointer that led up to <code>low</code> or <code>high</code> would not be. Each write is guarded by a <code>nullptr</code> check, so asking for only one answer is allowed.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="38-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Lifetimes and Static Counters</h3>
+    <label class="solved"><input type="checkbox" data-solved="38-2"><span>Solved</span></label></header>
+  <div class="prose"><p>Local variables are created fresh and destroyed at the closing brace. A <code>static</code> local is different: there is one copy for the whole run, and it keeps its value between calls. When a recursive function uses both kinds, every frame has its own local variables, but all frames share the one static variable.</p>
+<p>Work out, without running it, exactly what this program prints. For each line, decide which variables are per-frame and which one is shared.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Visit</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">depth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">visits</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">visits</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">visits</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">mine</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">visits</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">depth</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">2</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Visit</span><span class="p">(</span><span class="n">depth</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">    </span><span class="n">Visit</span><span class="p">(</span><span class="n">depth</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"depth "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">depth</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" mine="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">mine</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" visits="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">visits</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">mine</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">top</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Visit</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"top = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">top</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The examples below show two smaller programs, with their output, that exercise one idea each: scope and lifetime in blocks, and the difference between a <code>static</code> and an automatic variable. Use them to check your reading before you try the program above. The full answer to the program above is in the solution.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><p>A C++ program that uses block scope, shadowed names, or <code>static</code> local variables. It reads no input.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The exact text the program writes to standard output: one line per <code>std::cout</code> statement that runs, in the order they run.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>#include &lt;iostream&gt;
+
+int main() {
+  int x = 1;
+  for (int i = 0; i &lt; 3; ++i) {
+    int x = i * 10;
+    x = x + 1;
+    std::cout &lt;&lt; &quot;inner x = &quot; &lt;&lt; x &lt;&lt; &quot;\n&quot;;
+  }
+  {
+    int y = x + 5;
+    x = y;
+  }
+  std::cout &lt;&lt; &quot;outer x = &quot; &lt;&lt; x &lt;&lt; &quot;\n&quot;;
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>inner x = 1
+inner x = 11
+inner x = 21
+outer x = 6</pre></div></div></div><div class="why"><p>The <code>x</code> inside the loop is a new variable on every trip: it is created as <code>i * 10</code>, raised by 1, printed, and destroyed at the closing brace. It shadows the outer <code>x</code>, which stays at 1 the whole time. After the loop, the bare block creates <code>y</code> as <code>1 + 5</code>, and assigns it to the outer <code>x</code>, so the last line prints 6.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>#include &lt;iostream&gt;
+
+int Tally(int add) {
+  static int running = 0;
+  int fresh = 0;
+  running = running + add;
+  fresh = fresh + add;
+  std::cout &lt;&lt; &quot;running=&quot; &lt;&lt; running &lt;&lt; &quot; fresh=&quot; &lt;&lt; fresh &lt;&lt; &quot;\n&quot;;
+  return fresh;
+}
+
+int main() {
+  int a = Tally(5);
+  int b = Tally(2);
+  int c = Tally(a + b);
+  std::cout &lt;&lt; a &lt;&lt; &quot; &quot; &lt;&lt; b &lt;&lt; &quot; &quot; &lt;&lt; c &lt;&lt; &quot;\n&quot;;
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>running=5 fresh=5
+running=7 fresh=2
+running=14 fresh=7
+5 2 7</pre></div></div></div><div class="why"><p><code>fresh</code> starts at 0 in every call, so it always equals that call's <code>add</code>. <code>running</code> is the single static variable: it accumulates 5, then 7, then 14. The third call is <code>Tally(7)</code>, because <code>a + b</code> is <code>5 + 2</code>. The function returns <code>fresh</code>, so <code>a</code>, <code>b</code>, and <code>c</code> are 5, 2, and 7.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The program compiles and runs without undefined behavior, and exits normally.</li>
+<li>A <code>static</code> local is initialized once, the first time execution reaches its declaration. The <code>= 0</code> does not run again on later calls.</li>
+<li>Count each <code>std::cout</code> line once, in execution order.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Keep two lists as you trace: one shared box for the static variable, and one new box per call for the locals. A <code>static</code> variable appears only once, and its value changes as the calls update it. A local such as <code>mine</code> is copied from the static at the moment of its declaration, and it never changes afterward unless the code assigns to it.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p><code>visits</code> is a single object in static memory. <code>mine</code> is a local in each call's frame, set when that call starts to the value <code>visits</code> had just been raised to. A call prints only after both of its recursive calls have finished, so its <code>visits</code> is whatever the counter has reached by then, while its <code>mine</code> is a snapshot from the beginning of the call.</p>
+<p>The calls happen in this order, where each indented call is made by the one above it:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>Visit(0): visits becomes 1, mine = 1
+  Visit(1): visits becomes 2, mine = 2
+    Visit(2): visits becomes 3, mine = 3    prints depth 2 mine=3 visits=3
+    Visit(2): visits becomes 4, mine = 4    prints depth 2 mine=4 visits=4
+  Visit(1) prints                           depth 1 mine=2 visits=4
+  Visit(1): visits becomes 5, mine = 5
+    Visit(2): visits becomes 6, mine = 6    prints depth 2 mine=6 visits=6
+    Visit(2): visits becomes 7, mine = 7    prints depth 2 mine=7 visits=7
+  Visit(1) prints                           depth 1 mine=5 visits=7
+Visit(0) prints                             depth 0 mine=1 visits=7</code></pre></div>
+<p>The depth-0 call is the first to start and the last to finish, so its <code>mine</code> is 1 but by the time it prints, <code>visits</code> has grown to 7. That call returns 1, so <code>main</code> prints <code>top = 1</code>. The complete output is:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>depth 2 mine=3 visits=3
+depth 2 mine=4 visits=4
+depth 1 mine=2 visits=4
+depth 2 mine=6 visits=6
+depth 2 mine=7 visits=7
+depth 1 mine=5 visits=7
+depth 0 mine=1 visits=7
+top = 1</code></pre></div></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="38-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Remember the Square</h3>
+    <label class="solved"><input type="checkbox" data-solved="38-3"><span>Solved</span></label></header>
+  <div class="prose"><p>Squaring a number is cheap, but suppose it were expensive. A function should remember every answer it has computed, so that asking again for the same number returns the stored answer instead of computing it a second time.</p>
+<p>The memory has to survive from one call to the next. A normal local variable cannot do that, because it is destroyed when the call returns. Keep the answers in a <code>static</code> local variable inside the function, where they live in static memory for the whole run:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">CachedSquare</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="o">*</span><span class="w"> </span><span class="n">from_cache</span><span class="p">);</span></code></pre></div>
+<p>Return <code>n * n</code>. Set <code>*from_cache</code> to <code>true</code> if the answer was already stored by an earlier call, and to <code>false</code> if this call had to compute it (in which case it stores the answer for next time).</p>
+<p>The examples use a helper called <code>Show</code>, which is not part of your solution. <code>Show(n)</code> calls your function and prints one line:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">Show</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">from_cache</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">CachedSquare</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">from_cache</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" -&gt; "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">from_cache</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">" hit"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">" miss"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>n</code>: the number to square.</li>
+<li><code>from_cache</code>: pointer to a <code>bool</code> in the caller. Your function writes <code>true</code> or <code>false</code> through it on every call.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns the square of <code>n</code>. Each example prints one line per call in the form <code>n -&gt; square miss</code> when the answer was computed in that call, or <code>n -&gt; square hit</code> when it came from the stored answers.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Show(7);
+Show(8);
+Show(7);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>7 -&gt; 49 miss
+8 -&gt; 64 miss
+7 -&gt; 49 hit</pre></div></div></div><div class="why"><p>The first requests for 7 and 8 have to compute their squares. The third call asks for 7 again, and by then the answer is stored, so it is a hit. The stored answer survived because it was kept in static memory rather than in a frame.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Show(-3);
+Show(0);
+Show(-3);
+Show(0);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>-3 -&gt; 9 miss
+0 -&gt; 0 miss
+-3 -&gt; 9 hit
+0 -&gt; 0 hit</pre></div></div></div><div class="why"><p>Negative numbers and zero are cached like any other. The two examples use different values of <code>n</code>, so each one prints the same lines no matter which of them runs first. In a real program the stored answers last until the program ends.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>-40,000 &lt;= n &lt;= 40,000</code>, so <code>n * n</code> fits in an <code>int</code>.</li>
+<li><code>from_cache</code> is never <code>nullptr</code>.</li>
+<li>The stored answers must live in a <code>static</code> local variable of the function, not in a global variable, and not in anything the caller passes in.</li>
+<li>Do not recompute an answer that is already stored.</li>
+</ul></div>
+  <div class="vs" data-vs="38-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>A <code>std::map&lt;int, int&gt;</code> from each <code>n</code> to its square is a good fit for the storage. Declare it with the keyword <code>static</code> inside the function, so that it is created the first time the function runs and is still there on every later call. Look the number up with <code>find</code> before computing anything.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">CachedSquare</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="o">*</span><span class="w"> </span><span class="n">from_cache</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">cache</span><span class="p">;</span>
+<span class="w">  </span><span class="k">auto</span><span class="w"> </span><span class="n">found</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">cache</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">n</span><span class="p">);</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">found</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="n">cache</span><span class="p">.</span><span class="n">end</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">*</span><span class="n">from_cache</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">found</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">  </span><span class="n">cache</span><span class="p">[</span><span class="n">n</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="w">  </span><span class="o">*</span><span class="n">from_cache</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The <code>static</code> on <code>cache</code> makes it a single object in static memory, created the first time execution reaches its declaration and destroyed when the program ends. Without <code>static</code>, <code>cache</code> would be a new, empty map in every call's frame and every call would be a miss. <code>result</code> is an ordinary local: it exists only for this call, and the function returns a copy of it. The answer that persists is the copy stored in <code>cache</code>, not the local variable.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="38-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Frog Hop Paths</h3>
+    <label class="solved"><input type="checkbox" data-solved="38-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A frog crosses a stream on a row of <code>n</code> stepping stones numbered 1 to <code>n</code>. It starts on the bank (position 0) and has to land exactly on stone <code>n</code>. Each hop is 1, 2, or 3 stones long, and the frog gets bored easily: it never makes two hops of the same length in a row.</p>
+<p>Write a function that lists every possible sequence of hops as a string, with the hop lengths joined by <code>+</code>, for example <code>"1+3+1"</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">HopPaths</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">);</span></code></pre></div>
+<p>List the sequences in the order a recursive search finds them when, at each step, it tries a hop of 1 first, then 2, then 3. That is the same as sorting the strings by their hop lengths, left to right.</p>
+<p>The natural way to write this is a helper function that calls itself. Each call decides one hop, and the variables describing the state of the search (how far is left, what the previous hop was, the path so far) belong to that call's frame. When a call returns, its frame is popped, and the caller's state is exactly as it was, so the caller can try its next choice without any cleanup.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>n</code>: the number of stones, which is also the total distance of the hops.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>A <code>std::vector&lt;std::string&gt;</code> with one string per valid hop sequence, in the order described above. The hop lengths are single digits joined by <code>+</code> with no spaces. The examples print the number of sequences, then each sequence on its own line.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::string&gt; paths = HopPaths(5);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>count: 4
+1+3+1
+2+1+2
+2+3
+3+2</pre></div></div></div><div class="why"><p>Every sequence of 1s, 2s, and 3s that adds up to 5 is a candidate, but the ones with two equal hops in a row are rejected. For example <code>1+1+3</code> and <code>2+2+1</code> are rejected. Only the four listed sequences remain, and they come out in the order that trying 1, then 2, then 3 produces.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::string&gt; paths = HopPaths(2);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>count: 1
+2</pre></div></div></div><div class="why"><p>The sequence <code>1+1</code> adds up to 2, but it has two hops of the same length in a row, so it is not allowed. Only a single hop of 2 is left.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= n &lt;= 12</code></li>
+<li>Every <code>n</code> in the allowed range has at least one valid sequence. For <code>n = 12</code> there are 58.</li>
+<li>Hops are 1, 2, or 3 stones, and the last hop must land exactly on stone <code>n</code>, with no overshooting.</li>
+<li>Two consecutive hops are never the same length.</li>
+</ul></div>
+  <div class="vs" data-vs="38-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Write a helper such as <code>void Hop(int remaining, int last, const std::string&amp; path, std::vector&lt;std::string&gt;* found)</code>. Each call tries hop lengths 1, 2, 3 in a loop and skips any that equals <code>last</code> or is larger than <code>remaining</code>. For each hop that is allowed, it builds the longer path in a local string and calls itself with <code>remaining - step</code>. When <code>remaining</code> reaches 0, the path is complete, so save it and return. Start the first call with <code>last</code> set to 0, since no hop has been taken yet.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Hop</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">remaining</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">last</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">path</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;*</span><span class="w"> </span><span class="n">found</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">remaining</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">found</span><span class="o">-&gt;</span><span class="n">push_back</span><span class="p">(</span><span class="n">path</span><span class="p">);</span>
+<span class="w">    </span><span class="k">return</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">step</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="n">step</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">step</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">step</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">last</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">step</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">remaining</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">continue</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">next</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">path</span><span class="p">.</span><span class="n">empty</span><span class="p">()</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">step</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">path</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">"+"</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">to_string</span><span class="p">(</span><span class="n">step</span><span class="p">);</span>
+<span class="w">    </span><span class="n">Hop</span><span class="p">(</span><span class="n">remaining</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">step</span><span class="p">,</span><span class="w"> </span><span class="n">step</span><span class="p">,</span><span class="w"> </span><span class="n">next</span><span class="p">,</span><span class="w"> </span><span class="n">found</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">HopPaths</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">found</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Hop</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="s">""</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">found</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">found</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Every call to <code>Hop</code> has its own <code>remaining</code>, <code>last</code>, <code>step</code>, and <code>next</code>, so the loop in one frame is undisturbed while deeper frames do their work. The parameter <code>path</code> is a reference to the <code>next</code> string in the caller's frame, which is safe because the caller's frame is older than the call and is still on the stack. The only data that must outlive all the frames is the list of finished paths. It lives in <code>HopPaths</code>, the oldest frame in the whole search, which hands <code>Hop</code> its address; <code>push_back</code> stores a copy of each finished string, so nothing points into a frame that is about to disappear. Finally, <code>HopPaths</code> returns <code>found</code> by value, which is safe for the same reason as any return by value.</p>
+<p>For <code>n = 5</code>, the first call tries a hop of 1, leaving 4 stones. From there a second 1 is skipped (same as the last hop), the hop 2 leads to a state with 2 stones left and nothing legal to do, and the hop 3 leaves 1 stone and then a hop of 1 finishes the path <code>1+3+1</code>. The first call then tries 2, which finds <code>2+1+2</code> and <code>2+3</code>, and finally 3, which finds <code>3+2</code>. The dead end after <code>1+2</code> is simply a frame that returns without saving anything, and its caller carries on with its next choice.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="38-functions-and-the-stack.html"><span>Previous</span><strong>Functions and the stack</strong></a><a class="next" href="40-dynamic-allocation-of-objects-on-the-free-store.html"><span>Next lesson</span><strong>Dynamic allocation of objects on the free store</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/38.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

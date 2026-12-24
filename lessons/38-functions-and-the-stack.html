@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Functions and the stack · CS 128</title>
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="37">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-the-stack-matters" data-marks=""><span>Why the stack matters</span></a></li><li><a href="#where-things-live-in-memory" data-marks="q:37.which-region"><span>Where things live in memory</span></a></li><li><a href="#activation-records" data-marks="q:37.param-is-copy"><span>Activation records</span></a></li><li><a href="#pushing-and-popping" data-marks="q:37.lifo q:37.trace-order"><span>Pushing and popping</span></a></li><li><a href="#the-stack-pointer" data-marks="q:37.offsets"><span>The stack pointer</span></a></li><li><a href="#recursion-as-stacked-frames" data-marks="q:37.after-recursive-call q:37.frames-count c:37.digit-sum q:37.depth-not-count"><span>Recursion as stacked frames</span></a></li><li><a href="#stack-overflow" data-marks="q:37.which-overflows c:37.fix-base"><span>Stack overflow</span></a></li><li><a href="#dead-frames-and-dangling-addresses" data-marks="q:37.after-pop"><span>Dead frames and dangling addresses</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:37.r-shared-pointer q:37.r-separate-locals q:37.r-unwind-math q:37.r-big-local"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="37-1"><span>Push and Pop Log</span></a></li><li><a href="#problem-2" data-pmark="37-2"><span>Robot Routes</span></a></li><li><a href="#problem-3" data-pmark="37-3"><span>Trace the Frames</span></a></li><li><a href="#problem-4" data-pmark="37-4"><span>Your Own Call Stack</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Week 8, lesson 38 of 76</p>
+      <h1>Functions and the stack</h1>
+      <p class="lede">Each function call pushes a frame holding its parameters, locals, and return address onto the call stack, and each return pops it, which explains recursion, overflow, and dead locals.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-the-stack-matters">Why the stack matters</h2>
+<p>A function can be called from a hundred different places, and it has to return to whichever one called it. It can call another function, which calls another, and every one of them has variables with ordinary names like <code>n</code> or <code>result</code> that must not interfere with each other. A function can even call itself, so that two calls that are running at the same moment hold different values in the same parameter. Something in the running program has to keep all of this straight.</p>
+<p>That something is the <strong>call stack</strong>. Every time a function is called, the program sets aside a small block of memory for that one call. Every time a function returns, the block is released. The blocks are stacked in the order the calls happened, newest on top.</p>
+<p>You never write code to manage this; the compiler does it. But you need a picture of it, for three reasons. Recursion only makes sense once you can see each call holding its own copy of the parameters. Several crashes that look mysterious (a program that dies after thousands of recursive calls, a pointer that suddenly holds nonsense) are explained by what happens to the stack. And every memory lesson later in this course builds on this picture.</p>
+<h2 id="where-things-live-in-memory">Where things live in memory</h2>
+<p>When your program runs, its memory is divided into regions, each used for a different kind of data. A typical picture, with high addresses at the top:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  high addresses
+  +----------------------------+
+  | stack                      |  frames of the running functions
+  |   (grows downward)         |
+  |             |              |
+  |             v              |
+  |                            |
+  |             ^              |
+  |             |              |
+  |   (grows upward)           |
+  | free store ("heap")        |  objects created on request
+  +----------------------------+
+  | static data                |  globals, static variables, string literals
+  +----------------------------+
+  | code                       |  the machine instructions of your functions
+  +----------------------------+
+  low addresses</code></pre></div>
+<ul>
+<li><strong>Code</strong> holds the compiled instructions of every function. It does not change while the program runs.</li>
+<li><strong>Static data</strong> holds objects that exist for the whole run: global variables, <code>static</code> variables, and string literals.</li>
+<li>The <strong>stack</strong> holds the data of the functions that are running right now.</li>
+<li>The <strong>free store</strong> (also called the heap) holds objects that the program creates explicitly and that can outlive the function that created them. It is the subject of the lessons after this one; for now it is enough to know it exists.</li>
+</ul>
+<p>This lesson is about the stack.</p>
+<div class="admonition note">
+<p class="admonition-title">The stack is an implementation detail</p>
+<p>The C++ standard never uses the word "stack" for this. It only specifies how long each variable lives and what happens when you use it. Every mainstream compiler implements those rules with a call stack, though, and the exact layout (which direction it grows, where each variable sits) differs between systems. Treat the diagrams in this lesson as an accurate model, not as a promise about any particular machine.</p>
+</div>
+<section class="deck" data-deck="37.which-region" aria-label="Check yourself"></section>
+<h2 id="activation-records">Activation records</h2>
+<p>Each call to a function gets its own <strong>activation record</strong>, also called a <strong>stack frame</strong> or just a <strong>frame</strong>: the block of stack memory that belongs to that one call. A frame holds:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Return address</td>
+<td>Where in the caller's code to resume once this call finishes</td>
+</tr>
+<tr>
+<td>Parameters</td>
+<td>One variable per parameter, initialized from the arguments of this call</td>
+</tr>
+<tr>
+<td>Local variables</td>
+<td>Every variable declared in the function body</td>
+</tr>
+<tr>
+<td>Bookkeeping</td>
+<td>Saved CPU state the compiler needs to restore on return; you never name it</td>
+</tr>
+</tbody>
+</table></div>
+<p>A parameter is just a local variable whose starting value comes from the caller. This is why a by-value parameter behaves as a copy: it is a different object, in a different frame, from the caller's variable. Changing it cannot touch the caller's.</p>
+<p>Here is a pointer parameter, from the Pointers lesson. The frame of <code>AddOne</code> holds a variable <code>n</code> whose value is the address of an object that lives in <code>main</code>'s frame:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  +----------------------------+
+  | AddOne                     |
+  |   return to: main          |
+  |   n = address of count     |----+
+  +----------------------------+    |
+  | main                       |    |
+  |   count = 5                |&lt;---+
+  +----------------------------+</code></pre></div>
+<p>That is why a callee can modify the caller's object through a pointer or a reference: the caller's frame is still on the stack, below the callee's, and the address leads there. Only the top frame is running, but every frame beneath it is still alive, waiting for its call to return.</p>
+<section class="deck" data-deck="37.param-is-copy" aria-label="Check yourself"></section>
+<h2 id="pushing-and-popping">Pushing and popping</h2>
+<p>Calling a function <strong>pushes</strong> a new frame on top of the stack. Returning from it <strong>pops</strong> that frame off. Here is a program whose output shows the order:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Square</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  enter Square("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  leave Square("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">SumOfSquares</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"enter SumOfSquares("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Square</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">second</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Square</span><span class="p">(</span><span class="n">b</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"leave SumOfSquares</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">second</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"enter main</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">SumOfSquares</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"total = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>enter main
+enter SumOfSquares(3, 4)
+  enter Square(3)
+  leave Square(3)
+  enter Square(4)
+  leave Square(4)
+leave SumOfSquares
+total = 25</pre></div>
+<p>Each <code>enter</code> is a push and each <code>leave</code> is a pop. Here is the stack while the first <code>Square(3)</code> is running. A <code>?</code> means the space has been reserved but nothing meaningful has been stored there yet:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  +--------------------------------+
+  | Square                         |  &lt;-- top: running now
+  |   return to: SumOfSquares      |
+  |   n      = 3                   |
+  |   result = ?                   |
+  +--------------------------------+
+  | SumOfSquares                   |
+  |   return to: main              |
+  |   a      = 3                   |
+  |   b      = 4                   |
+  |   first  = ?                   |
+  |   second = ?                   |
+  +--------------------------------+
+  | main                           |
+  |   total  = ?                   |
+  +--------------------------------+</code></pre></div>
+<p>When <code>Square(3)</code> returns, its frame is popped and <code>SumOfSquares</code> is on top again. The value 9 was handed back and stored in <code>first</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  +--------------------------------+
+  | SumOfSquares                   |  &lt;-- top again
+  |   return to: main              |
+  |   a      = 3                   |
+  |   b      = 4                   |
+  |   first  = 9                   |
+  |   second = ?                   |
+  +--------------------------------+
+  | main                           |
+  |   total  = ?                   |
+  +--------------------------------+</code></pre></div>
+<p>The call <code>Square(4)</code> then pushes a new frame into the space the first one used. (We draw the newest frame on top, like a pile of plates. On most machines the addresses actually decrease as the stack grows.)</p>
+<p>Notice the rule at work: the most recently called function is always the first to return. This is <strong>last in, first out</strong> (LIFO), and it is the defining property of a stack. A function cannot return while a function it called is still running, so the frames always unwind in exactly the reverse of the order they were pushed.</p>
+<div class="admonition tip">
+<p class="admonition-title">A debugger shows this picture</p>
+<p>When a debugger stops at a breakpoint, its "call stack" or "backtrace" view lists the frames from the newest at the top to <code>main</code> at the bottom. Reading it tells you not just where you are but how the program got there, and each frame can be opened to inspect that call's parameters and locals.</p>
+</div>
+<section class="deck" data-deck="37.lifo 37.trace-order" aria-label="Check yourself"></section>
+<h3 id="how-a-value-gets-back-to-the-caller">How a value gets back to the caller</h3>
+<p>A return value cannot stay in the callee's frame, because that frame is about to disappear. Before the pop, the value is copied to a place the caller can read it (on most machines, a CPU register). The caller then stores it, as <code>first = 9</code> above. What reaches the caller is always a copy, which is exactly why returning by value is safe. Hold on to this thought; the last section of the lesson shows what goes wrong when a function returns something that is not a copy.</p>
+<h2 id="the-stack-pointer">The stack pointer</h2>
+<p>The running code has to find the variables in the top frame. The CPU has a register called the <strong>stack pointer</strong> (SP) that holds the address of the top of the stack, which is the start of the current frame. The compiler decides the layout of every frame when it compiles the function, so each variable has a fixed <strong>offset</strong> from SP. For <code>Square</code>, one possible layout is:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  SP --&gt; +--------------------+  offset 0
+         | result  (4 bytes)  |
+         +--------------------+  offset 4
+         | n       (4 bytes)  |
+         +--------------------+  offset 8
+         | return address     |  (8 bytes on a 64-bit machine)
+         +--------------------+</code></pre></div>
+<p>The statement <code>result = n * n;</code> compiles to something like "read the 4 bytes at SP + 4, multiply, write the answer to SP + 0." A call and its return move SP like this:</p>
+<ol>
+<li>The caller arranges the arguments so the callee finds them as its parameters.</li>
+<li>The return address is saved.</li>
+<li>SP moves down by the size of the callee's frame. This one step makes room for every parameter and local at once.</li>
+<li>The callee body runs, reaching every variable as SP plus an offset.</li>
+<li>On return, SP moves back up by the same amount, the return address is used to jump back, and the caller continues right after its call. SP is where it was before the call, so the caller's own variables are again at their usual offsets.</li>
+</ol>
+<p>Two consequences matter. First, nothing is searched for or looked up at run time: allocating a frame is a subtraction and freeing it is an addition. Second, the code for <code>Square</code> never contains a fixed address for <code>n</code>. It contains an offset from SP, and SP is different for every call. That is how the same function body can be running in two frames at once, which is what recursion needs.</p>
+<div class="admonition note">
+<p class="admonition-title">Frame pointers</p>
+<p>Many compilers also keep a second register, the <strong>frame pointer</strong>, aimed at a fixed spot in the current frame, and use offsets from it instead. The idea is identical, and the SP-only picture above is enough for this course.</p>
+</div>
+<p>You can see different frames at different addresses by printing the address of a local in a recursive function:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Dive</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">depth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">local</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">depth</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"depth "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">depth</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" local at "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">&amp;</span><span class="n">local</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">depth</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Dive</span><span class="p">(</span><span class="n">depth</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Dive</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>depth 1 local at 0x16d755b58
+depth 2 local at 0x16d755b38
+depth 3 local at 0x16d755b18</code></pre></div>
+<p>Your addresses will differ, and they change from run to run. What does not change is the pattern: the three variables named <code>local</code> are three separate objects at three different addresses, and on most machines each deeper call sits at a lower address than the one before. The gap, <code>0x20</code> or 32 bytes here, is the size of one frame. It depends on the compiler and its optimization settings.</p>
+<section class="deck" data-deck="37.offsets" aria-label="Check yourself"></section>
+<h2 id="recursion-as-stacked-frames">Recursion as stacked frames</h2>
+<p>A <strong>recursive</strong> function calls itself. The stack makes this unremarkable: each call is just another push, with its own copy of every parameter and local. Here is <code>Factorial</code> with a trace that indents each line by the depth of the call:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Indent</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">depth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">depth</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  "</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Factorial</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">depth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Indent</span><span class="p">(</span><span class="n">depth</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"call Factorial("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">Factorial</span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="n">depth</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Indent</span><span class="p">(</span><span class="n">depth</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"return "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" from Factorial("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">answer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Factorial</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"answer = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">answer</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>call Factorial(3)
+  call Factorial(2)
+    call Factorial(1)
+    return 1 from Factorial(1)
+  return 2 from Factorial(2)
+return 6 from Factorial(3)
+answer = 6</pre></div>
+<p>At the moment <code>Factorial(1)</code> is about to return, the stack holds four frames:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  +-------------------------------------+
+  | Factorial  n = 1, depth = 2         |  &lt;-- top
+  |            result = 1               |
+  +-------------------------------------+
+  | Factorial  n = 2, depth = 1         |  waiting for its call
+  |            result = 1               |
+  +-------------------------------------+
+  | Factorial  n = 3, depth = 0         |  waiting for its call
+  |            result = 1               |
+  +-------------------------------------+
+  | main       answer = ?               |
+  +-------------------------------------+</code></pre></div>
+<p>There are three variables named <code>n</code> and three named <code>result</code>, all alive at once, all different objects. The top frame returns 1 and is popped. The frame for <code>n = 2</code> was paused in the middle of <code>result = n * Factorial(...)</code>; it resumes, computes <code>2 * 1</code>, stores 2 in its own <code>result</code>, and returns. The frame for <code>n = 3</code> then computes <code>3 * 2</code>. Recursion works because each frame remembers where its call left off, and the <strong>base case</strong> (here <code>n &lt;= 1</code>) is the call that finally returns without pushing another frame.</p>
+<section class="deck" data-deck="37.after-recursive-call 37.frames-count" aria-label="Check yourself"></section><section class="exercise" id="ex-digit-sum" data-exercise="37.digit-sum" aria-label="Exercise"></section>
+<h3 id="the-stack-holds-a-chain-not-a-tree">The stack holds a chain, not a tree</h3>
+<p>A function that makes two recursive calls produces a tree of calls, but the stack only ever holds one path through that tree. Take <code>Fib</code>, where each call makes two further calls:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Indent</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">depth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">depth</span><span class="p">;</span><span class="w"> </span><span class="o">++</span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  "</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Fib</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">depth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Indent</span><span class="p">(</span><span class="n">depth</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"call Fib("</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">")</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">n</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="mi">2</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Fib</span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="n">depth</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">second</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Fib</span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="n">depth</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">    </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">first</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">second</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Indent</span><span class="p">(</span><span class="n">depth</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"return "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Fib</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>call Fib(3)
+  call Fib(2)
+    call Fib(1)
+    return 1
+    call Fib(0)
+    return 0
+  return 1
+  call Fib(1)
+  return 1
+return 2</pre></div>
+<p>There are five calls in total, but never more than three frames of <code>Fib</code> at once. <code>Fib(1)</code> and <code>Fib(0)</code> each return before the next one starts, so the second reuses the space the first gave back. What limits the stack is the <strong>depth</strong> of the recursion, the longest chain of calls waiting on each other, not the total number of calls.</p>
+<div class="admonition tip">
+<p class="admonition-title">Store each call in its own variable</p>
+<p>The program computes <code>first</code> and <code>second</code> in separate statements on purpose. If you wrote <code>Fib(n - 1, ...) + Fib(n - 2, ...)</code> in a single expression, C++ does not say which call runs first, and the trace could come out in a different order on a different compiler. Whenever the order of calls matters, give each one its own statement.</p>
+</div>
+<section class="deck" data-deck="37.depth-not-count" aria-label="Check yourself"></section>
+<h2 id="stack-overflow">Stack overflow</h2>
+<p>The stack is a fixed-size region of memory. Its size is set when the program starts and it cannot grow without limit; a common default is 8 MB on Linux and macOS, and 1 MB on Windows. Every frame uses some of it. If calls nest so deeply that the stack runs out of room, the program has a <strong>stack overflow</strong> and the operating system ends it, usually with a segmentation fault.</p>
+<p>The usual cause is recursion that does not stop. This function sums the numbers from <code>n</code> down to 1, and works for any positive <code>n</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">SumTo</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">SumTo</span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="p">}</span></code></pre></div>
+<p>Called as <code>SumTo(-1)</code>, it never reaches <code>n == 0</code>. It calls <code>SumTo(-2)</code>, then <code>SumTo(-3)</code>, and each call pushes another frame that can never be popped. Some hundreds of thousands of calls later, the stack is exhausted:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>$ ./a.out
+Segmentation fault: 11</code></pre></div>
+<p>The exact message depends on your system and shell. With a sanitizer enabled you would instead see a report that names "stack-overflow".</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: a missing or unreachable base case</p>
+<p>Every recursive function needs a base case that returns without recursing, and every recursive call has to move closer to it. Here the test <code>n == 0</code> is only reachable from non-negative inputs. Writing the check as <code>n &lt;= 0</code> would fix it. When a recursive program crashes after a long delay, suspect the base case first.</p>
+</div>
+<p>Deep recursion is not the only way to run out. A very large local variable takes its space from the same stack, in one frame:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">Process</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">samples</span><span class="p">[</span><span class="mi">10000000</span><span class="p">];</span><span class="w">   </span><span class="c1">// about 40 MB: far more than the whole stack</span>
+<span class="w">  </span><span class="n">samples</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>A <code>std::vector</code> handles this differently. The vector object itself is small and sits in the frame, while its elements are stored in the free store, which you will meet in the next lessons.</p>
+<section class="deck" data-deck="37.which-overflows" aria-label="Check yourself"></section><section class="exercise" id="ex-fix-base" data-exercise="37.fix-base" aria-label="Exercise"></section>
+<h2 id="dead-frames-and-dangling-addresses">Dead frames and dangling addresses</h2>
+<p>Popping a frame does not erase it. The only thing that changes is SP, which moves back up. The bytes of the old frame stay where they were until a later call pushes a new frame over them. The memory is no longer yours, and the variables that lived in it no longer exist, but nothing announces that.</p>
+<p>This is the reason a function must never return the address of one of its own locals:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="nf">MakeTen</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">ten</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">&amp;</span><span class="n">ten</span><span class="p">;</span><span class="w">                      </span><span class="c1">// address of a variable that is about to die</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Add</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">sum</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">sum</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">MakeTen</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Add</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">p</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">   </span><span class="c1">// undefined behavior</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Follow the stack through three moments. First, while <code>MakeTen</code> is running:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  +--------------------------+
+  | MakeTen                  |  &lt;-- top
+  |   ten = 10               |
+  +--------------------------+
+  | main                     |
+  |   p = ?                  |
+  +--------------------------+</code></pre></div>
+<p>Second, after <code>MakeTen</code> has returned. Its frame is popped, so SP has moved back to the top of <code>main</code>'s frame, but the old bytes were not touched. <code>p</code> holds the address of a variable that is no longer reserved for anything:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  old bytes: ten = 10   &lt;----------+   (no longer reserved)
+                                   |
+  +--------------------------+     |
+  | main                     |     |
+  |   p = address of ten     |-----+   &lt;-- top
+  +--------------------------+</code></pre></div>
+<p>Third, while <code>Add</code> is running. It pushes its own frame into the space <code>MakeTen</code> just gave up:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  +--------------------------+
+  | Add                      |  &lt;-- top
+  |   a = 3                  |
+  |   b = 4                  |
+  |   sum = 7                |  &lt;-- may sit on the bytes where ten was
+  +--------------------------+
+  | main                     |
+  |   p = address of ten     |
+  +--------------------------+</code></pre></div>
+<p>Right after the second moment, <code>*p</code> may still read 10, because nothing has overwritten the bytes, and the bug seems not to be a bug. After the third, the new call's variables may occupy those same bytes, so <code>*p</code> might read 7, or anything else. The language promises nothing at all: using the address of a dead local is <strong>undefined behavior</strong>, so the program can print a stale value, print garbage, or crash, and it may behave differently after an unrelated change elsewhere in the program.</p>
+<p>A pointer like <code>p</code> is called a <strong>dangling pointer</strong>: it still holds an address, but the object at that address is gone. A reference to a local that has been returned dangles in the same way. The compiler can catch the obvious cases; clang reports</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>warning: address of stack memory associated with local variable 'ten' returned</code></pre></div>
+<p>but it cannot catch every case, and a warning is easy to ignore. Treat it as an error.</p>
+<p>The same leftover bytes cause the opposite surprise. A local variable you forget to initialize holds whatever the previous occupant of those bytes left behind:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">First</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">secret</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1234</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">secret</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Second</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">unset</span><span class="p">;</span><span class="w">                       </span><span class="c1">// never assigned</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">unset</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w">      </span><span class="c1">// undefined behavior: may print 1234</span>
+<span class="p">}</span></code></pre></div>
+<p>If <code>Second()</code> is called right after <code>First()</code>, its frame can sit exactly where the frame of <code>First()</code> was, and some builds print <code>1234</code>. Other builds print something else. Always initialize your locals.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: returning the address of a local</p>
+<p>Returning <code>&amp;local</code>, or returning a reference to a variable declared inside the function, hands the caller a way to reach memory that the return itself just gave up. Returning the value (<code>return local;</code>) is safe, because a copy goes back. What to do when you need a result larger than a copy, or an object that outlives the call, is the subject of the next lessons.</p>
+</div>
+<section class="deck" data-deck="37.after-pop" aria-label="Check yourself"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>Each call pushes an <strong>activation record</strong> (stack frame) onto the <strong>call stack</strong>; each return pops it. The stack is last in, first out.</li>
+<li>A frame holds the return address, the parameters, and the local variables of one call, plus some bookkeeping. Parameters are locals initialized from the arguments.</li>
+<li>The <strong>stack pointer</strong> marks the top of the stack. The compiler fixes every variable's offset from it, so allocating a frame is just moving SP, and the same code can run in many frames at once.</li>
+<li>Recursion is ordinary calls: every call has its own frame with its own copies of the parameters and locals, and the frames unwind in reverse order.</li>
+<li>Stack usage is set by the <strong>depth</strong> of the chain of active calls, not by the total number of calls.</li>
+<li>The stack has a fixed size. Runaway recursion, or a huge local variable, causes a <strong>stack overflow</strong>.</li>
+<li>Popping a frame moves SP; it does not erase memory. A pointer or reference to a local is a <strong>dangling</strong> pointer once its function returns, and using it is undefined behavior.</li>
+<li>A return value is copied out before the frame disappears, so returning by value is safe.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="37.r-shared-pointer 37.r-separate-locals 37.r-unwind-math 37.r-big-local"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="37-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Push and Pop Log</h3>
+    <label class="solved"><input type="checkbox" data-solved="37-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A teaching tool wants to show students the order in which stack frames are created and destroyed. It does this with a function that calls itself <code>n</code> times in a row and logs what each call does.</p>
+<p>Write a recursive function that prints one line when each call begins and one line just before each call returns:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">void</span><span class="w"> </span><span class="nf">PushPopLog</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">);</span></code></pre></div>
+<p>The call <code>PushPopLog(k)</code> is the one whose parameter is <code>k</code>. When it begins it prints <code>push k</code>. Then it makes the call <code>PushPopLog(k - 1)</code>. When that call has finished, it prints <code>pop k</code> and returns. A call whose parameter is 0 or less does nothing at all: it prints nothing and makes no further calls.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>n</code>: the parameter of the outermost call.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>For <code>n &gt;= 1</code>, <code>2 * n</code> lines: <code>push n</code>, <code>push n-1</code>, ..., <code>push 1</code>, followed by <code>pop 1</code>, <code>pop 2</code>, ..., <code>pop n</code>. Each line ends with a newline. For <code>n &lt;= 0</code>, nothing is printed.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>PushPopLog(3);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>push 3
+push 2
+push 1
+pop 1
+pop 2
+pop 3</pre></div></div></div><div class="why"><p>The call with parameter 3 is pushed first, so it logs <code>push 3</code> first, and the call with parameter 1 is pushed last. Frames are popped in the reverse order, so <code>pop 1</code> comes before <code>pop 2</code> and <code>pop 3</code> comes last.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::cout &lt;&lt; &quot;start\n&quot;;
+PushPopLog(0);
+std::cout &lt;&lt; &quot;end\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>start
+end</pre></div></div></div><div class="why"><p>A parameter of 0 is the base case: the function returns immediately without printing, so only the two lines from the surrounding code appear.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= n &lt;= 1000</code></li>
+<li>Use recursion. Do not use a loop, and do not store the numbers in a container.</li>
+<li>Print each line with a trailing <code>"\n"</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="37-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Think about where in the function the two <code>std::cout</code> statements go relative to the recursive call. One must run before the frame for <code>k - 1</code> exists, and the other after that frame has been popped.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">PushPopLog</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"push "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">PushPopLog</span><span class="p">(</span><span class="n">n</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"pop "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The base case returns before any output, which handles <code>n &lt;= 0</code> and also ends the chain of calls. Otherwise the function prints <code>push n</code>, which happens as its frame comes into use, then calls itself with <code>n - 1</code>, which pushes a frame on top of it. That deeper call, and everything it calls, finishes first. Only then does execution come back to the next line of this frame, which prints <code>pop n</code>. Each frame still has its own <code>n</code>, which is how <code>pop 2</code> prints the 2 even though the deeper calls have already run with 1 and 0.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="37-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Robot Routes</h3>
+    <label class="solved"><input type="checkbox" data-solved="37-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A delivery robot is <code>south</code> blocks south and <code>east</code> blocks east of its depot. On each move it goes one block north or one block west. Once it is in the same row or the same column as the depot (<code>south == 0</code> or <code>east == 0</code>), only one route is left: straight ahead. Otherwise, the number of routes is the number of routes after a northward move plus the number after a westward move.</p>
+<p>Write a recursive function that counts the routes and also measures how much stack the recursion needs:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">Routes</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">south</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">east</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">depth</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">calls</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">peak</span><span class="p">);</span></code></pre></div>
+<ul>
+<li><code>depth</code> is the number of active <code>Routes</code> frames, counting the current one. The outermost call is made with <code>depth</code> equal to 1, and every recursive call passes <code>depth + 1</code>.</li>
+<li>At the start of every call, add 1 to <code>*calls</code>. If <code>depth</code> is greater than <code>*peak</code>, set <code>*peak</code> to <code>depth</code>.</li>
+<li>The caller sets <code>*calls</code> and <code>*peak</code> to 0 before the outermost call. Your function must never reset them.</li>
+<li>Return the number of routes.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>south</code>, <code>east</code>: the robot's distance from the depot, in blocks.</li>
+<li><code>depth</code>: the depth of this call (1 for the outermost call).</li>
+<li><code>calls</code>: pointer to a counter of the total number of calls made so far.</li>
+<li><code>peak</code>: pointer to the largest depth seen so far.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The function returns the number of routes. Through <code>calls</code> and <code>peak</code> it reports the total number of calls made and the greatest number of <code>Routes</code> frames that were on the stack at the same time. The examples print all three numbers.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int calls = 0;
+int peak = 0;
+int routes = Routes(3, 3, 1, &amp;calls, &amp;peak);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>routes = 20, calls = 39, peak depth = 6</pre></div></div></div><div class="why"><p>There are 20 routes, and finding them takes 39 calls. The stack never holds more than 6 frames at once: the longest chain of waiting calls goes <code>(3,3)</code>, <code>(2,3)</code>, <code>(2,2)</code>, <code>(1,2)</code>, <code>(1,1)</code>, <code>(0,1)</code>, and the call at <code>(0,1)</code> returns without calling anything. Calls that have returned have left the stack, so the 39 calls reuse the same few frames of space.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int calls = 0;
+int peak = 0;
+int routes = Routes(0, 5, 1, &amp;calls, &amp;peak);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>routes = 1, calls = 1, peak depth = 1</pre></div></div></div><div class="why"><p>The robot is already in the depot's row, so the first call is the base case: one route, one call, and a stack that never grows past the single frame.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= south &lt;= 10</code> and <code>0 &lt;= east &lt;= 10</code></li>
+<li>The outermost call is always made with <code>depth = 1</code> and with both counters at 0.</li>
+<li><code>calls</code> and <code>peak</code> are never <code>nullptr</code>.</li>
+<li>The route count fits in an <code>int</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="37-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Do the bookkeeping first, at the very top of the function, before the base-case check. That way the base-case calls are counted too. The two recursive calls both pass <code>depth + 1</code>: they are siblings, and each is one level deeper than the current frame.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">Routes</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">south</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">east</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">depth</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">calls</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">peak</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="o">*</span><span class="n">calls</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">depth</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="o">*</span><span class="n">peak</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="o">*</span><span class="n">peak</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">depth</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">south</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">east</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">north_first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Routes</span><span class="p">(</span><span class="n">south</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="n">east</span><span class="p">,</span><span class="w"> </span><span class="n">depth</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="n">calls</span><span class="p">,</span><span class="w"> </span><span class="n">peak</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">west_first</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Routes</span><span class="p">(</span><span class="n">south</span><span class="p">,</span><span class="w"> </span><span class="n">east</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="n">depth</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="n">calls</span><span class="p">,</span><span class="w"> </span><span class="n">peak</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">north_first</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">west_first</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Every call, including the base cases, counts itself and checks whether its depth is a new record. The two recursive calls are made one after the other, not nested inside each other: when the first returns, its frame is popped before the second one is pushed. So both siblings are at depth <code>depth + 1</code>, and the peak depth grows only with the longest single chain of calls (at most <code>south + east</code> frames for a grid with both sides at least 1), while <code>calls</code> grows much faster with the size of the whole call tree.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="37-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Trace the Frames</h3>
+    <label class="solved"><input type="checkbox" data-solved="37-3"><span>Solved</span></label></header>
+  <div class="prose"><p>Every function call gets its own frame, so two variables with the same name in different frames are different objects. Pointers can still connect the frames: a callee that holds the address of a caller's variable can change it.</p>
+<p>Work out, without running it, exactly what this program prints. Draw the stack as you go, and be careful about which variable named <code>x</code> or <code>total</code> each line refers to.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Bump</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">total</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span>
+<span class="w">  </span><span class="o">*</span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">*</span><span class="n">total</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">x</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Bump: x="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" total="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="o">*</span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">Twice</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Bump</span><span class="p">(</span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">total</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Bump</span><span class="p">(</span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">total</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Twice: x="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" total="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">total</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">100</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Twice</span><span class="p">(</span><span class="n">x</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"main: x="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" total="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">total</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" result="</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The examples below show two smaller programs in the same style, with their output, so you can check your method before you try the one above. The full answer to the program above is in the solution.</p></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><p>A C++ program with several functions, in which the same variable names appear in different frames. It reads no input.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The exact text the program writes to standard output: one line per <code>std::cout</code> statement that runs, in the order they run.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>#include &lt;iostream&gt;
+
+int Climb(int level) {
+  int mine = level * 10;
+  if (level &lt; 3) {
+    int above = Climb(level + 1);
+    mine = mine + above;
+  }
+  std::cout &lt;&lt; &quot;level &quot; &lt;&lt; level &lt;&lt; &quot; mine=&quot; &lt;&lt; mine &lt;&lt; &quot;\n&quot;;
+  return mine;
+}
+
+int main() {
+  int top = Climb(1);
+  std::cout &lt;&lt; &quot;top = &quot; &lt;&lt; top &lt;&lt; &quot;\n&quot;;
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>level 3 mine=30
+level 2 mine=50
+level 1 mine=60
+top = 60</pre></div></div></div><div class="why"><p>Three frames of <code>Climb</code> are on the stack at the deepest point, each with its own <code>mine</code> (10, 20, and 30). The innermost call prints first and returns 30. The frame for level 2 then resumes, adds 30 to its own <code>mine</code> to get 50, prints, and returns. Level 1 does the same with 50 and gets 60.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>#include &lt;iostream&gt;
+
+int Inner(int n) {
+  int local = n + 1;
+  std::cout &lt;&lt; &quot;Inner: &quot; &lt;&lt; local &lt;&lt; &quot;\n&quot;;
+  return local * 2;
+}
+
+int Outer(int n) {
+  int local = n * 10;
+  int got = Inner(local);
+  std::cout &lt;&lt; &quot;Outer: local=&quot; &lt;&lt; local &lt;&lt; &quot; got=&quot; &lt;&lt; got &lt;&lt; &quot;\n&quot;;
+  return local + got;
+}
+
+int main() {
+  int local = 1;
+  int out = Outer(local);
+  std::cout &lt;&lt; &quot;main: local=&quot; &lt;&lt; local &lt;&lt; &quot; out=&quot; &lt;&lt; out &lt;&lt; &quot;\n&quot;;
+  return 0;
+}</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>Inner: 11
+Outer: local=10 got=22
+main: local=1 out=32</pre></div></div></div><div class="why"><p>All three functions have a variable called <code>local</code>, and they hold 1, 10, and 11 at the same time. <code>Inner</code> changes nothing outside its own frame, so when it returns, <code>Outer</code>'s <code>local</code> is still 10 and <code>main</code>'s is still 1. Only the return values (22, then 32) travel back to the callers.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li>The program compiles and runs without undefined behavior, and exits normally.</li>
+<li>Count each <code>std::cout</code> line once, in execution order, not in the order the statements appear in the source.</li>
+<li>Treat <code>x</code>, <code>total</code>, and <code>local</code> as different variables whenever they are declared in different functions.</li>
+</ul></div>
+  <p class="muted">Work this one out by hand or in a terminal, then compare with the solution.</p>
+  <details><summary>Hint</summary><div class="prose"><p>Draw one box per call, with that call's parameters and locals inside it, and add a new box on top every time a function is called. A pointer parameter is an arrow into an older box. When a function returns, cross out its box and carry only the return value into the box below.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><p>Start with <code>main</code>: its frame holds <code>x = 1</code> and <code>total = 100</code>. The call <code>Twice(x)</code> pushes a frame whose own <code>x</code> is a copy of 1 and whose <code>total</code> starts at 0:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  +--------------------------------+
+  | Twice   x = 1, total = 0       |  &lt;-- top
+  +--------------------------------+
+  | main    x = 1, total = 100     |
+  +--------------------------------+</code></pre></div>
+<p>The first <code>Bump(x, &amp;total)</code> pushes a frame with a copy of <code>x</code> (1) and a pointer to the <code>total</code> in <code>Twice</code>'s frame, not the one in <code>main</code>'s:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>  +--------------------------------+
+  | Bump    x = 1, total -&gt; Twice  |  &lt;-- top
+  +--------------------------------+
+  | Twice   x = 1, total = 0       |
+  +--------------------------------+
+  | main    x = 1, total = 100     |
+  +--------------------------------+</code></pre></div>
+<p><code>Bump</code> raises its own copy of <code>x</code> to 11, then adds it to the <code>int</code> the pointer leads to, so <code>Twice</code>'s <code>total</code> becomes 11. It prints <code>Bump: x=11 total=11</code>. When <code>Bump</code> returns, its frame is popped. <code>Twice</code>'s <code>x</code> is still 1, because <code>Bump</code> only changed its copy.</p>
+<p>The second call starts with a fresh <code>Bump</code> frame, again with <code>x = 1</code> (a copy of <code>Twice</code>'s unchanged <code>x</code>). That becomes 11, and <code>Twice</code>'s <code>total</code> goes from 11 to 22. It prints <code>Bump: x=11 total=22</code>.</p>
+<p>Back in <code>Twice</code>: <code>x</code> is 1 and <code>total</code> is 22, so it prints <code>Twice: x=1 total=22</code> and returns 22. In <code>main</code>, <code>x</code> and <code>total</code> were never touched, so the last line is <code>main: x=1 total=100 result=22</code>. All together:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>Bump: x=11 total=11
+Bump: x=11 total=22
+Twice: x=1 total=22
+main: x=1 total=100 result=22</code></pre></div></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="37-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>Your Own Call Stack</h3>
+    <label class="solved"><input type="checkbox" data-solved="37-4"><span>Solved</span></label></header>
+  <div class="prose"><p>A file-system tool stores a tree of folders as a list of child lists: <code>children[i]</code> holds the numbers of the folders directly inside folder <code>i</code>, in the order they should be visited. Folder <code>0</code> is the root. Every folder other than the root appears in exactly one child list, so the data really is a tree.</p>
+<p>A <strong>pre-order visit</strong> goes to a folder first, then visits each of its children, in order, each one completely (including everything inside it) before moving to the next.</p>
+<p>The obvious way to write this is a recursive function, and a recursive version would be correct. But the tool must also handle folders nested a million levels deep, and a recursion that deep needs a million frames, which overflows the stack. Your job is to write the visit <strong>without recursion</strong>, using a <code>std::vector</code> as your own stack of frames, and to report how deep the recursive version's call stack would have gotten.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">VisitOrder</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">children</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">max_depth</span><span class="p">);</span></code></pre></div>
+<ul>
+<li>Return the folder numbers in pre-order.</li>
+<li>Set <code>*max_depth</code> to the largest number of frames that would be on the call stack at one time if each folder's visit were a recursive call: that is the number of folders on the longest path from the root down to a folder with no children, counting both ends.</li>
+<li>If <code>children</code> is empty, return an empty vector and set <code>*max_depth</code> to 0.</li>
+<li>Do not call <code>VisitOrder</code> (or any helper) recursively.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>children</code>: <code>children[i]</code> lists the children of folder <code>i</code>, in visiting order. Folder numbers are <code>0</code> to <code>children.size() - 1</code>.</li>
+<li><code>max_depth</code>: pointer to an <code>int</code> that your function sets before it returns.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>A <code>std::vector&lt;int&gt;</code> holding every folder number exactly once, in pre-order, and the value stored through <code>max_depth</code>. Example 1 prints both. Example 2 prints a short summary instead, because a million folder numbers are too many to list.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::vector&lt;std::vector&lt;int&gt;&gt; children = {{1, 2}, {3, 4}, {5}, {}, {6}, {}, {}};
+int max_depth = 0;
+std::vector&lt;int&gt; order = VisitOrder(children, &amp;max_depth);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>order: 0 1 3 4 6 2 5
+max depth: 4</pre></div></div></div><div class="why"><p>Folder 0 has children 1 and 2. The visit goes into folder 1 first and finishes everything inside it (3, then 4 and its child 6) before it moves on to folder 2 and its child 5. The longest path is 0, 1, 4, 6, which has four folders, so a recursive visit would have had at most four frames waiting at once.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>int n = 1000000;
+std::vector&lt;std::vector&lt;int&gt;&gt; children(n);
+for (int i = 0; i + 1 &lt; n; ++i) {
+  children[i].push_back(i + 1);
+}
+int max_depth = 0;
+std::vector&lt;int&gt; order = VisitOrder(children, &amp;max_depth);</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>visited 1000000 nodes, first 0, last 999999, max depth 1000000</pre></div></div></div><div class="why"><p>This tree is one long chain: folder <code>i</code> contains only folder <code>i + 1</code>. A recursive visit would need a million frames at once, far more than the stack can hold, but an explicit stack that lives in a <code>std::vector</code> only needs memory for a million small records.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= children.size() &lt;= 1,000,000</code></li>
+<li>The data is a valid tree rooted at folder <code>0</code>: every folder number is in range, and no folder appears more than once across all the child lists.</li>
+<li>No recursion. Keep your own stack in a <code>std::vector</code>.</li>
+<li><code>max_depth</code> is never <code>nullptr</code>.</li>
+</ul></div>
+  <div class="vs" data-vs="37-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>An activation record for "visiting folder <code>f</code>" has to remember two things: which folder it belongs to, and which of that folder's children it will visit next. Make a small <code>struct</code> with those two fields and keep a <code>std::vector</code> of them. Pushing a frame is <code>push_back</code>, popping is <code>pop_back</code>, and <code>back()</code> is the frame that is running. Each time the top frame has another child, push a frame for it; when it has none left, pop. Record the folder in the output vector at the moment its frame is pushed, and update <code>*max_depth</code> from the vector's size at the same moment.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstddef&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Frame</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">node</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">next_child</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">VisitOrder</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&gt;&amp;</span><span class="w"> </span><span class="n">children</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">max_depth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">order</span><span class="p">;</span>
+<span class="w">  </span><span class="o">*</span><span class="n">max_depth</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">children</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">order</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Frame</span><span class="o">&gt;</span><span class="w"> </span><span class="n">stack</span><span class="p">;</span>
+<span class="w">  </span><span class="n">stack</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">Frame</span><span class="p">{</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">});</span>
+<span class="w">  </span><span class="n">order</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+<span class="w">  </span><span class="o">*</span><span class="n">max_depth</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">stack</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">Frame</span><span class="w"> </span><span class="n">top</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">stack</span><span class="p">.</span><span class="n">back</span><span class="p">();</span>
+<span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">kids</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">children</span><span class="p">[</span><span class="k">static_cast</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="o">&gt;</span><span class="p">(</span><span class="n">top</span><span class="p">.</span><span class="n">node</span><span class="p">)];</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">top</span><span class="p">.</span><span class="n">next_child</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">kids</span><span class="p">.</span><span class="n">size</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="kt">int</span><span class="w"> </span><span class="n">child</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">kids</span><span class="p">[</span><span class="n">top</span><span class="p">.</span><span class="n">next_child</span><span class="p">];</span>
+<span class="w">      </span><span class="n">stack</span><span class="p">.</span><span class="n">back</span><span class="p">().</span><span class="n">next_child</span><span class="w"> </span><span class="o">+=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">      </span><span class="n">order</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">child</span><span class="p">);</span>
+<span class="w">      </span><span class="n">stack</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">Frame</span><span class="p">{</span><span class="n">child</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">});</span>
+<span class="w">      </span><span class="kt">int</span><span class="w"> </span><span class="n">depth</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">stack</span><span class="p">.</span><span class="n">size</span><span class="p">());</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">depth</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="o">*</span><span class="n">max_depth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="o">*</span><span class="n">max_depth</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">depth</span><span class="p">;</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">stack</span><span class="p">.</span><span class="n">pop_back</span><span class="p">();</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">order</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Each <code>Frame</code> plays the role of an activation record: <code>node</code> is the parameter, and <code>next_child</code> is the "where did I leave off" information that the return address provides in a real frame. The loop runs the top frame one step at a time. If the top frame has an unvisited child, the loop advances that frame's <code>next_child</code> (so that when control comes back to it, it continues with the following child), records the child in the output, and pushes a frame for it. If every child has been visited, the frame is popped, which is the same as the recursive call returning.</p>
+<p>Two details are worth noticing. The code copies the top frame into a local variable <code>top</code> instead of holding a reference to <code>stack.back()</code>, because <code>push_back</code> can move the vector's elements to new memory, and a reference to an old element would then dangle: the same kind of bug as a pointer to a popped frame. For the same reason the update to <code>next_child</code> is made through <code>stack.back()</code> before the <code>push_back</code>, never after it. And the stack's size is exactly the number of frames the recursive version would have on its call stack, which is why <code>stack.size()</code> gives the answer for <code>max_depth</code>.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="37-streams-and-input-validation-continued.html"><span>Previous</span><strong>Streams and input validation, continued</strong></a><a class="next" href="39-allocation-of-memory-to-variables-on-the-stack.html"><span>Next lesson</span><strong>Allocation of memory to variables on the stack</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/37.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

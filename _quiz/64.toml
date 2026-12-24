@@ -1,0 +1,513 @@
+[[mcq]]
+id = "two-types"
+after = "Static type and dynamic type"
+ask = '''Just after `p = &b;` runs, what has changed about `p`'s two types?'''
+code = '''
+struct Base {};
+struct Left : public Base {};
+struct Right : public Base {};
+
+int main() {
+  Left a;
+  Right b;
+  Base* p = &a;
+  p = &b;
+}
+'''
+verify = "compiles"
+right = ['''The dynamic type of `*p` is now `Right`''', '''The dynamic type follows whatever object is pointed at. The static type was fixed by the declaration `Base* p` and never changes.''']
+wrong = [
+  ['''The static type of `*p` is now `Right`''', '''The static type comes from the source code of the declaration. Assigning a pointer cannot rewrite it.'''],
+  ['''Both types of `*p` are now `Right`''', '''Through `p` the compiler still only knows it has a `Base`, so members declared only in `Right` are not reachable.'''],
+  ['''Neither, as both were set when declared''', '''Only the static type is set by the declaration. The dynamic type depends on the run-time target.'''],
+]
+
+[[mcq]]
+id = "static-binding"
+after = "The problem: static binding"
+ask = '''What does this print?'''
+code = '''
+class Lamp {
+ public:
+  std::string Kind() const { return "lamp"; }
+};
+
+class Lantern : public Lamp {
+ public:
+  std::string Kind() const { return "lantern"; }
+};
+
+void Show(const Lamp& l) { std::cout << l.Kind() << " "; }
+
+int main() {
+  Lantern x;
+  Show(x);
+  std::cout << x.Kind();
+}
+'''
+verify = "output"
+right = ['''`lamp lantern`''', '''`Kind` is not virtual, so the static type binds the call. Inside `Show` that is `Lamp`; for `x.Kind()` it is `Lantern`.''']
+wrong = [
+  ['''`lantern lantern`''', '''The reference does refer to a `Lantern`, but without `virtual` the object's real type is never consulted.'''],
+  ['''`lamp lamp`''', '''`x` itself is declared `Lantern`, so a direct call on it finds the derived version.'''],
+  ['''`lantern lamp`''', '''Each call follows the declared type at that spot: `const Lamp&` in `Show`, `Lantern` in `main`.'''],
+]
+
+[[mcq]]
+id = "virtual-placement"
+after = "`virtual` and dynamic binding"
+ask = '''`virtual` was written only in the derived class. What does this print?'''
+code = '''
+class Base {
+ public:
+  int Id() const { return 1; }
+};
+
+class Derived : public Base {
+ public:
+  virtual int Id() const { return 2; }
+};
+
+int main() {
+  Derived d;
+  Base& b = d;
+  std::cout << b.Id();
+}
+'''
+verify = "output"
+right = ['''`1`''', '''The call is looked up in `Base`, the static type, and `Base::Id` is not virtual. Virtualness flows downward from the class that declares it, never upward.''']
+wrong = [
+  ['''`2`''', '''`virtual` in `Derived` only affects calls made through `Derived` or classes below it. `Base` never learns of it.'''],
+  ['''`12`''', '''A call runs exactly one function body. Only an explicit `Base::Id()` would run the other one too.'''],
+  ['''A compile error''', '''Redeclaring a function as virtual in a derived class is legal, which is why this mistake is silent.'''],
+]
+
+[[mcq]]
+id = "walk-up"
+after = "Tracing a call"
+ask = '''What does this print?'''
+code = '''
+struct A {
+  virtual char Tag() const { return 'A'; }
+};
+struct B : public A {
+  char Tag() const override { return 'B'; }
+};
+struct C : public B {};
+struct D : public C {
+  char Tag() const override { return 'D'; }
+};
+
+int main() {
+  C c;
+  D d;
+  A* p = &c;
+  B* q = &d;
+  std::cout << p->Tag() << q->Tag();
+}
+'''
+verify = "output"
+right = ['''`BD`''', '''Lookup starts at the dynamic type and walks up. `C` defines nothing, so `B`'s version runs; the object behind `q` is a `D`.''']
+wrong = [
+  ['''`AD`''', '''Having no override in `C` does not send the call back to the static type. The search goes up one class at a time, reaching `B` first.'''],
+  ['''`AB`''', '''These are the answers by static type. `Tag` is virtual, so the objects decide.'''],
+  ['''`BB`''', '''`q` is a `B*`, but `D` overrides the virtual function, and the object is a `D`.'''],
+]
+
+[[mcq]]
+id = "base-calls-virtual"
+after = "Calls made inside the base class are dynamic too"
+ask = '''What does this print?'''
+code = '''
+class Report {
+ public:
+  virtual std::string Body() const { return "empty"; }
+  std::string Page() const { return "<" + Body() + ">"; }
+};
+
+class Sales : public Report {
+ public:
+  std::string Body() const override { return "sales"; }
+};
+
+int main() {
+  Sales s;
+  std::cout << s.Page();
+}
+'''
+verify = "output"
+right = ['''`<sales>`''', '''Inside `Page`, `Body()` means `this->Body()`. That is a virtual call through a pointer to a `Sales` object.''']
+wrong = [
+  ['''`<empty>`''', '''`Page` lives in `Report`, but the object running it is still a `Sales`, so the virtual call reaches the override.'''],
+  ['''`empty`''', '''`Page` is inherited and runs on `s`, so the angle brackets are still added.'''],
+  ['''A compile error''', '''`Page` is a public member of the base, so a `Sales` object can call it.'''],
+]
+
+[[mcq]]
+id = "override-catches"
+after = "`override`: the compiler's safety net"
+ask = '''Which line of `Square` causes a compile error?'''
+code = '''
+class Shape {
+ public:
+  virtual int Sides() const { return 0; }
+  virtual void Scale(int k) {}
+  int Id() const { return 1; }
+};
+
+class Square : public Shape {
+ public:
+  int Sides() const override { return 4; }
+  void Scale(int factor) override {}
+  int Id() const override { return 2; }
+};
+'''
+verify = "error"
+error_line = 12
+right = ['''The `Id` line''', '''`Shape::Id` is not virtual, so there is nothing to override, and `override` makes the compiler say so.''']
+wrong = [
+  ['''The `Scale` line''', '''Parameter names are not part of the signature. `factor` and `k` are both just an `int`.'''],
+  ['''The `Sides` line''', '''Name, parameters and `const` all match a virtual function, so this is a proper override.'''],
+  ['''None of them does''', '''A matching name is not enough for `override`. The base function must also be virtual.'''],
+]
+
+[[code]]
+id = "fix-silent-override"
+after = "`override`: the compiler's safety net"
+title = "Why is the override ignored?"
+kind = "function"
+prompt = '''
+`Describe` prints `parcel` even for an `Express` object. Fix the two classes so that calling through a `const Parcel&` gives the object's own cost and label. Add `override` where it belongs.
+'''
+starter = '''
+class Parcel {
+ public:
+  std::string Label() const { return "parcel"; }
+  virtual int Cost() const { return 5; }
+};
+
+class Express : public Parcel {
+ public:
+  std::string Label() const { return "express"; }
+  int Cost() { return 12; }
+};
+
+std::string Describe(const Parcel& p) {
+  return p.Label() + " " + std::to_string(p.Cost());
+}
+'''
+solution = '''
+class Parcel {
+ public:
+  virtual std::string Label() const { return "parcel"; }
+  virtual int Cost() const { return 5; }
+};
+
+class Express : public Parcel {
+ public:
+  std::string Label() const override { return "express"; }
+  int Cost() const override { return 12; }
+};
+
+std::string Describe(const Parcel& p) {
+  return p.Label() + " " + std::to_string(p.Cost());
+}
+'''
+hint = '''There are two different bugs: one in the base class and one in the signature of a derived function.'''
+takeaway = '''An override needs `virtual` in the base and an identical signature, `const` included; `override` checks both.'''
+[[code.tests]]
+run = '''Express e;
+std::cout << Describe(e);'''
+expect = "express 12"
+[[code.tests]]
+run = '''Parcel p;
+std::cout << Describe(p);'''
+expect = "parcel 5"
+
+[[mcq]]
+id = "value-vector"
+after = "A feed of mixed posts"
+ask = '''What does this print?'''
+code = '''
+struct Coin {
+  virtual int Value() const { return 1; }
+};
+struct Silver : public Coin {
+  int Value() const override { return 10; }
+};
+struct Worn : public Silver {};
+
+int main() {
+  Coin c;
+  Silver s;
+  Worn w;
+  std::vector<Coin*> bag = {&c, &s, &w};
+  int total = 0;
+  for (const Coin* x : bag) {
+    total += x->Value();
+  }
+  std::cout << total;
+}
+'''
+verify = "output"
+right = ['''`21`''', '''Each call uses the nearest definition from the object's own class upward: `1` for the `Coin`, `10` for the `Silver`, and `10` for `Worn`, which inherits it.''']
+wrong = [
+  ['''`3`''', '''This binds every call by the element type `Coin*`. `Value` is virtual, so each object decides.'''],
+  ['''`12`''', '''`Worn` does not fall back to `Coin` when it has no override. The search stops at `Silver` first.'''],
+  ['''`30`''', '''The plain `Coin` object has nothing derived about it, so it is worth `1`.'''],
+]
+
+[[code]]
+id = "override-extends"
+after = "A feed of mixed posts"
+title = "Extend the base message"
+kind = "function"
+prompt = '''
+Write `Urgent`, derived from `Notice`. Its `Format` should return the base class's formatted text with `"URGENT: "` in front. Do not repeat the base's formatting logic.
+'''
+given = '''
+class Notice {
+ public:
+  explicit Notice(const std::string& text) : text_(text) {}
+  virtual std::string Format() const { return "[" + text_ + "]"; }
+
+ private:
+  std::string text_;
+};
+
+std::string Board(const std::vector<const Notice*>& all) {
+  std::string out;
+  for (const Notice* n : all) {
+    out += n->Format() + ";";
+  }
+  return out;
+}
+'''
+starter = '''
+class Urgent : public Notice {
+ public:
+  explicit Urgent(const std::string& text) : Notice(text) {}
+};
+'''
+solution = '''
+class Urgent : public Notice {
+ public:
+  explicit Urgent(const std::string& text) : Notice(text) {}
+  std::string Format() const override { return "URGENT: " + Notice::Format(); }
+};
+'''
+hint = '''Call the base version with its class name in front, or you will recurse.'''
+takeaway = '''`Base::Func()` inside an override runs the base version once, so you add to it instead of copying it.'''
+[[code.tests]]
+run = '''Urgent u("fire");
+std::cout << Board({&u});'''
+expect = "URGENT: [fire];"
+[[code.tests]]
+run = '''Notice a("lunch");
+Urgent b("");
+std::cout << Board({&a, &b});'''
+expect = "[lunch];URGENT: [];"
+
+[[mcq]]
+id = "cast-null"
+after = "Downcasting with `dynamic_cast`"
+ask = '''What does this print?'''
+code = '''
+struct Media {
+  virtual ~Media() = default;
+};
+struct Video : public Media {};
+struct Clip : public Video {};
+
+int main() {
+  Clip c;
+  Video v;
+  Media* a = &c;
+  Media* b = &v;
+  std::cout << (dynamic_cast<Video*>(a) != nullptr);
+  std::cout << (dynamic_cast<Clip*>(b) != nullptr);
+}
+'''
+verify = "output"
+right = ['''`10`''', '''A `Clip` is a `Video`, so the first cast succeeds. The object behind `b` is only a `Video`, so casting it to `Clip*` gives `nullptr`.''']
+wrong = [
+  ['''`00`''', '''The first cast does not require the exact type. Any object derived from `Video` passes.'''],
+  ['''`11`''', '''`dynamic_cast` checks the real object. A plain `Video` has no `Clip` part, so that cast fails.'''],
+  ['''`01`''', '''This is reversed: casting works toward a type the object is, not toward a type derived from it.'''],
+]
+
+[[mcq]]
+id = "cast-needs-virtual"
+after = "Downcasting with `dynamic_cast`"
+ask = '''What happens with this code?'''
+code = '''
+struct Node {
+  int id = 0;
+};
+struct Leaf : public Node {};
+
+int main() {
+  Leaf leaf;
+  Node* p = &leaf;
+  Leaf* q = dynamic_cast<Leaf*>(p);
+  std::cout << (q != nullptr);
+}
+'''
+verify = "error"
+error_has = "polymorphic"
+right = ['''It does not compile''', '''`Node` has no virtual function, so its objects carry no run-time type information for the cast to check.''']
+wrong = [
+  ['''It prints `1`''', '''The object really is a `Leaf`, but a downcasting `dynamic_cast` needs a base class with at least one virtual function.'''],
+  ['''It prints `0`''', '''A null result is for a failed check at run time. Here the check cannot be generated at all.'''],
+  ['''It throws `std::bad_cast`''', '''Only the reference form throws, and this code never gets as far as running.'''],
+]
+
+[[type]]
+id = "cast-expression"
+after = "Downcasting with `dynamic_cast`"
+ask = '''`Animal* a` may point to a `Dog` (which is derived from the polymorphic class `Animal`). Write the expression that gives a `Dog*`, or `nullptr` if it is not a dog.'''
+answers = ["dynamic_cast<Dog*>(a)", "dynamic_cast<Dog*>(a);"]
+why = '''`dynamic_cast<Dog*>(a)` checks the object's dynamic type at run time. Test the result against `nullptr` before using it.'''
+
+[[mcq]]
+id = "which-kind"
+after = "Three kinds of polymorphism"
+ask = '''Which call has its target function chosen only while the program runs?'''
+code = '''
+struct Pen {
+  virtual void Draw() const {}
+};
+void Print(int) {}
+void Print(double) {}
+template <typename T>
+T Twice(T x) { return x + x; }
+
+void Use(const Pen& pen) {
+  Print(3);        // A
+  Print(2.5);      // B
+  Twice(4);        // C
+  pen.Draw();      // D
+}
+'''
+verify = "compiles"
+right = ['''Call D''', '''`Draw` is virtual and called through a reference, so the object passed to `Use` decides. This is inclusion polymorphism.''']
+wrong = [
+  ['''Call C''', '''Templates are parametric polymorphism: the compiler creates `Twice<int>` while compiling.'''],
+  ['''Calls A and B''', '''Overloading is ad hoc polymorphism. The argument types are known to the compiler, so it picks then.'''],
+  ['''Calls C and D''', '''`Twice` is settled at compile time. Only the virtual call waits for run time.'''],
+]
+
+[[mcq]]
+id = "r-param-kinds"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct Cat {
+  virtual std::string Say() const { return "mew "; }
+};
+struct Lion : public Cat {
+  std::string Say() const override { return "roar "; }
+};
+
+void ByValue(Cat c) { std::cout << c.Say(); }
+void ByRef(const Cat& c) { std::cout << c.Say(); }
+void ByPtr(const Cat* c) { std::cout << c->Say(); }
+
+int main() {
+  Lion l;
+  ByValue(l);
+  ByRef(l);
+  ByPtr(&l);
+}
+'''
+verify = "output"
+right = ['''`mew roar roar `''', '''Passing by value builds a plain `Cat`. A reference and a pointer both reach the original `Lion`.''']
+wrong = [
+  ['''`roar roar roar `''', '''The by-value parameter is a new `Cat` object, so its dynamic type is `Cat`, however virtual `Say` is.'''],
+  ['''`mew mew roar `''', '''References get dynamic binding just as pointers do.'''],
+  ['''`mew mew mew `''', '''`Say` is virtual, so the static type `Cat` does not decide for the reference or the pointer.'''],
+]
+
+[[mcq]]
+id = "r-qualified"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct A {
+  virtual int Get() const { return 1; }
+};
+struct B : public A {
+  int Get() const override { return A::Get() + 10; }
+};
+struct C : public B {
+  int Get() const override { return B::Get() + 100; }
+};
+
+int main() {
+  C c;
+  A& a = c;
+  std::cout << a.Get();
+}
+'''
+verify = "output"
+right = ['''`111`''', '''The virtual call reaches `C::Get`. Each qualified call then runs exactly the named version: `C` adds to `B`, which adds to `A`.''']
+wrong = [
+  ['''`101`''', '''`B::Get()` runs the whole of `B`'s function, which itself adds `10` to `A`'s result.'''],
+  ['''`1`''', '''`a` is declared `A&`, but `Get` is virtual, so the `C` object decides.'''],
+  ['''`11`''', '''That would be the answer for a `B` object. The dynamic type here is `C`.'''],
+]
+
+[[mcq]]
+id = "r-const-mismatch"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct Base {
+  virtual void Hit(double) { std::cout << "base"; }
+};
+struct Derived : public Base {
+  void Hit(int) { std::cout << "derived"; }
+};
+
+int main() {
+  Derived d;
+  Base* p = &d;
+  p->Hit(2);
+}
+'''
+verify = "output"
+right = ['''`base`''', '''`Hit(int)` has a different parameter list, so it is a new function rather than an override. `override` would have reported this.''']
+wrong = [
+  ['''`derived`''', '''The argument being an `int` does not matter: the call is looked up in `Base`, where only `Hit(double)` exists.'''],
+  ['''Nothing is printed''', '''The `int` converts to `double` and calls `Base::Hit`, which no one has overridden.'''],
+  ['''A compile error''', '''Without `override`, declaring a similar function is perfectly legal, which is why the bug is silent.'''],
+]
+
+[[mcq]]
+id = "r-ref-cast"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct Door {
+  virtual ~Door() = default;
+};
+struct Gate : public Door {};
+
+int main() {
+  Door d;
+  Door& r = d;
+  try {
+    Gate& g = dynamic_cast<Gate&>(r);
+    std::cout << "gate";
+  } catch (const std::bad_cast&) {
+    std::cout << "bad";
+  }
+}
+'''
+verify = "output"
+right = ['''`bad`''', '''The object is only a `Door`. A reference cannot be null, so a failed reference cast throws `std::bad_cast`.''']
+wrong = [
+  ['''`gate`''', '''`dynamic_cast` checks the real object, and a `Door` is not a `Gate`.'''],
+  ['''Nothing at all''', '''This imagines a null reference being returned quietly. The reference form signals failure by throwing.'''],
+  ['''A compile error''', '''`Door` has a virtual destructor, which makes it polymorphic, so the cast is allowed.'''],
+]
