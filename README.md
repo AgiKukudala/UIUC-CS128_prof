@@ -14,7 +14,7 @@ Created with the help of multiple CS 128 students.
 | --- | --- |
 | **80 lessons** | One for each of the course's 76 lessons, in the same order, and four more on proficiency exam topics |
 | **1,130 multiple-choice questions** | Placed inside the readings, with an explanation for every option, right or wrong |
-| **166 coding exercises** | Compiled and tested on the page when you run the site on a Mac |
+| **166 coding exercises** | Compiled and tested on the page when you run the site on your Mac, Windows or Linux computer |
 | **320 practice problems** | Four per lesson, from easy to hard, to solve in VS Code or on paper |
 | **Spaced review** | Missed questions return at the end of the lesson, and the rest come back after 1, 3, 7, 16 and 35 days |
 
@@ -57,6 +57,29 @@ python3 server.py --open
 
 You can also double-click **Start CS128 Site.command**. Keep its window open while you study.
 
+**On Windows, with the compiler:** you need [Python](https://www.python.org/downloads/), [Git](https://git-scm.com/download/win) (its bash runs the shell exercises) and clang. If you don't have clang, run `winget install MartinStorsjo.LLVM-MinGW.UCRT` and open a new terminal.
+
+```powershell
+git clone https://github.com/AgiKukudala/UIUC-CS128_prof.git
+cd UIUC-CS128_prof
+py server.py --open
+```
+
+You can also double-click **Start CS128 Site.bat**. The site finds clang or MSYS2's `g++`, but `g++` on Windows cannot check for memory errors, so clang is better.
+
+If Windows says an app was blocked, that is Smart App Control: it can stop programs you have just compiled. Microsoft offers no exception for single apps, only turning it off in Windows Security, which lowers your PC's protection. The lessons and questions work either way.
+
+**On Linux, WSL or a Chromebook, with the compiler:** on a Chromebook, first turn on Linux in Settings. On Ubuntu or Debian:
+
+```bash
+sudo apt install clang make git python3
+git clone https://github.com/AgiKukudala/UIUC-CS128_prof.git
+cd UIUC-CS128_prof
+python3 server.py --open
+```
+
+On Fedora, use `sudo dnf install clang libasan libubsan make git python3`.
+
 ## How a lesson works
 
 1. **Read and answer.** Short checks appear between sections.
@@ -72,9 +95,9 @@ Everything you do stays on your computer. The web version keeps your progress in
 
 ## How the compiler works
 
-Your code is compiled by your own Mac's `clang++` as C++20, with extra checks for memory errors. If a parent folder has a VS Code build task, the site uses its compiler and flags.
+Your code is compiled by your own computer's `clang++` as C++20, with extra checks for memory errors. If a parent folder has a VS Code build task, the site uses its compiler and flags.
 
-The site is only reachable from your computer. Each program runs in a sandbox with no network access. It can write only to a temporary folder and is stopped after six seconds.
+The site is only reachable from your computer. Each program is stopped after six seconds. On a Mac it runs in a sandbox with no network access and can write only to a temporary folder. On Windows and Linux there is no such sandbox, so programs run with your own permissions: run only code you trust.
 
 ## Contributing
 

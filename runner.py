@@ -4,28 +4,34 @@ Used by server.py (what the site runs) and quiz.py (what checks the questions), 
 question is verified with exactly the compiler and flags you get in the browser.
 
 The compiler and its flags are read from the VS Code build task in ../.vscode/tasks.json
-(the folder VS Code opens for CS 128). Standard library only; works on Python 3.9+.
+(the folder VS Code opens for CS 128), or from this folder's own. If that compiler is not
+installed, choose_compiler() finds another: clang++ or g++ on macOS, Linux and Windows. Standard library only; works on Python 3.9+.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_CXX = "/usr/bin/clang++"
+WINDOWS = os.name == "nt"
 DEFAULT_FLAGS = ["-std=c++20", "-pedantic-errors", "-g"]
 # -Wall quietly turns the "variable length array" error from -pedantic-errors into a warning,
 # so it is pinned back to an error: the site must reject exactly what VS Code rejects.
-WARN_FLAGS = ["-Wall", "-Wextra", "-Werror=vla-cxx-extension"]
+# The flag's name depends on the compiler; choose_compiler() adds the one that works.
+WARN_FLAGS = ["-Wall", "-Wextra"]
+VLA_FLAGS = ["-Werror=vla-cxx-extension", "-Werror=vla-extension", "-Werror=vla"]
 SAN_FLAGS = ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined",
              "-fno-omit-frame-pointer"]
+PDB_FLAGS = ["-gcodeview", "-Wl,--pdb="]     # Windows: without a .pdb file, reports have no line numbers
 COMPILE_TIMEOUT = 60
 RUN_TIMEOUT = 6
 MAX_OUT = 64 * 1024
@@ -34,11 +40,11 @@ MAX_OUT = 64 * 1024
 PRELUDE = "\n".join(f"#include <{h}>" for h in (
     "algorithm array cassert cctype cmath cstddef cstdint cstdlib cstring exception fstream "
     "functional iomanip iostream iterator limits list map memory new numeric optional queue set "
-    "sstream stack stdexcept string tuple unordered_map unordered_set utility vector").split())
+    "sstream stack stdexcept string tuple type_traits unordered_map unordered_set utility vector").split())
 
 
 def find_tasks():
-    for folder in [HERE, *HERE.parents]:
+    for folder in [*HERE.parents, HERE]:       # your own course folder comes before this one's
         f = folder / ".vscode" / "tasks.json"
         if f.is_file():
             return f
@@ -65,18 +71,22 @@ def vscode_build():
                         continue
                     elif a.startswith("-"):
                         flags.append(a)
-                if os.path.exists(cmd) and flags:
-                    return cmd, flags, str(path)
+                found = shutil.which(cmd)
+                if found and flags:
+                    return found, flags, str(path)
         except (OSError, ValueError, AttributeError):
             pass
-    return DEFAULT_CXX, list(DEFAULT_FLAGS), "built-in defaults"
+    return None, list(DEFAULT_FLAGS), "built-in defaults"
 
 
-CXX, FLAGS, FLAGS_FROM = vscode_build()
+CXX, FLAGS, FLAGS_FROM = vscode_build()        # choose_compiler(), at the end, settles CXX
+MEMORY_CHECKS = True                           # False if this compiler has no sanitizers
 
 
 def compiler_version():
     try:
+        if not CXX:
+            return "no C++ compiler found"
         out = subprocess.run([CXX, "--version"], capture_output=True, text=True, timeout=30).stdout
         return out.splitlines()[0].strip() if out else CXX
     except (OSError, subprocess.SubprocessError):
@@ -97,6 +107,39 @@ def norm(s):
     return "\n".join(lines)
 
 
+def temp_folder():
+    # Windows can hold on to a program file for a moment after it ends; that must not fail a run.
+    extra = {"ignore_cleanup_errors": True} if sys.version_info >= (3, 10) else {}
+    return tempfile.TemporaryDirectory(prefix="cs128-", **extra)
+
+
+def git_folder():
+    """Where Git for Windows is installed (it brings bash, for the shell exercises), or None."""
+    git = shutil.which("git")
+    places = [*Path(git).resolve().parents] if git else []
+    for base in ("ProgramFiles", "LOCALAPPDATA"):
+        if os.environ.get(base):
+            places += [Path(os.environ[base]) / "Git", Path(os.environ[base]) / "Programs" / "Git"]
+    return next((p for p in places if (p / "usr" / "bin" / "bash.exe").is_file()), None)
+
+
+GIT = git_folder() if WINDOWS else None
+
+
+def run_shell(box, script, stdin):
+    if not WINDOWS:
+        return execute(box, ["/bin/bash", "-c", script], stdin, timeout=20)
+    if GIT is None:
+        return {"code": 1, "signal": None, "timeout": False, "out": "", "ms": 0,
+                "err": "This exercise needs bash. Install Git for Windows, then restart the site."}
+    # A file, not -c, so Windows does not change the quotes. It sits outside the exercise's folder.
+    path = box + "-run.sh"
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('if ! command -v make > /dev/null; then make() { mingw32-make "$@"; }; export -f make; fi\n'
+                 + script + "\n")
+    return execute(box, [str(GIT / "usr" / "bin" / "bash.exe"), path.replace("\\", "/")], stdin, timeout=20)
+
+
 def run_env(workdir):
     env = {
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": workdir, "TMPDIR": workdir,
@@ -107,6 +150,13 @@ def run_env(workdir):
         "GIT_COMMITTER_NAME": "Student", "GIT_COMMITTER_EMAIL": "student@example.com",
         "GIT_AUTHOR_DATE": "2026-01-20T12:00:00Z", "GIT_COMMITTER_DATE": "2026-01-20T12:00:00Z",
     }
+    if WINDOWS:
+        folders = [os.path.dirname(CXX)] if CXX else []
+        if GIT:
+            folders += [str(GIT / "mingw64" / "bin"), str(GIT / "usr" / "bin")]
+        root = os.environ.get("SystemRoot", r"C:\Windows")
+        env.update(PATH=os.pathsep.join([*folders, os.path.join(root, "System32")]),
+                   SystemRoot=root, TEMP=workdir, TMP=workdir, USERPROFILE=workdir)
     if os.environ.get("DEVELOPER_DIR"):
         env["DEVELOPER_DIR"] = os.environ["DEVELOPER_DIR"]
     return env
@@ -116,7 +166,10 @@ SANDBOX = "/usr/bin/sandbox-exec"
 
 
 def boxed(workdir, argv):
-    """Let a program write only inside its own temporary folder, with no network."""
+    """Let a program write only inside its own temporary folder, with no network.
+
+    Only macOS has this sandbox. Elsewhere programs run with your own permissions.
+    """
     if not os.path.exists(SANDBOX):
         return argv
     profile = ('(version 1)(allow default)(deny network*)(deny file-write*)'
@@ -125,26 +178,54 @@ def boxed(workdir, argv):
     return [SANDBOX, "-p", profile, *argv]
 
 
+# How Windows reports the crashes that are signals elsewhere.
+WINDOWS_CRASH = {0xC0000005: "SIGSEGV", 0xC00000FD: "SIGSEGV", 0xC0000409: "SIGABRT",
+                 0xC0000094: "SIGFPE", 0xC000001D: "SIGILL"}
+
+
+BLOCKED = ("Windows Smart App Control blocked this program because it is new and unsigned. "
+           "Your code compiled, so this is not a mistake in it.")
+
+
+def stop_tree(proc):
+    """Stop a program and everything it started."""
+    if WINDOWS:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+        proc.kill()
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
+
+
 def execute(workdir, argv, stdin="", timeout=RUN_TIMEOUT):
     start = time.monotonic()
+    how = {"start_new_session": True}
+    if WINDOWS:
+        how = {"creationflags": subprocess.CREATE_NO_WINDOW}
+        if argv[0].startswith("./"):     # Windows would look for it in the server's folder
+            how["executable"] = os.path.join(workdir, argv[0][2:] + ".exe")
     try:
         proc = subprocess.Popen(boxed(workdir, argv), cwd=workdir, env=run_env(workdir),
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, start_new_session=True)
+                                stderr=subprocess.PIPE, **how)
     except OSError as ex:
-        return {"code": 1, "signal": None, "timeout": False, "out": "", "err": str(ex), "ms": 0}
+        err = BLOCKED if getattr(ex, "winerror", None) == 4551 else str(ex)
+        return {"code": 1, "signal": None, "timeout": False, "out": "", "err": err, "ms": 0}
     timed_out = False
     try:
         out, err = proc.communicate(stdin.encode("utf-8"), timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            proc.kill()
+        stop_tree(proc)
         out, err = proc.communicate()
+    if WINDOWS:
+        out, err = out.replace(b"\r\n", b"\n"), err.replace(b"\r\n", b"\n")
     code, sig = proc.returncode, None
-    if code is not None and code < 0:
+    if WINDOWS:
+        sig = None if timed_out else WINDOWS_CRASH.get(code)
+    elif code is not None and code < 0:
         try:
             sig = signal.Signals(-code).name
         except ValueError:
@@ -154,12 +235,21 @@ def execute(workdir, argv, stdin="", timeout=RUN_TIMEOUT):
             "ms": int((time.monotonic() - start) * 1000)}
 
 
+INSTALL = "No C++ compiler was found. Install one, then restart the site. " + (
+    "In a terminal, run: winget install MartinStorsjo.LLVM-MinGW.UCRT" if WINDOWS else
+    "In a terminal, run: xcode-select --install" if sys.platform == "darwin" else
+    "On Ubuntu, Debian, WSL or a Chromebook, run: sudo apt install clang make git. "
+    "On Fedora, run: sudo dnf install clang libasan libubsan make git")
+
+
 def compile_cpp(workdir, source, exe, sanitize=True, extra=(), name="main.cpp"):
+    if not CXX:
+        return {"ok": False, "log": INSTALL}
     path = os.path.join(workdir, name)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(source if source.endswith("\n") else source + "\n")
-    cmd = [CXX, *FLAGS, *WARN_FLAGS, "-fno-color-diagnostics", *(SAN_FLAGS if sanitize else []), *extra,
-           name, "-o", exe]
+    cmd = [CXX, *FLAGS, *WARN_FLAGS, "-fdiagnostics-color=never", *(SAN_FLAGS if sanitize else []), *extra,
+           name, "-o", exe + ".exe" if WINDOWS else exe]
     try:
         r = subprocess.run(cmd, cwd=workdir, env=run_env(workdir), capture_output=True,
                            timeout=COMPILE_TIMEOUT)
@@ -167,12 +257,12 @@ def compile_cpp(workdir, source, exe, sanitize=True, extra=(), name="main.cpp"):
         return {"ok": False, "log": "The compiler took too long and was stopped."}
     except OSError as ex:
         return {"ok": False, "log": f"Could not start the compiler: {ex}"}
-    log = (r.stdout + r.stderr).decode("utf-8", "replace").strip()
-    log = re.sub(r"clang\+\+: error: linker command failed.*", "", log)
+    log = (r.stdout + r.stderr).decode("utf-8", "replace").replace("\r\n", "\n").strip()
+    log = re.sub(r"clang[\w+-]*: error: linker command failed.*", "", log)
     return {"ok": r.returncode == 0, "log": clip(tidy_log(log), 12000)}
 
 
-LINKER = ("Undefined symbols", "duplicate symbol", "ld: ")
+LINKER = ("Undefined symbols", "duplicate symbol", "ld: ", "ld.lld: ", "/usr/bin/ld: ")
 
 
 def tidy_log(log):
@@ -202,6 +292,8 @@ def tidy_log(log):
 def explain(run):
     """One plain sentence about why a run went wrong, or ''."""
     err = run["err"]
+    if err == BLOCKED:
+        return BLOCKED
     m = re.search(r"ERROR: AddressSanitizer: ([\w-]+)", err)
     if m:
         kind = m.group(1)
@@ -229,8 +321,11 @@ def explain(run):
     if run["timeout"]:
         return f"Stopped after {RUN_TIMEOUT} seconds. Look for a loop that never ends, or a read that waits for input."
     if "terminating" in err and "exception" in err:
-        what = re.search(r"exception of type ([\w:]+)(?:: (.*))?", err)
+        what = re.search(r"exception of type ([\w:]*\w)(?:: (.*))?", err)
         return "An exception was never caught" + (f": {what.group(1)}" if what else "") + "."
+    what = re.search(r"terminate called after throwing an instance of '([^']+)'", err)     # g++
+    if what:
+        return f"An exception was never caught: {what.group(1)}."
     if run["signal"] in ("SIGSEGV", "SIGBUS"):
         return "The program crashed, usually from a bad pointer or index."
     if run["signal"] == "SIGABRT":
@@ -263,7 +358,7 @@ def whole_program(code):
 
 def run_free(code, stdin="", args=(), sanitize=True, prelude=False):
     """Compile and run one program exactly as typed (Run buttons on the lesson pages)."""
-    with tempfile.TemporaryDirectory(prefix="cs128-") as d:
+    with temp_folder() as d:
         d = os.path.realpath(d)
         source = whole_program(code) if prelude or not HAS_MAIN.search(code) \
             else f'#line 1 "your code"\n{code}\n'
@@ -317,15 +412,15 @@ def check_exercise(ex, code, strict=False):
     kind = ex["kind"]
     out = {"compiled": True, "log": "", "tests": [], "passed": False, "note": ""}
     extra = ["-Werror"] if strict else []
-    with tempfile.TemporaryDirectory(prefix="cs128-") as d:
+    with temp_folder() as d:
         d = os.path.realpath(d)
         if kind == "files":
             for i, t in enumerate(ex["tests"], 1):
                 box = os.path.join(d, f"t{i}")
                 os.mkdir(box)
-                with open(os.path.join(box, ex["save_as"]), "w", encoding="utf-8") as fh:
+                with open(os.path.join(box, ex["save_as"]), "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(code.rstrip("\n") + "\n")
-                r = execute(box, ["/bin/bash", "-c", t["run"]], t.get("stdin", ""), timeout=20)
+                r = run_shell(box, t["run"], t.get("stdin", ""))
                 out["tests"].append(grade(t, r, use_code=False))
             out["passed"] = all(t["ok"] for t in out["tests"])
             return out
@@ -371,3 +466,55 @@ def grade(t, r, use_code=True):
     note = "" if ok else explain(r)
     return {"ok": ok, "got": clip(r["out"], 6000), "expect": t["expect"], "note": note,
             "err": clip(r["err"], 6000) if not ok else ""}
+
+
+# --------------------------------------------------------- finding a compiler
+
+def candidates():
+    """Compilers worth trying, best first."""
+    if os.environ.get("CS128_CXX"):
+        return [shutil.which(os.environ["CS128_CXX"]) or os.environ["CS128_CXX"]]
+    found = [CXX, "/usr/bin/clang++" if sys.platform == "darwin" else None, shutil.which("clang++")]
+    if WINDOWS:            # installed, but perhaps not on PATH in this window
+        packages = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
+        found += sorted(map(str, packages.glob("MartinStorsjo.LLVM-MinGW*/*/bin/clang++.exe")), reverse=True)
+    else:                  # Linux often has only a numbered clang, such as clang++-18
+        found += [shutil.which(f"clang++-{n}") for n in range(30, 13, -1)]
+    found.append(shutil.which("g++"))
+    if WINDOWS:            # MSYS2, as the VS Code tutorial installs it
+        found += [rf"C:\msys64\{kind}\bin\{cxx}.exe" for kind in ("ucrt64", "clang64", "mingw64")
+                  for cxx in ("clang++", "g++")]
+    return list(dict.fromkeys(c for c in found if c and os.path.exists(c)))
+
+
+def works(sanitize):
+    """Can the current compiler and flags build and run a small program, without complaints?"""
+    with temp_folder() as d:
+        d = os.path.realpath(d)
+        built = compile_cpp(d, "#include <iostream>\nint main() { std::cout << 42; }", "probe", sanitize)
+        return built["ok"] and not built["log"] and execute(d, ["./probe"], timeout=30)["out"] == "42"
+
+
+def choose_compiler():
+    """Settle on a compiler and the flags it accepts, preferring one that can check memory errors."""
+    global CXX, SAN_FLAGS, WARN_FLAGS, MEMORY_CHECKS
+    base_warn, base_san, plain_choice = WARN_FLAGS, SAN_FLAGS, None
+    for cxx in candidates():
+        CXX = cxx
+        for vla in VLA_FLAGS:
+            WARN_FLAGS = [*base_warn, vla]
+            if works(sanitize=False):
+                break
+        else:
+            continue
+        for more in ([PDB_FLAGS, []] if WINDOWS else [[]]):
+            SAN_FLAGS = base_san + more
+            if works(sanitize=True):
+                return
+        plain_choice = plain_choice or (CXX, WARN_FLAGS)
+    MEMORY_CHECKS, SAN_FLAGS = False, []
+    # If nothing passed the test, keep the first compiler so its own error message is shown.
+    CXX, WARN_FLAGS = plain_choice or ((candidates() or [None])[0], base_warn)
+
+
+choose_compiler()

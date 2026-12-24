@@ -166,8 +166,8 @@
   // ---- the local server ----------------------------------------------------
   S.api = function (path, body, keepalive) {
     if (!S.live) return Promise.reject(new Error(S.web ?
-      "The web version cannot compile code. Run the site on your own Mac to use the compiler: the setup takes three commands, on the project's GitHub page." :
-      "Start the site with “Start CS128 Site.command” to run code."));
+      "The web version cannot compile code. Run the site on your own computer to use the compiler: the setup takes three commands, on the project's GitHub page." :
+      "Start the site with “Start CS128 Site” to run code."));
     return fetch(path, {
       method: body ? "POST" : "GET", keepalive: !!keepalive && JSON.stringify(body).length < 60000,
       headers: {"Content-Type": "application/json", "X-CS128-Token": token},
@@ -177,7 +177,7 @@
         if (!r.ok) throw new Error(d.error || "The server could not do that.");
         return d;
       });
-    }, function () { throw new Error("The site's server is not running. Double-click “Start CS128 Site.command”, then reload."); });
+    }, function () { throw new Error("The site's server is not running. Double-click “Start CS128 Site”, then reload."); });
   };
   var chip = document.querySelector("[data-compiler]");
   function compiler(on, text, title) {
@@ -192,7 +192,8 @@
       var v = /version ([\d.]+)/.exec(d.compiler);
       S.flags = d.flags;
       S.compiler = d.compiler;
-      compiler(true, "clang++ " + (v ? v[1] : ""), d.compiler + "\n" + d.flags + "\nSame compiler and flags as your VS Code build task");
+      S.checks = d.checks;
+      compiler(d.compiler.indexOf("no C++") !== 0, (/clang/.test(d.compiler) ? "clang++ " : /^no C/.test(d.compiler) ? "No compiler" : "g++ ") + ((v || /(\d+\.\d+\.\d+)/.exec(d.compiler) || [])[1] || ""), d.compiler + "\n" + d.flags + "" + (d.checks ? "" : "\nThis compiler cannot check for memory errors"));
       var ahead = {};                                   // anything this browser has that the file does not
       ["q", "c", "p", "ui"].forEach(function (g) {
         Object.keys(state[g]).forEach(function (k) {
@@ -213,8 +214,8 @@
     if (off) {
       off.hidden = false;
       off.innerHTML = S.web ? "This is the web version. The lessons and questions work, and your progress stays in this browser. " +
-        "To compile code too, <a href=\"" + SETUP + "\">run the site on your Mac</a>." : "You opened this page as a file, so code cannot run and progress stays in this browser. " +
-        "Double-click <strong>Start CS128 Site.command</strong> in the site folder instead.";
+        "To compile code too, <a href=\"" + SETUP + "\">run the site on your computer</a>." : "You opened this page as a file, so code cannot run and progress stays in this browser. " +
+        "Double-click <strong>Start CS128 Site</strong> in the site folder instead.";
     }
   }
 

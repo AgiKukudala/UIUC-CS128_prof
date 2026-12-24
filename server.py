@@ -9,8 +9,9 @@ It uses the compiler and flags from your VS Code build task (see runner.py).
   * It listens on 127.0.0.1 only, so other computers cannot reach it.
   * Every request that does something needs a token that is written into the page, and the Host
     and Origin headers must be this server's own, so other websites cannot use the compiler.
-  * Programs run in a fresh temporary folder, can write only there, have no network, and are
-    stopped after a few seconds.
+  * Programs run in a fresh temporary folder and are stopped after a few seconds. On a Mac they
+    can write only there and have no network. Windows and Linux have no such sandbox here: run
+    only code you trust.
   * Progress is kept in progress.json in this folder.
 """
 from __future__ import annotations
@@ -141,9 +142,12 @@ def do_open(body):
     code = shutil.which("code") or next((c for c in (
         "/usr/local/bin/code", "/opt/homebrew/bin/code",
         "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code") if os.path.exists(c)), None)
+    if not code and sys.platform != "darwin":
+        raise Bad(f"The file is at {path}, but VS Code was not found. Install it, then restart the site.")
     cmd = [code, str(WORKSPACE), "-g", str(path)] if code else ["open", "-a", "Visual Studio Code", str(path)]
     if not body.get("dry"):
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if r.returncode:
             raise Bad(f"The file is at {path}, but VS Code did not open: {r.stderr.strip()[:300]}")
     return {"created": created, "path": str(path).replace(str(Path.home()), "~")}
@@ -225,7 +229,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             with progress_lock:
                 state = read_progress()
-            self.reply(200, {"state": state, "compiler": VERSION, "flags": " ".join(runner.FLAGS)})
+            self.reply(200, {"state": state, "compiler": VERSION, "flags": " ".join(runner.FLAGS),
+                             "checks": runner.MEMORY_CHECKS})
             return
         if path == "/":
             path = "/index.html"
@@ -281,11 +286,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(ex)})
         except Exception:
             traceback.print_exc()
-            self.reply(500, {"error": "Something went wrong in the server. Its Terminal window has the details."})
+            self.reply(500, {"error": "Something went wrong in the server. Its terminal window has the details."})
 
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    allow_reuse_address = os.name != "nt"      # on Windows this would let two programs share the port
     request_queue_size = 128        # a browser opens many connections at once; the default of 5 drops some
 
 
@@ -322,6 +328,10 @@ def main():
     url = f"http://127.0.0.1:{port}/"
     print(f"CS 128 study site 2:  {url}")
     print(f"Compiler:  {VERSION}\nFlags:     {' '.join(runner.FLAGS)}   (from {runner.FLAGS_FROM})")
+    if not runner.CXX:
+        print(runner.INSTALL)
+    elif not runner.MEMORY_CHECKS:
+        print("This compiler cannot check for memory errors, so some mistakes will not be reported.")
     print("Keep this window open while you study. Close it, or press Control-C, to stop.", flush=True)
     if a.open:
         webbrowser.open(url)

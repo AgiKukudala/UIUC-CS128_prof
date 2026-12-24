@@ -3,6 +3,7 @@
 
     .venv/bin/python quiz.py check 26 5      check lessons 26 and 5 (raw lesson numbers)
     .venv/bin/python quiz.py check           check every lesson
+    .venv/bin/python quiz.py solutions       only run every exercise's solution (works with any compiler)
     .venv/bin/python quiz.py dump 26         print the questions compactly, for review
 
 The format and the rules for good questions are in _quiz/AUTHORING.md.
@@ -149,8 +150,9 @@ def verify_item(kind, q):
     if mode == "leak":
         with tempfile.TemporaryDirectory(prefix="cs128q-") as d:
             d = os.path.realpath(d)
-            src = source.replace("main(", "StudyMain(", 1) + runner.LEAK_COUNTER + \
-                "int main() { long b = g_live_blocks; StudyMain(); return g_live_blocks > b ? 77 : 0; }\n"
+            src = source + runner.LEAK_COUNTER + \
+                "static struct AtEnd { long before = g_live_blocks; " \
+                "~AtEnd() { if (g_live_blocks > before) std::_Exit(77); } } at_end;\n"
             r = runner.compile_cpp(d, src, "p", sanitize=False)
             if not r["ok"]:
                 return [f"code does not compile (leak mode needs `int main()`): {r['log'][:400]}"]
@@ -321,7 +323,7 @@ def dump(n):
 
 
 def main(argv):
-    if not argv or argv[0] not in ("check", "dump"):
+    if not argv or argv[0] not in ("check", "dump", "solutions"):
         print(__doc__)
         return 2
     nums = [int(a) for a in argv[1:]] or [n for n in build.ORDER if (QUIZ / f"{n:02d}.toml").exists()]
@@ -329,6 +331,16 @@ def main(argv):
         for n in nums:
             dump(n)
         return 0
+    if argv[0] == "solutions":
+        print(f"{runner.compiler_version()}; memory checks: {runner.MEMORY_CHECKS}")
+        todo = [(n, q) for n in nums for q in load(n)["code"] if q["kind"] != "files"]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            done = list(pool.map(lambda x: runner.check_exercise(x[1], x[1]["solution"]), todo))
+        failed = [(n, q["id"], r) for (n, q), r in zip(todo, done) if not r["passed"]]
+        for n, qid, r in failed:
+            print(f"FAIL  {n:02d} {qid}: {r['log'][:500]} {[t for t in r['tests'] if not t['ok']]}")
+        print(f"{len(todo) - len(failed)}/{len(todo)} solutions pass.")
+        return 1 if failed else 0
     bad, tot = 0, {}
     with ThreadPoolExecutor(max_workers=6) as pool:
         for n in nums:

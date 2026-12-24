@@ -6,5 +6,5 @@ for py in python3 /usr/local/bin/python3 /opt/homebrew/bin/python3 /usr/bin/pyth
     exec "$py" server.py --open
   fi
 done
-echo "Python 3 was not found. Install the Xcode command line tools with: xcode-select --install"
+echo "Python 3 was not found. On a Mac, install it with: xcode-select --install"
 read -r -p "Press Return to close."
