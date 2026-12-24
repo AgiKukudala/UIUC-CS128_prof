@@ -352,6 +352,8 @@ def main(argv):
                 print(f"FAIL  {n:02d}  {build.TITLES[n]}")
                 for e in errs:
                     print("  - " + e.replace("\n", "\n    "))
+                if os.environ.get("GITHUB_ACTIONS"):      # show it on the run's summary page too
+                    print("::error::" + f"{n:02d}: {' // '.join(errs)}"[:3000].replace("%", "%25").replace("\n", "%0A"))
             else:
                 print(f"PASS  {n:02d}  {build.TITLES[n]}  ({st['mcq']} MCQ incl. {st['recall']} recall, "
                       f"{st['type']} typed, {st['code']} code; {st['ran']} questions run through the compiler)")
