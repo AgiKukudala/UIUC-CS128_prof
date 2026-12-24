@@ -198,7 +198,7 @@ This is the **rule of three**: if a class needs a user-written destructor, copy 
 
 The compiler will not warn you about any of these. When you write a destructor that calls `delete` or `delete[]`, treat it as a reminder to write the other two.
 
-Newer versions of C++ add two more special functions, the move constructor and move assignment operator, which extend the rule to five. This lesson stops at three.
+Newer versions of C++ add two more special functions, the move constructor and move assignment operator, which extend the rule to five. This lesson stops at three; the extra lesson on move semantics covers the other two.
 
 ## The rule of zero
 

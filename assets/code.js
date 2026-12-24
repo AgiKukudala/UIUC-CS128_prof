@@ -139,7 +139,7 @@
     function paint() {
       status.textContent = rec.done ? "Solved" : "";
       box.classList.toggle("solved", !!rec.done);
-      solve.disabled = !rec.tries && !rec.done;
+      solve.disabled = S.live && !rec.tries && !rec.done;   // without a compiler there is no first try
       solve.title = solve.disabled ? "Opens after your first try" : "";
     }
     function showSolution() {

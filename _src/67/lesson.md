@@ -32,7 +32,7 @@ The same abstract structure fits very different problems. What changes is only w
 | Web | a page | a link from one page to another |
 | Course planning | a course | one course is a prerequisite of another |
 
-Throughout this course we use **simple graphs**: an edge never connects a vertex to itself, and at most one edge joins any pair of vertices. A consequence is that a simple undirected graph with V vertices has at most V(V - 1) / 2 edges, one for each pair. With 4 people there are 6 possible friendships, and the network above has 4 of them.
+All graphs in these lessons are **simple graphs**: no vertex has an edge to itself, and two vertices share one edge or none. A consequence is that a simple undirected graph with V vertices has at most V(V - 1) / 2 edges, one for each pair. With 4 people there are 6 possible friendships, and the network above has 4 of them.
 
 ## Paths and cycles
 

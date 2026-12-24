@@ -14,7 +14,7 @@
         el("div", {"class": "actions"}, el("a", {"class": "btn primary", href: "index.html", text: "Go to the lessons"}))));
       return;
     }
-    var pick = el("select", {"aria-label": "Week"}, Object.keys(weeks).map(function (w) { return el("option", {value: w, text: "Week " + w + " (" + weeks[w].length + ")"}); }));
+    var pick = el("select", {"aria-label": "Week"}, Object.keys(weeks).map(function (w) { return el("option", {value: w, text: S.weekName(w) + " (" + weeks[w].length + ")"}); }));
     main.replaceChildren(
       el("h1", {text: "Review"}),
       el("div", {"class": "card"},

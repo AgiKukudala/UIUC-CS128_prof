@@ -251,13 +251,10 @@ int Square(int x) {
 #include "my_math_ops.hpp"
 
 int main() {
-  std::cout << "Number to square: ";
-  int no_to_square = 0;
-  std::cin >> no_to_square;
-
-  int squared_no = Square(no_to_square);
-
-  std::cout << "The squared value of " << no_to_square << " is " << squared_no << "\n";
+  int side = 0;
+  std::cout << "Side of the tile: ";
+  std::cin >> side;
+  std::cout << "Its area is " << Square(side) << "\n";
   return 0;
 }
 ```
@@ -277,7 +274,7 @@ You compile every `.cc` file together; the compiler turns each into object code 
 ```console
 $ clang++ -std=c++20 driver.cc my_math_ops.cc -o square_demo
 $ echo 7 | ./square_demo
-Number to square: The squared value of 7 is 49
+Side of the tile: Its area is 49
 ```
 
 Later lessons cover the command line, compilation, and build tools in detail. For now, the thing to remember is that `my_math_ops.cc` has to be on the command line: if you list only `driver.cc`, the compile step succeeds and the link step fails with the "undefined symbol" error shown earlier.

@@ -4,16 +4,16 @@ summary: Inheritance lets a derived class reuse and extend a base class. You wil
 
 ## Why inheritance matters
 
-Picture a social platform with text posts and image posts. Every post has an author, a timestamp, and a like count. A text post adds a body. An image post adds an image URL. If you write each as a standalone class, the shared parts get written twice:
+Picture a social platform with text posts and image posts. Every post has an author, a posting time, and a like count. A text post adds a body. An image post adds an image URL. If you write each as a standalone class, the shared parts get written twice:
 
 ```text
 TextPost                    ImagePost
 --------                    ---------
 author_                     author_
-timestamp_                  timestamp_
+time_posted_                time_posted_
 likes_                      likes_
 GetAuthor()                 GetAuthor()
-GetTimestamp()              GetTimestamp()
+GetTimePosted()             GetTimePosted()
 Like()                      Like()
 body_                       image_url_
 GetBody()                   GetImageUrl()
@@ -31,7 +31,7 @@ The class that holds the shared members is the **base class**. A class that buil
 
 ```text
           Post
-   (author, timestamp, likes)
+ (author, time posted, likes)
         /            \
    TextPost        ImagePost
     (body)        (image URL)
@@ -51,24 +51,24 @@ A derived class names its base after a colon:
 
 class Post {
  public:
-  Post(const std::string& author, const std::string& timestamp)
-      : author_(author), timestamp_(timestamp) {}
+  Post(const std::string& author, const std::string& time_posted)
+      : author_(author), time_posted_(time_posted) {}
   const std::string& GetAuthor() const { return author_; }
-  const std::string& GetTimestamp() const { return timestamp_; }
+  const std::string& GetTimePosted() const { return time_posted_; }
   int GetLikes() const { return likes_; }
   void Like() { ++likes_; }
 
  private:
   std::string author_;
-  std::string timestamp_;
+  std::string time_posted_;
   int likes_ = 0;
 };
 
 class TextPost : public Post {
  public:
-  TextPost(const std::string& author, const std::string& timestamp,
+  TextPost(const std::string& author, const std::string& time_posted,
            const std::string& body)
-      : Post(author, timestamp), body_(body) {}
+      : Post(author, time_posted), body_(body) {}
   const std::string& GetBody() const { return body_; }
 
  private:
@@ -98,7 +98,7 @@ TextPost object
 +--------------------------------+
 |  Post subobject                |
 |    author_      "alice"        |
-|    timestamp_   "09:00"        |
+|    time_posted_ "09:00"        |
 |    likes_       2              |
 +--------------------------------+
 |  body_          "Hello, world!"|
@@ -126,7 +126,7 @@ TextPost object
 
 ### What a derived class does not get
 
-Constructors, the destructor, and assignment operators are not inherited. Each class has its own, because only that class knows what its own members need. `TextPost` cannot be built from just an author and a timestamp, because that would leave `body_` unset. This is why `TextPost` defines a constructor of its own, and the section on construction below shows how it passes work down to `Post`.
+Constructors, the destructor, and assignment operators are not inherited. Each class has its own, because only that class knows what its own members need. `TextPost` cannot be built from just an author and a time, because that would leave `body_` unset. This is why `TextPost` defines a constructor of its own, and the section on construction below shows how it passes work down to `Post`.
 
 Private data members are inherited in the sense that they exist inside the object, but the derived class cannot name them:
 
@@ -247,7 +247,7 @@ A redefined name **hides** every base function with that name, including overloa
 
 A `TextPost` contains a `Post`, so the `Post` portion must exist before `TextPost` can build anything on it. Construction therefore runs **base first, then derived**. Destruction mirrors it exactly: **derived first, then base**.
 
-You choose how the base portion is built by naming the base in the **member initializer list**, the same place you initialize data members. In the first program, `Post(author, timestamp)` in `TextPost`'s initializer list passes arguments up to `Post`'s constructor. If you leave the base out of the list, the compiler runs the base's default constructor.
+You choose how the base portion is built by naming the base in the **member initializer list**, the same place you initialize data members. In the first program, `Post(author, time_posted)` in `TextPost`'s initializer list passes arguments up to `Post`'s constructor. If you leave the base out of the list, the compiler runs the base's default constructor.
 
 !!! warning "Common mistake: a base with no default constructor"
     If every `Post` constructor requires arguments, a derived constructor that does not forward them cannot compile, because the compiler has no way to build the `Post` subobject:

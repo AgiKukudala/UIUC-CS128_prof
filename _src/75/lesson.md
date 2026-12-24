@@ -31,7 +31,7 @@ struct TNode {
 };
 ```
 
-`Insert` already knows the parent when it attaches the new node, so it needs one added line, `new_node->parent = parent;`, placed before the final `if`. The rule that every operation must preserve from now on: **for every node `n`, if `n->left` is not null then `n->left->parent == n`, and likewise for `right`; and the root's `parent` is `nullptr`.** Every pointer that changes below is paired with a `parent` update for this reason. This is the same extra bookkeeping a doubly linked list pays for its `prev` pointers.
+`Insert` already knows the parent when it attaches the new node, so it needs one added line, `new_node->parent = parent;`, right after the node is created. The rule that every operation must preserve from now on: **for every node `n`, if `n->left` is not null then `n->left->parent == n`, and likewise for `right`; and the root's `parent` is `nullptr`.** Every pointer that changes below is paired with a `parent` update for this reason. This is the same extra bookkeeping a doubly linked list pays for its `prev` pointers.
 
 !!! note "Removal without parent pointers"
     You can remove nodes without parent pointers by recursion, the way the recursive `Insert` works: the function returns the new root of the subtree, and the caller stores it in its own `left` or `right`. The pointer surgery is the same. This lesson keeps parent pointers because they make each case a local fix.
@@ -70,6 +70,29 @@ The tree used for the pictures in the rest of this lesson was built by inserting
   10                65
 ```
 
+## One helper for all three cases
+
+Every removal ends the same way: whatever points at the removed node has to point at something else. That "something" is `nullptr` for a leaf, the child for a one-child node, and the successor for a two-child node. One private helper can do it for all three:
+
+```cpp
+// Make whatever points at `node` point at `replacement` instead.
+void Relink(TNode<T>* node, TNode<T>* replacement) {
+  TNode<T>* parent = node->parent;
+  if (replacement != nullptr) {
+    replacement->parent = parent;
+  }
+  if (parent == nullptr) {
+    root_ = replacement;
+  } else if (parent->left == node) {
+    parent->left = replacement;
+  } else {
+    parent->right = replacement;
+  }
+}
+```
+
+There are three places the pointer to `node` can live. If `node->parent` is `nullptr`, the node is the root and the pointer is `root_`. Otherwise it is the parent's `left` or `right`. To tell which, compare addresses: `parent->left == node` asks whether the left pointer holds this very node. The helper also sets the replacement's `parent`, when there is a replacement, so the two directions of the link always change together. It does not delete anything.
+
 ## Case 1: a leaf
 
 A leaf has no children, so nothing hangs below it. Set the pointer that points at it to `nullptr` and delete it. No other connection changes, much like removing the last node of a linked list. Removing 10:
@@ -88,18 +111,12 @@ Remove(10)
 
 ```cpp
 void RemoveLeaf(TNode<T>* node) {
-  if (node->parent == nullptr) {
-    root_ = nullptr;
-  } else if (node == node->parent->left) {
-    node->parent->left = nullptr;
-  } else {
-    node->parent->right = nullptr;
-  }
+  Relink(node, nullptr);
   delete node;
 }
 ```
 
-There are three places the pointer to `node` can live. If `node->parent` is `nullptr`, the node is the root, and since it is also a leaf it is the only node in the tree, so `root_` becomes `nullptr` and the tree is empty. Otherwise the parent points at it with `left` or `right`. To tell which, compare addresses: `node == node->parent->left` asks whether the parent's left pointer holds this very node. The `delete` comes last, after the last use of `node`.
+If the leaf is also the root, it is the only node in the tree, so `Relink` sets `root_` to `nullptr` and the tree is empty. The `delete` comes last, after the last use of `node`.
 
 ## Case 2: one child
 
@@ -119,25 +136,17 @@ Remove(20)
 
 ```cpp
 void RemoveOneChild(TNode<T>* node) {
-  TNode<T>* child = (node->left != nullptr) ? node->left : node->right;
-  child->parent = node->parent;
-  if (node->parent == nullptr) {
-    root_ = child;
-  } else if (node == node->parent->left) {
-    node->parent->left = child;
-  } else {
-    node->parent->right = child;
-  }
+  Relink(node, node->left != nullptr ? node->left : node->right);
   delete node;
 }
 ```
 
-The first line picks whichever child exists. Two links must change: the child's `parent` now points to the removed node's parent, and the parent's `left` or `right` (or `root_`, if the node was the root) now points to the child. If the removed node was the root, the child becomes the new root, and its `parent` becomes `nullptr` because that is what the old root's `parent` held.
+The conditional picks whichever child exists. `Relink` then changes two links: the child's `parent` becomes the removed node's parent, and the parent's `left` or `right` (or `root_`) becomes the child. If the removed node was the root, the child becomes the new root, and its `parent` becomes `nullptr` because that is what the old root's `parent` held.
 
 The BST property survives without any comparisons. Every value in the child's subtree was already on the correct side of every ancestor of the removed node, because it was below that node. Moving the subtree up one level changes none of those relationships.
 
 !!! warning "Common mistake: forgetting the child's parent pointer"
-    If you update `node->parent->left` but forget `child->parent = node->parent`, the tree looks right when you walk down from the root. But `child->parent` still holds the address of a deleted node. The next time anything walks up from `child`, for example to remove `child` itself, it reads and writes freed memory.
+    If you update the parent's `left` or `right` but not the child's `parent`, the tree looks right when you walk down from the root. But `child->parent` still holds the address of a deleted node. The next time anything walks up from `child`, for example to remove `child` itself, it reads and writes freed memory.
 
 ## Case 3: two children
 
@@ -192,35 +201,25 @@ The code handles both. The `if` is the part that only 3b needs:
 
 ```cpp
 void RemoveTwoChildren(TNode<T>* node) {
-  TNode<T>* succ = FindMin(node->right);
-  if (succ->parent != node) {                // 3b: cut the successor out first
-    if (succ->right != nullptr) {
-      succ->right->parent = succ->parent;
-    }
-    succ->parent->left = succ->right;
-    succ->right = node->right;               // adopt the right subtree
-    node->right->parent = succ;
+  TNode<T>* next = FindMin(node->right);     // the successor
+  if (next != node->right) {                 // 3b: cut the successor out first
+    Relink(next, next->right);
+    next->right = node->right;               // adopt the right subtree
+    next->right->parent = next;
   }
-  succ->left = node->left;                   // adopt the left subtree
-  node->left->parent = succ;
-  succ->parent = node->parent;               // take the removed node's place
-  if (node->parent == nullptr) {
-    root_ = succ;
-  } else if (node == node->parent->left) {
-    node->parent->left = succ;
-  } else {
-    node->parent->right = succ;
-  }
+  next->left = node->left;                   // adopt the left subtree
+  next->left->parent = next;
+  Relink(node, next);                        // take the removed node's place
   delete node;
 }
 ```
 
-Following 3b on the tree above, with `node` = 50 and `succ` = 60:
+Following 3b on the tree above, with `node` = 50 and `next` = 60:
 
-1. `succ->parent` is 70, not `node`, so this is 3b. 60's right child 65 gets 70 as its parent, and 70's left becomes 65. The successor is now cut loose.
+1. `next` is not 50's right child (that is 70), so this is 3b. `Relink(60, 65)` makes 65 the left child of 70. The successor is now cut loose.
 2. 60's right becomes 50's old right subtree (rooted at 70), and 70's parent becomes 60.
 3. 60's left becomes 50's left subtree (rooted at 30), and 30's parent becomes 60.
-4. 60's parent becomes 50's parent, which is `nullptr`, and `root_` is set to 60.
+4. `Relink(50, 60)` gives 60 the parent 50 had, which is `nullptr`, and sets `root_` to 60.
 5. 50 is deleted. Nothing points at it any more.
 
 !!! warning "Common mistake: deleting before relinking"
@@ -237,17 +236,21 @@ Following 3b on the tree above, with `node` = 50 and `succ` = 60:
 void Remove(const T& value) {
   TNode<T>* node = FindNode(value);
   if (node == nullptr) {
-    return;
+    return;                      // nothing to remove
   }
-  if (node->left == nullptr && node->right == nullptr) {
-    RemoveLeaf(node);
-  } else if (node->left == nullptr || node->right == nullptr) {
+  bool has_left = node->left != nullptr;
+  bool has_right = node->right != nullptr;
+  if (has_left && has_right) {
+    RemoveTwoChildren(node);
+  } else if (has_left || has_right) {
     RemoveOneChild(node);
   } else {
-    RemoveTwoChildren(node);
+    RemoveLeaf(node);
   }
 }
 ```
+
+The order of the tests matters. Two children has to be checked first, because `has_left || has_right` is true for such a node as well.
 
 Splitting the cases into helpers keeps each one small enough to read and test. The program below has the whole class. It also has some checking helpers that are not part of the tree's job: preorder and inorder listings, and `IsConsistent`, which confirms that an inorder listing is strictly increasing and that every `parent` pointer matches. The program starts from a fresh copy of the tree above for each removal, so you can compare each line to a picture, then removes the root again and again until the tree is empty:
 
@@ -275,23 +278,18 @@ class BinarySearchTree {
   BinarySearchTree& operator=(const BinarySearchTree& other) = delete;
 
   void Insert(const T& value) {
-    TNode<T>* new_node = new TNode<T>(value);
-    if (root_ == nullptr) {
-      root_ = new_node;
-      return;
-    }
-    TNode<T>* current = root_;
     TNode<T>* parent = nullptr;
+    TNode<T>* current = root_;
     while (current != nullptr) {
       parent = current;
-      if (value < current->value) {
-        current = current->left;
-      } else {
-        current = current->right;
-      }
+      current = (value < current->value) ? current->left : current->right;
     }
+
+    TNode<T>* new_node = new TNode<T>(value);
     new_node->parent = parent;
-    if (value < parent->value) {
+    if (parent == nullptr) {
+      root_ = new_node;
+    } else if (value < parent->value) {
       parent->left = new_node;
     } else {
       parent->right = new_node;
@@ -301,14 +299,16 @@ class BinarySearchTree {
   void Remove(const T& value) {
     TNode<T>* node = FindNode(value);
     if (node == nullptr) {
-      return;
+      return;                      // nothing to remove
     }
-    if (node->left == nullptr && node->right == nullptr) {
-      RemoveLeaf(node);
-    } else if (node->left == nullptr || node->right == nullptr) {
+    bool has_left = node->left != nullptr;
+    bool has_right = node->right != nullptr;
+    if (has_left && has_right) {
+      RemoveTwoChildren(node);
+    } else if (has_left || has_right) {
       RemoveOneChild(node);
     } else {
-      RemoveTwoChildren(node);
+      RemoveLeaf(node);
     }
   }
 
@@ -357,50 +357,41 @@ class BinarySearchTree {
     return node;
   }
 
-  void RemoveLeaf(TNode<T>* node) {
-    if (node->parent == nullptr) {
-      root_ = nullptr;
-    } else if (node == node->parent->left) {
-      node->parent->left = nullptr;
-    } else {
-      node->parent->right = nullptr;
+  // Make whatever points at `node` point at `replacement` instead.
+  void Relink(TNode<T>* node, TNode<T>* replacement) {
+    TNode<T>* parent = node->parent;
+    if (replacement != nullptr) {
+      replacement->parent = parent;
     }
+    if (parent == nullptr) {
+      root_ = replacement;
+    } else if (parent->left == node) {
+      parent->left = replacement;
+    } else {
+      parent->right = replacement;
+    }
+  }
+
+  void RemoveLeaf(TNode<T>* node) {
+    Relink(node, nullptr);
     delete node;
   }
 
   void RemoveOneChild(TNode<T>* node) {
-    TNode<T>* child = (node->left != nullptr) ? node->left : node->right;
-    child->parent = node->parent;
-    if (node->parent == nullptr) {
-      root_ = child;
-    } else if (node == node->parent->left) {
-      node->parent->left = child;
-    } else {
-      node->parent->right = child;
-    }
+    Relink(node, node->left != nullptr ? node->left : node->right);
     delete node;
   }
 
   void RemoveTwoChildren(TNode<T>* node) {
-    TNode<T>* succ = FindMin(node->right);
-    if (succ->parent != node) {
-      if (succ->right != nullptr) {
-        succ->right->parent = succ->parent;
-      }
-      succ->parent->left = succ->right;
-      succ->right = node->right;
-      node->right->parent = succ;
+    TNode<T>* next = FindMin(node->right);     // the successor
+    if (next != node->right) {                 // 3b: cut the successor out first
+      Relink(next, next->right);
+      next->right = node->right;               // adopt the right subtree
+      next->right->parent = next;
     }
-    succ->left = node->left;
-    node->left->parent = succ;
-    succ->parent = node->parent;
-    if (node->parent == nullptr) {
-      root_ = succ;
-    } else if (node == node->parent->left) {
-      node->parent->left = succ;
-    } else {
-      node->parent->right = succ;
-    }
+    next->left = node->left;                   // adopt the left subtree
+    next->left->parent = next;
+    Relink(node, next);                        // take the removed node's place
     delete node;
   }
 
@@ -506,6 +497,7 @@ The second group removes whatever the root is. It exercises every case at the ro
 - Removal has three cases, decided by how many children the node has: none (**leaf**), one, or two. Insertion only ever adds leaves, which is why it is simpler.
 - Each node stores a `parent` pointer, so a removal can change the parent's `left` or `right` (or `root_`). `Insert` sets `parent` on the new node. Every pointer that moves in `Remove` needs the matching `parent` update.
 - `FindNode` is a private helper that returns the `TNode<T>*` for a value, or `nullptr`. `Remove` does nothing when the value is absent and removes one copy when there are duplicates.
+- A helper, `Relink`, changes the one pointer that leads to a node, and the replacement's `parent` with it. All three cases use it.
 - **Leaf:** set the parent's pointer (or `root_`) to `nullptr`, then delete the node.
 - **One child:** point the child's `parent` at the removed node's parent, point that parent's child slot (or `root_`) at the child, then delete the node.
 - **Two children:** the node is replaced by its **inorder successor**, the leftmost node of its right subtree, found with `FindMin`. If the successor is not the right child, first cut it out by moving its right child up into its place, and give it the removed node's right subtree. Then it adopts the left subtree, takes over the removed node's parent and slot, and the old node is deleted.

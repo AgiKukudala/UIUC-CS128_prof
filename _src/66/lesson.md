@@ -16,14 +16,13 @@ The library avoids that with **iterators**. An iterator is an object that refers
 #include <vector>
 
 int main() {
-  std::vector<int> v = {3, 5, 10, 15, 20, 25, 30};
-  std::list<int> l = {3, 5, 10, 15, 20, 25, 30};
-  std::set<int> s = {3, 5, 10, 15, 20, 25, 30};
+  std::vector<int> v = {2, 4, 9, 12, 18, 21, 27};
+  std::list<int> l(v.begin(), v.end());
+  std::set<int> s(v.begin(), v.end());
 
-  auto vr = std::find(v.begin(), v.end(), 20);
-  auto lr = std::find(l.begin(), l.end(), 20);
-  auto sr = std::find(s.begin(), s.end(), 20);
-  std::cout << *vr << " " << *lr << " " << *sr << "\n";
+  std::cout << *std::find(v.begin(), v.end(), 18) << " "
+            << *std::find(l.begin(), l.end(), 18) << " "
+            << *std::find(s.begin(), s.end(), 18) << "\n";
 
   auto missing = std::find(v.begin(), v.end(), 99);
   std::cout << (missing == v.end() ? "not found" : "found") << "\n";
@@ -32,24 +31,24 @@ int main() {
 ```
 
 ```output
-20 20 20
+18 18 18
 not found
 ```
 
-`std::find` takes two iterators that mark the range to search and a value to look for. Notice what it returns: not the value `20`, but a **position** in the container, which the program dereferences with `*`. When the value is absent, `std::find` returns the iterator that marks the end of the range, and the program compares against `end()` to detect that.
+`std::find` takes two iterators that mark the range to search and a value to look for. Notice what it returns: not the value `18`, but a **position** in the container, which the program dereferences with `*`. The list and the set are also filled through iterators: their constructors copy everything between `v.begin()` and `v.end()`. When the value is absent, `std::find` returns the iterator that marks the end of the range, and the program compares against `end()` to detect that.
 
 The three containers have nothing in common on the inside:
 
 ```text
-std::vector   [3][5][10][15][20][25][30]      elements side by side in memory
+std::vector   [2][4][9][12][18][21][27]       elements side by side in memory
 
-std::list      3 -> 5 -> 10 -> 15 -> 20 -> 25 -> 30     nodes joined by pointers
+std::list      2 -> 4 -> 9 -> 12 -> 18 -> 21 -> 27      nodes joined by pointers
 
-std::set               15                     a balanced binary search tree
+std::set               12                     a balanced binary search tree
                      /    \
-                   5        25
+                   4        21
                   / \      /  \
-                 3  10   20    30
+                 2   9   18    27
 ```
 
 The container decides what each iterator operation means. "Advance" on a vector's iterator moves to the next address. On a list's iterator it follows the `next` pointer. On a set's iterator it steps to the next node of the tree in sorted order. The algorithm only asks the iterator to advance; the iterator knows how. So containers **produce** iterators, algorithms **consume** them, and neither side needs to know about the other.
@@ -130,7 +129,7 @@ int main() {
 
 ## begin() and end()
 
-Every standard container has two member functions that return iterators. `begin()` returns an iterator to the first element. `end()` returns an iterator to the position **one past the last element**, where a hypothetical next element would go.
+You get iterators from the container itself. `begin()` gives you the position of the first element. `end()` gives you the position **one past the last element**, where a hypothetical next element would go.
 
 ```text
   10    20    30    40    50    (one past)
@@ -229,7 +228,7 @@ auto cit = numbers.cbegin();
 *cit = 99;   // error: *cit is a const int&, which cannot be assigned to
 ```
 
-The guidance matches the guidance for references: if you do not need to modify the elements, use `cbegin()` and `cend()` (or take the container by `const` reference) and let the compiler catch any accidental write.
+Follow the same habit as with references. Reach for `cbegin()` and `cend()` whenever a loop only reads, or take the container by `const` reference, and let the compiler catch any accidental write.
 
 ## Writing a generic Find
 
@@ -296,20 +295,17 @@ becomes the loop you now know how to write by hand:
 #include <vector>
 
 int main() {
-  std::vector<std::string> names = {"Alice", "Bob", "Charlie"};
+  std::vector<std::string> drinks = {"tea", "cocoa", "water"};
 
   std::cout << "range-based for:\n";
-  for (const auto& name : names) {
-    std::cout << "  " << name << "\n";
+  for (const auto& drink : drinks) {
+    std::cout << "  " << drink << "\n";
   }
 
   std::cout << "iterator loop:\n";
-  auto it = names.begin();
-  auto end = names.end();
-  while (it != end) {
-    const auto& name = *it;
-    std::cout << "  " << name << "\n";
-    ++it;
+  for (auto it = drinks.begin(); it != drinks.end(); ++it) {
+    const auto& drink = *it;
+    std::cout << "  " << drink << "\n";
   }
   return 0;
 }
@@ -317,20 +313,20 @@ int main() {
 
 ```output
 range-based for:
-  Alice
-  Bob
-  Charlie
+  tea
+  cocoa
+  water
 iterator loop:
-  Alice
-  Bob
-  Charlie
+  tea
+  cocoa
+  water
 ```
 
 The shorthand uses `begin()`, `end()`, `*`, `!=`, and `++`, and nothing else. That is why range-based `for` accepts any type that has `begin()` and `end()` members returning iterators, including container classes you write yourself. The next lesson builds exactly that.
 
 ## Iterator categories
 
-Not every algorithm walks forward one element at a time. `std::reverse` swaps the first element with the last, the second with the second-to-last, and so on until the two ends meet, so it must be able to step backward from the end. `std::sort` compares and swaps elements that are far apart, so it must be able to jump to position `i` directly. If a backward step meant re-walking the container from the start, or a jump meant stepping `i` times, those algorithms would do far more work than they promise.
+Not every algorithm walks forward one element at a time. `std::reverse` works from both ends toward the middle, swapping as it goes, so it must be able to step backward from the end. `std::sort` compares and swaps elements that are far apart, so it must be able to jump to position `i` directly. If a backward step meant re-walking the container from the start, or a jump meant stepping `i` times, those algorithms would do far more work than they promise.
 
 An **iterator category** is a promise that certain operations complete in a single step on the iterators of a container. There are three categories, and each includes everything the one before it promises.
 

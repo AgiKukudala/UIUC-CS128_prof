@@ -76,7 +76,7 @@ A position in a singly linked list is a node. So the iterator needs exactly one 
 
 Every operation follows from that one pointer. Advancing follows `next`. Dereferencing reads the node's `data`. Comparing two iterators compares their node pointers. The iterator does not store an index, does not know how long the list is, and holds no reference to the list. Creating, copying, and comparing one costs about as much as a raw pointer.
 
-You implement the iterator as its own class, `SLLIterator<T>`. The container's job is to manage storage. The iterator's job is to track a position and expose pointer-like operations. Keeping them separate also means you can have many iterators into one list at once, each at a different node, without them affecting each other or the list. (The standard library puts the iterator class inside the container, which is why you write `std::vector<int>::iterator`. The next lesson shows how to give the list the same public names. Either layout works.)
+You implement the iterator as its own class, `SLLIterator<T>`. The list owns the nodes. The iterator only remembers where it is and lets you use that spot like a pointer. Keeping them separate also means you can have many iterators into one list at once, each at a different node, without them affecting each other or the list. (The standard library puts the iterator class inside the container, which is why you write `std::vector<int>::iterator`. The next lesson shows how to give the list the same public names. Either layout works.)
 
 The iterator is a template because `operator*` must return a `T&`, and `T` is whatever the list stores.
 

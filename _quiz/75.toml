@@ -46,17 +46,29 @@ wrong = [
 ]
 
 [[mcq]]
+id = "relink-root"
+after = "One helper for all three cases"
+ask = '''The root has one child, and `Relink(root_, child)` runs. Which pointers change?'''
+right = ['''`root_` and the child's `parent`''', '''The root has no parent node, so the pointer that leads to it is `root_` itself. The child's `parent` becomes `nullptr`, copied from the old root.''']
+wrong = [
+  ['''Only `root_`, as there is no parent''', '''The child also needs updating. Its `parent` still names the old root, which is about to be deleted.'''],
+  ['''The old root's `left` and `right`''', '''`Relink` never changes the members of the node being replaced. Nothing will read them again.'''],
+  ['''The child's `left` and its `parent`''', '''The child keeps its own subtrees exactly as they are. Only the links above it change.'''],
+]
+
+[[mcq]]
 id = "forgot-insert-parent"
 after = "Case 1: a leaf"
-ask = '''`Insert` forgets `new_node->parent = parent;`. What does this `RemoveLeaf` then do for a leaf deep in the tree?'''
+ask = '''`Insert` forgets `new_node->parent = parent;`. What does this code then do when `RemoveLeaf` gets a leaf deep in the tree?'''
 code = '''
 void RemoveLeaf(Node* node) {
-  if (node->parent == nullptr) {
+  Node* parent = node->parent;
+  if (parent == nullptr) {
     root_ = nullptr;
-  } else if (node == node->parent->left) {
-    node->parent->left = nullptr;
+  } else if (parent->left == node) {
+    parent->left = nullptr;
   } else {
-    node->parent->right = nullptr;
+    parent->right = nullptr;
   }
   delete node;
 }
@@ -146,19 +158,19 @@ wrong = [
 [[mcq]]
 id = "skip-the-if"
 after = "Case 3: two children"
-ask = '''The successor is the removed node's right child. What goes wrong if these lines run anyway, without the `if` around them?'''
+ask = '''The successor is the removed node's right child, and that child is a leaf. What goes wrong if these lines run anyway, without the `if` around them?'''
 code = '''
-// succ == node->right, succ->parent == node
-succ->parent->left = succ->right;
-succ->right = node->right;
-node->right->parent = succ;
+// next == node->right
+Relink(next, next->right);
+next->right = node->right;
+next->right->parent = next;
 '''
 lang = "text"
-right = ['''The left subtree of `node` is overwritten''', '''`succ->parent` is `node`, so the first line replaces `node->left`. The second line also makes `succ->right` point at `succ` itself.''']
+right = ['''The last line reads through a null pointer''', '''`Relink` puts `next->right`, which is `nullptr`, into `node->right`. The second line copies that null back, and the third dereferences it.''']
 wrong = [
-  ['''Nothing, the three lines cancel out''', '''They write `node->left` and `succ->right`, and neither value is restored afterward.'''],
-  ['''`succ->parent->left` is a null dereference''', '''`succ->parent` is `node`, which is a real node. The write succeeds, in the wrong place.'''],
-  ['''The right subtree is deleted with `node`''', '''`delete` frees only the one node. The damage here is in which pointers were rewritten.'''],
+  ['''Nothing, the lines have no effect here''', '''They do change `node->right`, because `next` hangs directly under `node`. That is what the `if` prevents.'''],
+  ['''The left subtree of `node` is lost''', '''`node->left` is not touched here. The problem is on the right side.'''],
+  ['''The successor is deleted twice''', '''`Relink` only changes pointers. Nothing in these lines deletes a node.'''],
 ]
 
 [[type]]
@@ -177,22 +189,22 @@ why = '''The successor is the smallest value in the right subtree: from 75 go le
 [[mcq]]
 id = "wrong-test-order"
 after = "Putting Remove together"
-ask = '''The first two tests are swapped as shown. What happens when you remove a leaf?'''
+ask = '''The first two tests are swapped as shown. What happens when you remove a node with two children?'''
 code = '''
-if (node->left == nullptr || node->right == nullptr) {
-  RemoveOneChild(node);   // sets child->parent first
-} else if (node->left == nullptr && node->right == nullptr) {
-  RemoveLeaf(node);
-} else {
+if (has_left || has_right) {
+  RemoveOneChild(node);   // relinks one child, then deletes node
+} else if (has_left && has_right) {
   RemoveTwoChildren(node);
+} else {
+  RemoveLeaf(node);
 }
 '''
 lang = "text"
-right = ['''`RemoveOneChild` dereferences a null child''', '''A leaf satisfies the `||` test too, so it is caught first. `child` is `nullptr`, and `child->parent` is undefined behavior.''']
+right = ['''The left child moves up, the right is lost''', '''`||` is also true when both children exist, so the first branch runs. It relinks only the left child, and nothing leads to the right subtree any more.''']
 wrong = [
-  ['''`RemoveLeaf` still runs for the leaf''', '''An `else if` is only tried when the earlier condition is false, and for a leaf it is true.'''],
-  ['''Nothing is removed and the call returns''', '''A branch is taken: the first one. It then acts on a child that is not there.'''],
-  ['''`RemoveTwoChildren` runs and fails''', '''That branch needs both tests to be false, which means both children exist.'''],
+  ['''`RemoveTwoChildren` still runs for it''', '''An `else if` is only tried when the earlier condition is false, and here it was true.'''],
+  ['''Both subtrees are freed with the node''', '''`delete node` frees one node. It does not follow the node's pointers, so the right subtree leaks.'''],
+  ['''The tree is unchanged, as no case fits''', '''The first case fits, and it deletes the node.'''],
 ]
 
 [[code]]

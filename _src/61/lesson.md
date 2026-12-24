@@ -4,7 +4,7 @@ summary: A bidirectional iterator adds operator-- to a forward iterator; the har
 
 ## Why forward is not enough
 
-The iterators you have built move one way, from `begin()` toward `end()`. Some algorithms need to move both ways. The standard example is `std::reverse`: it swaps the first element with the last, the second with the second to last, and so on, walking two iterators toward each other. Written with nothing but iterator operations, it looks like this:
+The iterators you have built move one way, from `begin()` toward `end()`. Some algorithms need to move both ways. The standard example is `std::reverse`: it starts one iterator at each end, swaps the elements they refer to, and moves both inward until they meet. Written with nothing but iterator operations, it looks like this:
 
 ```cpp
 #include <algorithm>

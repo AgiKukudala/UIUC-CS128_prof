@@ -29,7 +29,7 @@ struct TNode {         // binary tree
 
 The name `TNode` (tree node) keeps it apart from the list's `Node`. Both pointers start as `nullptr`, so a freshly created `TNode` is a leaf. Nothing else about memory changes. You allocate nodes on the free store with `new`, reach their members with `->`, and every `new` has to be matched by a `delete`.
 
-You can build a tree by hand, the same way your first linked lists were built: allocate nodes, then wire up the pointers.
+You can build a tree by hand, the same way your first linked lists were built: allocate each node and store its address in its parent's `left` or `right`.
 
 ```cpp
 #include <iostream>
@@ -42,27 +42,22 @@ struct TNode {
 };
 
 int main() {
-  TNode* n10 = new TNode(10);
-  TNode* n5 = new TNode(5);
-  TNode* n15 = new TNode(15);
-  TNode* n3 = new TNode(3);
-  TNode* n7 = new TNode(7);
+  TNode* root = new TNode(10);
+  root->left = new TNode(5);
+  root->right = new TNode(15);
+  root->left->left = new TNode(3);
+  root->left->right = new TNode(7);
 
-  n10->left = n5;
-  n10->right = n15;
-  n5->left = n3;
-  n5->right = n7;
+  std::cout << "root: " << root->value << "\n";
+  std::cout << "root's left: " << root->left->value << "\n";
+  std::cout << "root's left's right: " << root->left->right->value << "\n";
+  std::cout << "15 has a left child: " << (root->right->left != nullptr ? "yes" : "no") << "\n";
 
-  std::cout << "root: " << n10->value << "\n";
-  std::cout << "root's left: " << n10->left->value << "\n";
-  std::cout << "root's left's right: " << n10->left->right->value << "\n";
-  std::cout << "15 has a left child: " << (n15->left != nullptr ? "yes" : "no") << "\n";
-
-  delete n3;
-  delete n7;
-  delete n5;
-  delete n15;
-  delete n10;
+  delete root->left->left;
+  delete root->left->right;
+  delete root->left;
+  delete root->right;
+  delete root;
   return 0;
 }
 ```
@@ -84,7 +79,7 @@ The five nodes now form this tree:
     3   7
 ```
 
-`n10->left->right->value` reads left to right: start at 10, follow `left` to 5, follow `right` to 7, read its value. Every arrow in that chain is a dereference, so every pointer on the way must be non-null. `n10->right->left->value` would dereference a null pointer, because 15 has no left child, and crash.
+`root->left->right->value` reads left to right: start at 10, follow `left` to 5, follow `right` to 7, read its value. Every arrow in that chain is a dereference, so every pointer on the way must be non-null. `n10->right->left->value` would dereference a null pointer, because 15 has no left child, and crash.
 
 Building trees this way is tedious and nothing checks the ordering. We delete the leaves before their parents, and the reason for that order matters later in this lesson. First, the same fix that worked for lists: wrap the nodes in a class that manages them.
 
@@ -118,22 +113,17 @@ Every inserted node becomes a leaf. No existing node moves, and exactly one null
 
 ```cpp
 void BinarySearchTree::Insert(int value) {
-  TNode* new_node = new TNode(value);
-  if (root_ == nullptr) {
-    root_ = new_node;
-    return;
-  }
-  TNode* current = root_;
   TNode* parent = nullptr;
+  TNode* current = root_;
   while (current != nullptr) {
     parent = current;
-    if (value < current->value) {
-      current = current->left;
-    } else {
-      current = current->right;
-    }
+    current = (value < current->value) ? current->left : current->right;
   }
-  if (value < parent->value) {
+
+  TNode* new_node = new TNode(value);
+  if (parent == nullptr) {
+    root_ = new_node;
+  } else if (value < parent->value) {
     parent->left = new_node;
   } else {
     parent->right = new_node;
@@ -141,7 +131,7 @@ void BinarySearchTree::Insert(int value) {
 }
 ```
 
-An empty tree is a special case: there is no node to walk through, so the new node simply becomes `root_`.
+An empty tree needs no walk. The loop is skipped, `parent` is still `nullptr`, and the new node becomes `root_`.
 
 The `parent` pointer exists for a reason. When the loop ends, `current` is `nullptr`, and a null pointer has no `left` or `right` member to assign to. You need the last real node you stood on, so `parent` trails one step behind `current`. This is the same "one pointer behind" pattern you used for linked list insertion and removal. After the loop, one more comparison repeats the decision made on the last step to pick which side of `parent` gets the new node.
 
@@ -207,7 +197,7 @@ Insert 10, 5, 10, 10:
 This is a policy choice, not a law of binary search trees. `std::set` rejects duplicates, and `std::multiset` keeps them. A tree could also store a count in each node. What matters is that **every operation agrees on the policy**. A `Find` that sent equal values left would never locate the duplicates that `Insert` put on the right.
 
 !!! tip "Rejecting duplicates"
-    To reject a duplicate, add an equality check to the walk and return before anything is allocated. The code above calls `new` first, so rejecting from inside the loop would have to `delete` the node or it leaks. Allocating after the walk avoids the problem.
+    To reject a duplicate, add an equality check to the walk and return before anything is allocated. The code above calls `new` only after the walk, so there is nothing to clean up. If it called `new` first, rejecting from inside the loop would have to `delete` the node or it leaks.
 
 ## Cleaning up the nodes
 
@@ -274,22 +264,17 @@ class BinarySearchTree {
 };
 
 void BinarySearchTree::Insert(int value) {
-  TNode* new_node = new TNode(value);
-  if (root_ == nullptr) {
-    root_ = new_node;
-    return;
-  }
-  TNode* current = root_;
   TNode* parent = nullptr;
+  TNode* current = root_;
   while (current != nullptr) {
     parent = current;
-    if (value < current->value) {
-      current = current->left;
-    } else {
-      current = current->right;
-    }
+    current = (value < current->value) ? current->left : current->right;
   }
-  if (value < parent->value) {
+
+  TNode* new_node = new TNode(value);
+  if (parent == nullptr) {
+    root_ = new_node;
+  } else if (value < parent->value) {
     parent->left = new_node;
   } else {
     parent->right = new_node;
@@ -358,7 +343,7 @@ int main() {
 
 `PrintTree` prints the right subtree first, then the node indented four spaces per level of depth, then the left subtree. Tilt your head to the right and the printout stands up as a tree with the root on top and larger values on the right. (It is a recursive function that visits the subtrees of every node. The next lesson names this pattern and explains it; for now it is a viewing tool.)
 
-The first tree is the balanced one you drew in the last lesson. The second, built from the same values in sorted order, is a single chain going right. Every new value is larger than everything already in the tree, so every insertion goes right and the tree never branches. The third tree is the duplicates example from earlier, and the output matches the diagram.
+The first tree is the balanced one you drew in the last lesson. The second, built from the same values in sorted order, never branches. Each value arrives after all the smaller ones, so it always ends up below the last node, on the right. The third tree is the duplicates example from earlier, and the output matches the diagram.
 
 Four orders of the same seven values show how much the shape varies. The first line of each diagram gives the insertion order:
 
@@ -449,22 +434,17 @@ class BinarySearchTree {
   BinarySearchTree& operator=(const BinarySearchTree& other) = delete;
 
   void Insert(const T& value) {
-    TNode<T>* new_node = new TNode<T>(value);
-    if (root_ == nullptr) {
-      root_ = new_node;
-      return;
-    }
-    TNode<T>* current = root_;
     TNode<T>* parent = nullptr;
+    TNode<T>* current = root_;
     while (current != nullptr) {
       parent = current;
-      if (value < current->value) {
-        current = current->left;
-      } else {
-        current = current->right;
-      }
+      current = (value < current->value) ? current->left : current->right;
     }
-    if (value < parent->value) {
+
+    TNode<T>* new_node = new TNode<T>(value);
+    if (parent == nullptr) {
+      root_ = new_node;
+    } else if (value < parent->value) {
       parent->left = new_node;
     } else {
       parent->right = new_node;

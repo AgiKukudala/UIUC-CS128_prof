@@ -97,7 +97,31 @@ def bank_for(n, data, sec_ids):
 
 # ------------------------------------------------------------------- frame
 
-def head(title, base):
+SITE = "https://agikukudala.github.io/UIUC-CS128_prof/"        # the web version, for search engines
+REPO = "https://github.com/AgiKukudala/UIUC-CS128_prof"
+
+
+def plain_text(s):
+    """Markdown or HTML -> one line of plain text, for page descriptions."""
+    s = re.sub(r"<[^>]+>", "", inline(s))
+    return re.sub(r"\s+", " ", html.unescape(s)).strip()
+
+
+def clip(s, n=158):
+    return s if len(s) <= n else s[:n - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+
+
+def head(title, base, desc="", path="", index=True):
+    url = SITE + path
+    tags = [f'<meta name="description" content="{esc(clip(desc))}">'] if desc else []
+    if index:
+        tags += [f'<link rel="canonical" href="{url}">', '<meta property="og:type" content="website">',
+                 f'<meta property="og:title" content="{esc(title)}">', f'<meta property="og:url" content="{url}">',
+                 f'<meta property="og:image" content="{SITE}docs/question.png">', '<meta name="twitter:card" content="summary_large_image">']
+        tags += [f'<meta property="og:description" content="{esc(clip(desc))}">'] if desc else []
+    else:
+        tags.append('<meta name="robots" content="noindex">')
+    extra = "\n".join(tags)
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -105,6 +129,7 @@ def head(title, base):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="cs128-token" content="__CS128_TOKEN__">
 <title>{esc(title)}</title>
+{extra}
 <script>try{{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}}catch(e){{}}</script>
 <link rel="stylesheet" href="{base}assets/site.css">
 </head>
@@ -116,11 +141,12 @@ def topbar(base, here):
         cur = ' aria-current="page"' if key == here else ""
         return f'<a href="{base}{href}"{cur}>{label}{extra}</a>'
     return f"""<header class="topbar">
-  <a class="brand" href="{base}index.html"><strong>CS 128</strong><span>Study site 2</span></a>
+  <a class="brand" href="{base}index.html"><strong>CS 128</strong><span>Study site</span></a>
   <nav aria-label="Site">
     {link("index.html", "Lessons", "index")}
     {link("review.html", "Review", "review", '<span class="badge" data-due hidden></span>')}
     {link("playground.html", "Playground", "playground")}
+    {link("proficiency-exam.html", "Prof exam", "exam")}
   </nav>
   <div class="tools">
     <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
@@ -251,7 +277,7 @@ def build_lesson(n, built):
     where = ("These four need no editor: work them out by hand or in a terminal." if concept == 4 else
              "Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both "
              "examples, and <strong>Check my file</strong> compiles what you saved and compares the output.")
-    page = head(f"{B.TITLES[n]} · CS 128", "../") + f"""<body class="lesson" data-lesson="{n:02d}">
+    page = head(f"{B.TITLES[n]}: C++ lesson and practice | CS 128 UIUC", "../", plain_text(meta.get("summary", "")), f"lessons/{B.slug(n)}.html") + f"""<body class="lesson" data-lesson="{n:02d}">
 {topbar("../", "lesson")}
 <div class="layout">
   <aside class="toc" aria-label="On this page">
@@ -261,7 +287,7 @@ def build_lesson(n, built):
   </aside>
   <main>
     <header class="lesson-head">
-      <p class="eyebrow">Week {B.WEEK_OF[n]}, lesson {pos} of {len(B.ORDER)}</p>
+      <p class="eyebrow">{B.week_name(B.WEEK_OF[n])}, lesson {pos} of {len(B.ORDER)}</p>
       <h1>{title_html(B.TITLES[n])}</h1>
       <p class="lede">{inline(meta.get("summary", ""))}</p>
     </header>
@@ -439,6 +465,57 @@ def problem_data(probs):
 
 # ------------------------------------------------------------- other pages
 
+INDEX_DESC = ("Free, unofficial CS 128 study site for UIUC students: interactive C++ lessons, over 1,000 practice "
+              "questions with explanations, and a proficiency exam guide.")
+SAMPLES = [(25, "retarget"), (27, "rebind-trap"), (47, "what-is-shared"), (49, "template-by-value"),
+           (64, "r-const-mismatch"), (73, "discarded-result")]
+
+
+def sample_question(n, qid, number):
+    """A question as plain HTML with its answer folded away, so it works without scripts."""
+    q = next(q for q in quiz.load(n)["mcq"] if q["id"] == qid)
+    opts = sorted([q["right"]] + q["wrong"], key=lambda o: o[0])
+    items = "".join(f"<li>{option(o[0])}</li>" for o in opts)
+    why = "".join(f"<li>{inline(o[0])}: {inline(o[1])}</li>" for o in q["wrong"])
+    code = B.code_html(q["code"], q.get("lang", "cpp"))
+    return (f'<section class="sample"><p class="eyebrow">Question {number}, from <a href="lessons/{B.slug(n)}.html">{title_html(B.TITLES[n])}</a></p>'
+            f'<p><strong>{inline(q["ask"])}</strong></p>{code}<ul class="options">{items}</ul>'
+            f'<details><summary>Answer</summary><p><strong>{inline(q["right"][0])}</strong> {inline(q["right"][1])}</p><ul>{why}</ul></details></section>')
+
+
+def build_exam():
+    text = (B.SRC / "proficiency-exam.md").read_text()
+    text = re.sub(r"\(lesson:(\d+)\)", lambda m: f"(lessons/{B.slug(int(m.group(1)))}.html)", text)
+    lede, rest = text.split("\n\n", 1)
+    body = B.render_md(rest, []).replace("<p>@@SAMPLES@@</p>", "\n".join(sample_question(n, i, k) for k, (n, i) in enumerate(SAMPLES, 1)))
+    if "@@" in body or "lesson:" in body:
+        raise ValueError("proficiency-exam.md: a marker was not replaced")
+    (ROOT / "proficiency-exam.html").write_text(
+        head("CS 128 Proficiency Exam (Prof Test) Study Guide | UIUC", "",
+             "Free study guide for the CS 128 proficiency exam (prof test) at UIUC: dates, format, topic list, C++ lessons for each topic, and practice questions.",
+             "proficiency-exam.html") + f"""<body class="exam">
+{topbar("", "exam")}
+<main class="narrow">
+  <h1>CS 128 proficiency exam study guide</h1>
+  <p class="lede">{inline(lede)}</p>
+  <article class="prose">
+{body}
+  </article>
+</main>
+{scripts("")}
+</body>
+</html>
+""")
+
+
+def build_sitemap(built):
+    paths = ["", "proficiency-exam.html"] + [f"lessons/{B.slug(n)}.html" for n in built]
+    urls = "".join(f"<url><loc>{SITE}{p}</loc></url>\n" for p in paths)
+    (ROOT / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n'
+                                      f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n')
+    (ROOT / ".nojekyll").write_text("")                  # serve the files exactly as they are
+
+
 def build_index(info):
     weeks = ""
     for w, theme, _, nums in B.WEEKS:
@@ -446,11 +523,13 @@ def build_index(info):
             f'<a class="row" href="lessons/{i["slug"]}.html" data-row="{i["n"]}"><span class="num">{i["pos"]}</span>'
             f'<span class="what"><strong>{title_html(i["title"])}</strong><span>{i["summary"]}</span></span>'
             f'<span class="meter" data-meter></span></a>' for n in nums if n in info for i in [info[n]])
-        weeks += f'<section class="week" id="week-{w}"><h2><span>Week {w}</span>{esc(theme)}</h2>{rows}</section>'
-    jump = "".join(f'<a href="#week-{w}">{w}</a>' for w, *_ in B.WEEKS)
-    page = head("CS 128 · Study site 2", "") + f"""<body class="index">
+        weeks += f'<section class="week" id="week-{w}"><h2><span>{B.week_name(w)}</span>{esc(theme)}</h2>{rows}</section>'
+    jump = "".join(f'<a href="#week-{w}">{w if w != B.EXTRAS else "Extra"}</a>' for w, *_ in B.WEEKS)
+    page = head("CS 128 Study Guide (UIUC): C++ lessons and practice questions", "", INDEX_DESC) + f"""<body class="index">
 {topbar("", "index")}
 <main class="wide">
+  <h1 class="site-title">CS 128 study guide</h1>
+  <p class="intro">Free, unofficial C++ lessons and practice questions for CS 128 at the University of Illinois (UIUC). Taking the prof exam? <a href="proficiency-exam.html">Read the exam guide</a> first.</p>
   <section class="today" data-today></section>
   <nav class="jump" aria-label="Jump to week"><span>Week</span>{jump}</nav>
   {weeks}
@@ -463,7 +542,7 @@ def build_index(info):
 
 
 def build_review():
-    (ROOT / "review.html").write_text(head("Review · CS 128", "") + f"""<body class="review">
+    (ROOT / "review.html").write_text(head("Review · CS 128", "", index=False) + f"""<body class="review">
 {topbar("", "review")}
 <main class="narrow" data-review></main>
 {scripts("", "review.js")}
@@ -473,7 +552,7 @@ def build_review():
 
 
 def build_playground():
-    (ROOT / "playground.html").write_text(head("Playground · CS 128", "") + f"""<body class="playground">
+    (ROOT / "playground.html").write_text(head("Playground · CS 128", "", index=False) + f"""<body class="playground">
 {topbar("", "playground")}
 <main class="wide">
   <h1>Playground</h1>
@@ -507,4 +586,6 @@ def build_all():
     build_index(info)
     build_review()
     build_playground()
+    build_exam()
+    build_sitemap(built)
     return built

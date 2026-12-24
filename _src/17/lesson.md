@@ -405,31 +405,29 @@ An `std::ofstream` (output file stream) is bound to a file you want to write. Ev
 #include <string>
 #include <vector>
 
-struct Student {
+struct Room {
   std::string name;
-  int uin;
-  double gpa;
+  int sensor;
+  double celsius;
 };
 
 int main() {
-  std::vector<Student> students;
-  students.push_back(Student{"Jack", 1234, 3.23});
-  students.push_back(Student{"Jill", 5678, 3.67});
+  std::vector<Room> rooms = {{"Lobby", 41, 21.5}, {"Attic", 17, 28.25}};
 
-  std::ofstream ofs("grades.csv");
-  ofs << "Name,UIN,GPA\n";
-  for (std::size_t i = 0; i < students.size(); ++i) {
-    ofs << students[i].name << ',' << students[i].uin << ',' << students[i].gpa << '\n';
+  std::ofstream ofs("rooms.csv");
+  ofs << "Room,Sensor,Celsius\n";
+  for (const Room& room : rooms) {
+    ofs << room.name << ',' << room.sensor << ',' << room.celsius << '\n';
   }
 }
 ```
 
-After this program runs, `grades.csv` holds:
+After this program runs, `rooms.csv` holds:
 
 ```text
-Name,UIN,GPA
-Jack,1234,3.23
-Jill,5678,3.67
+Room,Sensor,Celsius
+Lobby,41,21.5
+Attic,17,28.25
 ```
 
 ### Overwrite or append

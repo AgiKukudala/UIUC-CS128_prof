@@ -1,0 +1,489 @@
+[[mcq]]
+id = "lambda-return-types"
+after = "Anatomy of a lambda"
+ask = '''Why does the compiler reject this program?'''
+code = '''
+int main() {
+  auto passed = [](int score) {
+    if (score >= 60) {
+      return true;
+    }
+    return 0;
+  };
+  return 0;
+}
+'''
+verify = "error"
+error_line = 6
+right = ['''One return is `bool`, the other is `int`''', '''Without `->`, the compiler deduces the return type from the `return` statements, and they must all agree. Here `true` gives `bool` and `0` gives `int`.''']
+wrong = [
+  ['''A lambda cannot contain an `if` statement''', '''A lambda body can hold any statements a function body can, including `if`, loops, and several `return`s.'''],
+  ['''The empty capture list hides `score`''', '''`score` is a parameter, not an outside variable. Parameters are always visible, and only outside locals need capturing.'''],
+  ['''A lambda must always write `-> type`''', '''The return type is optional. It is only needed when the `return` statements disagree, as they do here.'''],
+]
+
+[[mcq]]
+id = "capture-snapshot"
+after = "Captures"
+ask = '''What does this print?'''
+code = '''
+int main() {
+  int base = 5;
+  auto by_copy = [base](int x) { return x + base; };
+  auto by_ref = [&base](int x) { return x + base; };
+  base = 100;
+  std::cout << by_copy(1) << " " << by_ref(1);
+}
+'''
+verify = "output"
+right = ['''`6 101`''', '''`by_copy` stored 5 when it was created, so it gives 1 + 5. `by_ref` reads `base` at the moment it is called, when it holds 100, so it gives 1 + 100.''']
+wrong = [
+  ['''`101 101`''', '''A value capture is copied when the lambda is created, so a later change to `base` cannot reach it. Only `[&base]` sees the change.'''],
+  ['''`6 6`''', '''A reference capture is not a snapshot. It refers to the variable itself, so it sees 100 when it is called.'''],
+  ['''`101 6`''', '''The two kinds are swapped here. The copy keeps the value from creation (5), and the reference reads the current value (100).'''],
+]
+
+[[mcq]]
+id = "dangling-capture"
+after = "Dangling reference captures"
+ask = '''After `MakeCounter` returns, the program calls `next(5)`. What does C++ guarantee about that call?'''
+code = '''
+auto MakeCounter() {
+  int start = 100;
+  return [&start](int step) { return start + step; };
+}
+
+int main() {
+  auto next = MakeCounter();
+  std::cout << next(5);
+}
+'''
+verify = "compiles"
+right = ['''Nothing: it reads a variable that is gone''', '''`start` was destroyed when `MakeCounter` returned, and the reference inside the lambda still points at it. Reading it is undefined behavior.''']
+wrong = [
+  ['''`105`, because the lambda keeps `start` alive''', '''A reference never extends the life of what it refers to. Only a by-value capture gives the lambda its own copy of 100.'''],
+  ['''`5`, because a destroyed variable reads as 0''', '''Destroyed memory is not cleared. It may still hold the old 100, or other data, or crash, and C++ promises no particular outcome.'''],
+  ['''A compile error, since the lambda outlives `start`''', '''Clang may warn in a simple case like this, but the program compiles. In general the compiler cannot see how long a lambda lives.'''],
+]
+
+[[mcq]]
+id = "function-pointer-limit"
+after = "A template parameter"
+ask = '''`Apply` takes a plain function pointer. Which call does the compiler reject?'''
+code = '''
+int Apply(int (*f)(int), int x) { return f(x); }
+int Triple(int n) { return n * 3; }
+
+int main() {
+  int bonus = 5;
+  auto add_bonus = [bonus](int n) { return n + bonus; };
+  auto add_one = [](int n) { return n + 1; };
+  std::cout << Apply(Triple, 2);
+  std::cout << Apply(add_one, 2);
+  std::cout << Apply([](int n) { return n * n; }, 3);
+  std::cout << Apply(add_bonus, 2);
+}
+'''
+verify = "error"
+error_line = 11
+right = ['''`Apply(add_bonus, 2)`''', '''`add_bonus` captures `bonus`. A function pointer has nowhere to keep that value, so a capturing lambda does not convert to one.''']
+wrong = [
+  ['''`Apply(Triple, 2)`''', '''The name of an ordinary function converts to a pointer to that function, which is exactly the parameter type.'''],
+  ['''`Apply(add_one, 2)`''', '''A lambda with an empty capture list has no state to store, so it converts to a plain function pointer.'''],
+  ['''`Apply([](int n) { return n * n; }, 3)`''', '''Writing the lambda inside the call changes nothing. With an empty capture list it still converts to a function pointer.'''],
+]
+
+[[mcq]]
+id = "store-lambdas"
+after = "`std::function`"
+ask = '''Which type completes the declaration so that both lambdas can be stored in one vector?'''
+code = '''
+int main() {
+  int k = 3;
+  auto add = [k](int x) { return x + k; };
+  auto times = [k](int x) { return x * k; };
+  ____ rules = {add, times};
+  int value = 4;
+  for (const auto& rule : rules) {
+    value = rule(value);
+  }
+  std::cout << value;
+}
+'''
+verify = "fill"
+prints = "21"
+right = ['''`std::vector<std::function<int(int)>>`''', '''`std::function<int(int)>` holds any callable that takes an `int` and returns an `int`, whatever its closure type, so both lambdas fit as elements.''']
+wrong = [
+  ['''`std::vector<decltype(add)>`''', '''`add` and `times` have different closure types even though both map an `int` to an `int`. A vector of `add`'s type cannot hold `times`.'''],
+  ['''`std::vector<int (*)(int)>`''', '''Both lambdas capture `k`, and a function pointer cannot store captured values, so neither converts to it.'''],
+  ['''`std::vector<auto>`''', '''`auto` cannot be written as a template argument. The element type of a vector must be spelled out.'''],
+]
+
+[[mcq]]
+id = "foreach-total"
+after = "Searching and counting"
+ask = '''Which capture list completes the code so that `total` ends up holding 6?'''
+code = '''
+int main() {
+  std::vector<int> v = {1, 2, 3};
+  int total = 0;
+  std::for_each(v.begin(), v.end(), [____](int x) mutable { total += x; });
+  std::cout << total;
+}
+'''
+verify = "fill"
+prints = "6"
+right = ['''`&total`''', '''`&total` makes the lambda use the real variable, so every call adds to it. A reference capture needs no `mutable`, though it does no harm here.''']
+wrong = [
+  ['''`total`''', '''This copies `total` into the lambda. `mutable` lets the copy change, so the code compiles, but the sum lands in the copy and the original stays 0.'''],
+  ['''`=`''', '''`=` copies every outside variable the body uses, here `total`. It behaves like `[total]`: it compiles, and `total` stays 0.'''],
+  ['''`&v`''', '''This captures the vector, which the body never uses, and leaves `total` uncaptured. The compiler rejects the use of `total`.'''],
+]
+
+[[code]]
+id = "all-scores-valid"
+after = "Searching and counting"
+title = "Check every score"
+kind = "function"
+prompt = '''
+`AllValid` returns `true` when **every** value in `scores` is between 0 and 100 inclusive, and `false` as soon as one is outside that range. An empty vector counts as valid.
+
+Use one `std::all_of` call. The tests are written for you and call your function with several vectors.
+'''
+starter = '''
+bool AllValid(const std::vector<int>& scores) {
+  // your code here
+  return false;
+}
+'''
+solution = '''
+bool AllValid(const std::vector<int>& scores) {
+  return std::all_of(scores.begin(), scores.end(),
+                     [](int s) { return s >= 0 && s <= 100; });
+}
+'''
+hint = '''The lambda answers the question for one score: is it in range? `all_of` then asks it for every element and stops at the first "no".'''
+takeaway = '''`all_of` is true on an empty range, so the empty vector needed no special case.'''
+[[code.tests]]
+run = '''std::vector<int> s = {70, 0, 100};
+std::cout << std::boolalpha << AllValid(s);'''
+expect = "true"
+[[code.tests]]
+run = '''std::vector<int> s = {55, 101};
+std::cout << std::boolalpha << AllValid(s);'''
+expect = "false"
+[[code.tests]]
+run = '''std::vector<int> s = {-1, 50, 80};
+std::cout << std::boolalpha << AllValid(s);'''
+expect = "false"
+[[code.tests]]
+run = '''std::vector<int> s;
+std::cout << std::boolalpha << AllValid(s);'''
+expect = "true"
+
+[[mcq]]
+id = "accumulate-type"
+after = "Transforming and summing"
+ask = '''What does this print?'''
+code = '''
+std::vector<double> gaps = {1.9, 1.9, 1.9};
+std::cout << std::accumulate(gaps.begin(), gaps.end(), 0);
+'''
+verify = "output"
+right = ['''`3`''', '''The start value `0` is an `int`, so the running total is an `int`: 0 + 1.9 becomes 1, 1 + 1.9 becomes 2, and 2 + 1.9 becomes 3.''']
+wrong = [
+  ['''`5.7`''', '''That would be the sum if the total were a `double`. `accumulate` returns the type of its start value, which is `int` here.'''],
+  ['''`5`''', '''The sum is not computed exactly and cut at the end. The total is converted to `int` after every addition.'''],
+  ['''`6`''', '''Nothing rounds up. Converting a `double` to an `int` drops the fraction, so 1.9 becomes 1, not 2.'''],
+]
+
+[[type]]
+id = "fold-order"
+after = "Transforming and summing"
+ask = '''What does this print? Work out the calls in order: the first argument of the lambda is the total so far.'''
+code = '''
+int main() {
+  std::vector<std::string> words = {"to", "be", "or", "not"};
+  int result = std::accumulate(words.begin(), words.end(), 0,
+                               [](int acc, const std::string& w) {
+                                 return acc * 2 + static_cast<int>(w.size());
+                               });
+  std::cout << result;
+}
+'''
+verify = "output"
+prints = "31"
+answers = ["31"]
+why = '''The total starts at 0 and each word updates it: 0 * 2 + 2 = 2, then 2 * 2 + 2 = 6, then 6 * 2 + 2 = 14, then 14 * 2 + 3 = 31. The lambda receives the total first and the element second.'''
+
+[[code]]
+id = "sort-longest-first"
+after = "Sorting with a comparator"
+title = "Longest word first"
+kind = "function"
+prompt = '''
+`SortLongestFirst` reorders `words` in place so that longer words come before shorter ones. The tests never contain two words of the same length, so you do not need a tie rule.
+
+The starter sorts alphabetically with no comparator. Pass `std::sort` a lambda that decides the order by length.
+'''
+given = '''
+void Show(const std::vector<std::string>& words) {
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    if (i > 0) {
+      std::cout << " ";
+    }
+    std::cout << words[i];
+  }
+}
+'''
+starter = '''
+void SortLongestFirst(std::vector<std::string>& words) {
+  std::sort(words.begin(), words.end());
+}
+'''
+solution = '''
+void SortLongestFirst(std::vector<std::string>& words) {
+  std::sort(words.begin(), words.end(),
+            [](const std::string& a, const std::string& b) {
+              return a.size() > b.size();
+            });
+}
+'''
+hint = '''The comparator returns `true` when `a` must come before `b`. For "longer first", when should `a` come before `b`?'''
+takeaway = '''A comparator says when `a` goes first. Longer-first means `a.size() > b.size()`, and with `>` two equal lengths correctly give `false`.'''
+[[code.tests]]
+run = '''std::vector<std::string> w = {"fig", "banana", "kiwi"};
+SortLongestFirst(w);
+Show(w);'''
+expect = "banana kiwi fig"
+[[code.tests]]
+run = '''std::vector<std::string> w = {"a", "abc", "ab", "abcd"};
+SortLongestFirst(w);
+Show(w);'''
+expect = "abcd abc ab a"
+[[code.tests]]
+run = '''std::vector<std::string> w = {"solo"};
+SortLongestFirst(w);
+Show(w);'''
+expect = "solo"
+
+[[mcq]]
+id = "valid-comparator"
+after = "Why `<` and not `<=`"
+ask = '''Which comparator sorts a `std::vector<int>` smallest first, and stays correct when the vector contains duplicates?'''
+right = ['''`[](int a, int b) { return a < b; }`''', '''It returns `true` only when `a` really is smaller, so two equal numbers give `false` in both directions, which is what a strict ordering needs.''']
+wrong = [
+  ['''`[](int a, int b) { return a <= b; }`''', '''Two equal numbers give `true` in both directions. That is not a valid ordering, and `std::sort` may misbehave when duplicates appear.'''],
+  ['''`[](int a, int b) { return a - b; }`''', '''The `int` converts to `bool`, so any nonzero difference is `true`. Both `comp(3, 5)` and `comp(5, 3)` would claim to go first.'''],
+  ['''`[](int a, int b) { return a > b; }`''', '''This is a valid strict ordering, but it puts the largest number first, not the smallest.'''],
+]
+
+[[mcq]]
+id = "remove-then-erase"
+after = "Removing elements"
+ask = '''Which line completes the code so that it prints 2?'''
+code = '''
+int main() {
+  std::vector<int> v = {4, 9, 6, 1, 8};
+  auto mid = std::remove_if(v.begin(), v.end(), [](int x) { return x % 2 == 0; });
+  ____
+  std::cout << v.size();
+}
+'''
+verify = "fill"
+prints = "2"
+right = ['''`v.erase(mid, v.end());`''', '''`remove_if` moved the two odd numbers to the front and returned `mid`, the new end. Erasing from `mid` to `v.end()` drops the leftover tail.''']
+wrong = [
+  ['''`v.erase(mid);`''', '''One iterator erases a single element. The other leftover elements stay, so the size is 4.'''],
+  ['''`v.erase(v.begin(), mid);`''', '''This erases the half you wanted to keep. The range to drop starts at the new end and runs to `v.end()`.'''],
+  ['''`v.shrink_to_fit();`''', '''`shrink_to_fit` only releases spare capacity. It never changes `size()`, so the vector still holds 5 elements.'''],
+]
+
+[[code]]
+id = "drop-short-words"
+after = "Removing elements"
+title = "Drop the short words"
+kind = "function"
+prompt = '''
+`DropShort` should delete every word shorter than `min_len` from `words` and keep the others in their original order. Run the starter: the vector never gets shorter. Fix it.
+'''
+given = '''
+void Show(const std::vector<std::string>& words) {
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    if (i > 0) {
+      std::cout << " ";
+    }
+    std::cout << words[i];
+  }
+}
+'''
+starter = '''
+void DropShort(std::vector<std::string>& words, std::size_t min_len) {
+  std::remove_if(words.begin(), words.end(),
+                 [min_len](const std::string& w) { return w.size() < min_len; });
+}
+'''
+solution = '''
+void DropShort(std::vector<std::string>& words, std::size_t min_len) {
+  auto new_end = std::remove_if(words.begin(), words.end(),
+                                [min_len](const std::string& w) {
+                                  return w.size() < min_len;
+                                });
+  words.erase(new_end, words.end());
+}
+'''
+hint = '''`remove_if` returns an iterator to the end of the part you keep. Use it to tell the vector where the unwanted tail starts.'''
+takeaway = '''`remove_if` only rearranges. The container gets shorter when you pass the returned iterator to `erase`.'''
+[[code.tests]]
+run = '''std::vector<std::string> w = {"a", "tree", "to", "garden"};
+DropShort(w, 3);
+std::cout << w.size() << " ";
+Show(w);'''
+expect = "2 tree garden"
+[[code.tests]]
+run = '''std::vector<std::string> w = {"a", "b"};
+DropShort(w, 2);
+std::cout << w.size();'''
+expect = "0"
+[[code.tests]]
+run = '''std::vector<std::string> w = {"owl", "fox"};
+DropShort(w, 2);
+std::cout << w.size() << " ";
+Show(w);'''
+expect = "2 owl fox"
+
+[[mcq]]
+id = "any-of-calls"
+after = "Algorithm or plain loop?"
+ask = '''How many times is the predicate called, and what does the program print?'''
+code = '''
+int main() {
+  std::vector<int> v = {3, 12, 7, 20};
+  int calls = 0;
+  auto is_big = [&calls](int x) {
+    ++calls;
+    return x > 10;
+  };
+  bool found = std::any_of(v.begin(), v.end(), is_big);
+  std::cout << std::boolalpha << found << " " << calls;
+}
+'''
+verify = "output"
+right = ['''`true 2`''', '''`any_of` stops at the first element that passes, as a loop with `break` would. It examines 3, then 12, and is done after two calls.''']
+wrong = [
+  ['''`true 4`''', '''`any_of` does not visit every element. Once 12 satisfies the predicate the answer is known, so 7 and 20 are never examined.'''],
+  ['''`false 1`''', '''That is what `all_of` would give, since it stops at the first failure (3). `any_of` stops at the first success.'''],
+  ['''`true 1`''', '''12 sits at index 1, but the predicate also ran on 3 before it. Index 0 and index 1 make two calls.'''],
+]
+
+[[type]]
+id = "accumulate-header"
+after = "Algorithm or plain loop?"
+ask = '''Which header must you include to use `std::accumulate`? Type it with the angle brackets.'''
+answers = ["<numeric>", "#include <numeric>"]
+why = '''`std::accumulate` is declared in `<numeric>`, which holds the numeric helpers. Most other algorithms, such as `std::sort` and `std::transform`, are in `<algorithm>`.'''
+
+# ---- recall: a different angle on the same ideas, asked after the whole tutorial
+
+[[mcq]]
+id = "r-sort-by-abs"
+recall = true
+ask = '''What does this print?'''
+code = '''
+int main() {
+  std::vector<int> v = {-7, 3, -2, 5, -1};
+  std::sort(v.begin(), v.end(), [](int a, int b) { return std::abs(a) < std::abs(b); });
+  for (int x : v) {
+    std::cout << x << " ";
+  }
+}
+'''
+verify = "output"
+right = ['''`-1 -2 3 5 -7`''', '''`comp(a, b)` is true when `a` must come first, so smaller absolute values come first. The elements keep their own signs.''']
+wrong = [
+  ['''`-7 -2 -1 3 5`''', '''That is the default order by value. With this comparator, numbers are ranked by their absolute value instead.'''],
+  ['''`-7 5 3 -2 -1`''', '''That puts the largest absolute value first. `a` goes first when `|a| < |b|`, so the smallest comes first.'''],
+  ['''`1 2 3 5 7`''', '''A comparator only decides the order. It never changes the stored values, so the minus signs stay.'''],
+]
+
+[[mcq]]
+id = "r-mutable-state"
+recall = true
+ask = '''What does this print?'''
+code = '''
+int main() {
+  int tokens = 10;
+  auto spend = [tokens](int cost) mutable {
+    tokens -= cost;
+    return tokens;
+  };
+  std::cout << spend(3) << " " << spend(3) << " " << tokens;
+}
+'''
+verify = "output"
+right = ['''`7 4 10`''', '''`mutable` lets the lambda change its own copy of `tokens`, and that copy lasts between calls: 10, then 7, then 4. The outside `tokens` is never touched.''']
+wrong = [
+  ['''`7 7 10`''', '''The copy is not reset for each call. The second call starts from the 7 the first one left behind.'''],
+  ['''`7 4 4`''', '''A by-value capture is a separate copy. Changing it inside the lambda never reaches the variable outside.'''],
+  ['''It does not compile''', '''Captured copies are read-only only without `mutable`. With `mutable`, the lambda may change its own copy.'''],
+]
+
+[[mcq]]
+id = "r-empty-range"
+recall = true
+ask = '''What does this print?'''
+code = '''
+int main() {
+  std::vector<std::string> names;
+  auto has_text = [](const std::string& s) { return !s.empty(); };
+  std::cout << std::all_of(names.begin(), names.end(), has_text) << " "
+            << std::none_of(names.begin(), names.end(), has_text) << " "
+            << std::any_of(names.begin(), names.end(), has_text);
+}
+'''
+verify = "output"
+right = ['''`1 1 0`''', '''No element fails the test, so `all_of` and `none_of` are true. No element passes it, so `any_of` is false.''']
+wrong = [
+  ['''`0 0 0`''', '''An empty range does not make everything false. With no elements, nothing breaks `all_of` or `none_of`, so both are true.'''],
+  ['''`0 1 0`''', '''`all_of` is true on an empty range. It fails only when it finds an element that breaks the rule, and there is none.'''],
+  ['''`1 1 1`''', '''`any_of` needs at least one element that passes. An empty range has none, so it is false.'''],
+]
+
+[[mcq]]
+id = "r-find-if-end"
+recall = true
+ask = '''What does C++ guarantee about this line?'''
+code = '''
+int main() {
+  std::vector<int> v = {4, 8, 10};
+  int first_odd = *std::find_if(v.begin(), v.end(), [](int x) { return x % 2 != 0; });
+  std::cout << first_odd;
+}
+'''
+verify = "compiles"
+right = ['''Nothing: it dereferences `v.end()`''', '''No element is odd, so `find_if` returns `v.end()`, which is one position past the last element. Reading through it is undefined behavior.''']
+wrong = [
+  ['''`first_odd` is 0, the default for `int`''', '''`find_if` returns an iterator, not a value. No default is applied, and the read happens through the end iterator.'''],
+  ['''`first_odd` is 10, the last element''', '''A failed search gives `end()`, which is one position after 10 and not on any element.'''],
+  ['''It throws `std::out_of_range`''', '''That is what `vector::at` does. Dereferencing an iterator checks nothing, so nothing is thrown.''']
+]
+
+[[mcq]]
+id = "r-transform-empty"
+recall = true
+ask = '''What does C++ guarantee about this program?'''
+code = '''
+int main() {
+  std::vector<int> in = {1, 2, 3};
+  std::vector<int> out;
+  std::transform(in.begin(), in.end(), out.begin(), [](int x) { return x * x; });
+  std::cout << out.size();
+}
+'''
+verify = "sanitizer"
+right = ['''Nothing: the writes go to missing space''', '''`out` is empty, so `out.begin()` refers to no storage. `transform` still assigns three results through it, which is undefined behavior.''']
+wrong = [
+  ['''`out` grows by itself to hold 1, 4, and 9''', '''`transform` writes through the iterator it is given and cannot call `push_back`. Only `std::back_inserter` does that.'''],
+  ['''`out` stays empty and the writes are skipped''', '''The writes are not skipped. `transform` assigns to three positions starting at `out.begin()`, and none of them exist.'''],
+  ['''`transform` throws because `out` is too small''', '''The library does not check that the destination has room, so nothing is thrown. The result is undefined behavior.'''],
+]

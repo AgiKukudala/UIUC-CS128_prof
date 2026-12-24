@@ -189,13 +189,11 @@ The other classic mistake is leaving out the empty-list case. With an empty list
 ```cpp
 void SinglyLinkedList::PushFront(int value) {
   Node* new_node = new Node(value);
-  if (head_ == nullptr) {
-    head_ = new_node;
-    tail_ = new_node;
-    return;
-  }
   new_node->next = head_;
   head_ = new_node;
+  if (tail_ == nullptr) {
+    tail_ = new_node;
+  }
 }
 ```
 
@@ -338,13 +336,11 @@ void SinglyLinkedList<T>::PushBack(const T& value) {
 template <typename T>
 void SinglyLinkedList<T>::PushFront(const T& value) {
   Node<T>* new_node = new Node<T>(value);
-  if (head_ == nullptr) {
-    head_ = new_node;
-    tail_ = new_node;
-    return;
-  }
   new_node->next = head_;
   head_ = new_node;
+  if (tail_ == nullptr) {
+    tail_ = new_node;
+  }
 }
 
 template <typename T>

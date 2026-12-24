@@ -1,0 +1,617 @@
+[[mcq]]
+id = "what-the-name-tells"
+after = "What a design pattern is"
+ask = '''A reviewer writes "this should be a strategy" next to one of your classes. What are you most usefully being told?'''
+right = ['''Which arrangement of classes fits your problem''', '''A pattern name stands for a problem, an arrangement of classes and its trade-offs. The reviewer is pointing you to a structure to compare your code with.''']
+wrong = [
+  ['''Which lines to copy from a library into your code''', '''A pattern is a blueprint, not code. You build the arrangement yourself from your own classes, so there is nothing to copy in.'''],
+  ['''That a class in your code must be named `Strategy`''', '''The name describes a role. A class called `FeePolicy` that can be swapped for another one already plays that role.'''],
+  ['''That your code has a bug that must be fixed''', '''A pattern suggestion is about design. Code can give correct answers today and still be hard to change.'''],
+]
+
+[[mcq]]
+id = "swap-the-strategy"
+after = "Strategy"
+ask = '''Which expression goes in the blank so that the second line printed is `good day, Mina`?'''
+code = '''
+class Greeting {
+ public:
+  virtual ~Greeting() = default;
+  virtual std::string Say(const std::string& who) const = 0;
+};
+class Casual : public Greeting {
+ public:
+  std::string Say(const std::string& who) const override { return "hey " + who; }
+};
+class Formal : public Greeting {
+ public:
+  std::string Say(const std::string& who) const override { return "good day, " + who; }
+};
+std::unique_ptr<Greeting> greeting = std::make_unique<Casual>();
+
+int main() {
+  std::cout << greeting->Say("Mina") << "\n";
+  greeting = ____;
+  std::cout << greeting->Say("Mina") << "\n";
+}
+'''
+verify = "fill"
+prints = '''
+hey Mina
+good day, Mina'''
+right = ['''`std::make_unique<Formal>()`''', '''`make_unique` builds a `Formal` and returns a `unique_ptr<Formal>`, which converts to the `unique_ptr<Greeting>` the variable holds. The assignment deletes the old `Casual`, and the next call runs `Formal::Say`.''']
+wrong = [
+  ['''`Formal()`''', '''This is a `Formal` object, not a smart pointer. A `unique_ptr<Greeting>` can only be assigned another smart pointer, so this does not compile.'''],
+  ['''`new Formal`''', '''A raw pointer does not convert to a `unique_ptr` in an assignment, so this does not compile. The pointer has to be wrapped, and `make_unique` does that.'''],
+  ['''`std::make_unique<Greeting>()`''', '''`Greeting` has a pure virtual function, so no object of it can be created. The strategy handed in must be a concrete derived class.'''],
+]
+
+[[mcq]]
+id = "factory-hands-over"
+after = "Factory"
+ask = '''This program prints `4` and ends. What is the problem with how `MakeShape` hands over its result?'''
+code = '''
+struct Shape {
+  virtual ~Shape() = default;
+  virtual int Sides() const = 0;
+};
+struct Square : Shape {
+  int Sides() const override { return 4; }
+};
+struct Triangle : Shape {
+  int Sides() const override { return 3; }
+};
+Shape* MakeShape(bool square) {
+  if (square) {
+    return new Square;
+  }
+  return new Triangle;
+}
+int main() {
+  Shape* shape = MakeShape(true);
+  std::cout << shape->Sides() << "\n";
+}
+'''
+verify = "leak"
+right = ['''No one is forced to `delete` it, so this leaks''', '''The function returns a raw owning pointer. Whoever calls it must remember to `delete`, and here `main` does not.''']
+wrong = [
+  ['''It returns a copy, so the original `Shape` is wasted''', '''Only the pointer is copied. The `Square` itself stays on the free store, and that is exactly why someone has to delete it.'''],
+  ['''The virtual destructor stops the object being freed''', '''A virtual destructor only makes `delete` through a `Shape*` run the right destructors. The leak is that `delete` is never called.'''],
+  ['''`Shape` is abstract, so no `Shape*` can be returned''', '''Abstract only forbids creating a `Shape` object. Pointers to it are fine, and they are how a factory hides the concrete classes.'''],
+]
+
+[[type]]
+id = "factory-return-type"
+after = "Factory"
+ask = '''Fill in the return type, so that the factory hands the caller sole ownership of the new object through the base type.'''
+code = '''
+class Animal {
+ public:
+  virtual ~Animal() = default;
+  virtual std::string Sound() const = 0;
+};
+class Dog : public Animal {
+ public:
+  std::string Sound() const override { return "woof"; }
+};
+____ MakeAnimal() {
+  return std::make_unique<Dog>();
+}
+int main() {
+  std::cout << MakeAnimal()->Sound();
+}
+'''
+verify = "fill"
+prints = "woof"
+answers = ["std::unique_ptr<Animal>"]
+why = '''A `unique_ptr` states that the caller is the only owner and deletes the object automatically. Naming the base type `Animal` keeps the concrete class `Dog` hidden from callers.'''
+
+[[mcq]]
+id = "subscription-order"
+after = "Observer"
+ask = '''What does this print?'''
+code = '''
+struct Listener {
+  virtual ~Listener() = default;
+  virtual void Heard() = 0;
+};
+struct Named : Listener {
+  explicit Named(std::string n) : name(n) {}
+  void Heard() override { std::cout << name << " "; }
+  std::string name;
+};
+struct Speaker {
+  void Add(Listener* l) { listeners.push_back(l); }
+  void Say() { for (Listener* l : listeners) { l->Heard(); } }
+  std::vector<Listener*> listeners;
+};
+int main() {
+  Speaker s;
+  Named a("a"), b("b");
+  s.Add(&a);
+  s.Add(&b);
+  s.Add(&a);
+  s.Say();
+}
+'''
+verify = "output"
+right = ['''`a b a`''', '''The list holds three entries, in the order they were added, and `Say` calls each one. Adding `a` twice makes it hear every announcement twice.''']
+wrong = [
+  ['''`a b`''', '''This treats the list like a set that ignores repeats. A vector keeps every entry, so the second `Add(&a)` adds a second call.'''],
+  ['''`a a b`''', '''Calls are made in list order, not grouped by object. `b` was added between the two copies of `a`, so it is called between them.'''],
+  ['''`b a`''', '''Adding an observer again does not move or replace its first entry. The list is only ever appended to.'''],
+]
+
+[[type]]
+id = "unsubscribe-call"
+after = "Observer"
+ask = '''Complete the statement so that the second `Say` prints nothing. The `Beeper` stays alive.'''
+code = '''
+struct Listener {
+  virtual ~Listener() = default;
+  virtual void Heard() = 0;
+};
+struct Beeper : Listener {
+  void Heard() override { std::cout << "beep\n"; }
+};
+struct Feed {
+  void Subscribe(Listener* l) { listeners.push_back(l); }
+  void Unsubscribe(Listener* l) { std::erase(listeners, l); }  // drops every entry equal to l
+  void Say() { for (Listener* l : listeners) { l->Heard(); } }
+  std::vector<Listener*> listeners;
+};
+int main() {
+  Feed feed;
+  Beeper beeper;
+  feed.Subscribe(&beeper);
+  feed.Say();
+  ____;
+  feed.Say();
+}
+'''
+verify = "fill"
+prints = "beep"
+answers = ["feed.Unsubscribe(&beeper)", "feed.Unsubscribe(&beeper);"]
+why = '''`Unsubscribe` takes the address that was stored by `Subscribe`, so you pass `&beeper`. The feed then no longer holds it, and the second `Say` has nobody to call.'''
+
+[[mcq]]
+id = "call-after-death"
+after = "The dangling observer"
+ask = '''What does C++ guarantee about running this program?'''
+code = '''
+struct Listener {
+  virtual ~Listener() = default;
+  virtual void Heard() = 0;
+};
+struct Beeper : Listener {
+  void Heard() override { std::cout << "beep\n"; }
+};
+int main() {
+  std::vector<Listener*> subscribers;
+  {
+    Beeper beeper;
+    subscribers.push_back(&beeper);
+  }
+  for (Listener* l : subscribers) {
+    l->Heard();
+  }
+}
+'''
+verify = "sanitizer"
+right = ['''Nothing: the behavior is undefined''', '''`beeper` is destroyed when its block ends, but the vector still holds its address. Calling through that pointer uses an object that no longer exists.''']
+wrong = [
+  ['''It prints `beep`, because the memory is still there''', '''Memory may look unchanged, so it can seem to work. The object's lifetime has ended, though, and the language promises nothing about the call.'''],
+  ['''It throws an exception from the call''', '''C++ does not check whether a pointer refers to a live object. No exception is thrown, because nothing tests for the problem.'''],
+  ['''It prints nothing, because the vector drops dead pointers''', '''A vector of raw pointers cannot tell when its targets are destroyed. It keeps the address until you remove it yourself.'''],
+]
+
+[[mcq]]
+id = "dangling-fix"
+after = "The dangling observer"
+ask = '''A `Beeper` subscribes itself to a `Feed` in its constructor, and some `Beeper` objects are destroyed while the feed lives on. Which change prevents a dangling pointer in the feed?'''
+code = '''
+struct Listener {
+  virtual ~Listener() = default;
+  virtual void Heard() = 0;
+};
+class Feed {
+ public:
+  void Add(Listener* l) { listeners_.push_back(l); }
+  void Remove(Listener* l);  // takes l out of the list
+
+ private:
+  std::vector<Listener*> listeners_;
+};
+class Beeper : public Listener {
+ public:
+  explicit Beeper(Feed& feed) : feed_(feed) { feed_.Add(this); }
+  void Heard() override { std::cout << "beep\n"; }
+
+ private:
+  Feed& feed_;
+};
+'''
+verify = "compiles"
+right = ['''Call `feed_.Remove(this)` in its destructor''', '''The destructor runs just before the object disappears, so the feed forgets the address while it is still valid. The feed can never call a dead `Beeper`.''']
+wrong = [
+  ['''Set a `bool alive_` flag to false when it dies''', '''The feed would have to read `alive_` from an object that no longer exists. That is the same undefined behavior as calling it.'''],
+  ['''Make the `Beeper` destructor `virtual`''', '''It already is, because the base destructor is virtual. That only chooses which destructor runs, and it never touches the feed's list.'''],
+  ['''Store `Listener` objects in the feed, not pointers''', '''`Listener` is abstract, so a vector cannot hold one. Copies would also not be the observers you wrote, only their base parts.'''],
+]
+
+[[mcq]]
+id = "which-pattern-dialog"
+after = "Mediator"
+ask = '''A settings dialog has a "use proxy" checkbox, a host box and a port box. Each widget holds pointers to the other two and enables or disables them itself, so adding a fourth widget means editing all three. You want the rules about which widget affects which in one place, and each widget to know about one other object only. Which pattern fits?'''
+right = ['''Mediator''', '''Every widget reports to a single coordinator that holds the rules and decides what to enable. Widgets stop knowing about each other, so a new one changes only the coordinator.''']
+wrong = [
+  ['''Observer''', '''Each widget would still subscribe to the others, and each would decide for itself what a change means. The rules stay spread out and the links stay tangled.'''],
+  ['''Strategy''', '''Strategy swaps how one job is done inside one object. It does not coordinate several objects that depend on each other.'''],
+  ['''Factory''', '''A factory creates objects from data. The widgets already exist here, and the problem is how they coordinate.'''],
+]
+
+[[code]]
+id = "swap-the-rule"
+after = "Strategy"
+title = "Write the context"
+kind = "function"
+prompt = '''
+`Machine` is the **context** of a strategy: it holds one `Rule` and applies it. Finish the class.
+
+- The constructor takes ownership of the rule it is given.
+- `SetRule` replaces the current rule with a new one.
+- `Run(value)` returns the current rule's `Apply(value)`.
+
+`Doubler` and `Negator` are provided. Your class must work with any rule, so it must not mention them.
+'''
+given = '''
+class Rule {
+ public:
+  virtual ~Rule() = default;
+  virtual int Apply(int value) const = 0;
+};
+
+class Doubler : public Rule {
+ public:
+  int Apply(int value) const override { return value * 2; }
+};
+
+class Negator : public Rule {
+ public:
+  int Apply(int value) const override { return -value; }
+};
+'''
+starter = '''
+class Machine {
+ public:
+  explicit Machine(std::unique_ptr<Rule> rule) {
+    // your code here
+  }
+
+  void SetRule(std::unique_ptr<Rule> rule) {
+    // your code here
+  }
+
+  int Run(int value) const {
+    return 0;
+  }
+};
+'''
+solution = '''
+class Machine {
+ public:
+  explicit Machine(std::unique_ptr<Rule> rule) : rule_(std::move(rule)) {}
+
+  void SetRule(std::unique_ptr<Rule> rule) { rule_ = std::move(rule); }
+
+  int Run(int value) const { return rule_->Apply(value); }
+
+ private:
+  std::unique_ptr<Rule> rule_;
+};
+'''
+hint = '''Keep the rule in a `std::unique_ptr<Rule>` data member. `unique_ptr` cannot be copied, so move the parameter into it with `std::move`.'''
+takeaway = '''The context stores the strategy through its base type, so any `Rule` can be swapped in without the context changing.'''
+leaks = true
+[[code.tests]]
+run = '''Machine m(std::make_unique<Doubler>());
+std::cout << m.Run(21);'''
+expect = "42"
+[[code.tests]]
+run = '''Machine m(std::make_unique<Doubler>());
+std::cout << m.Run(10) << " ";
+m.SetRule(std::make_unique<Negator>());
+std::cout << m.Run(10);'''
+expect = "20 -10"
+[[code.tests]]
+run = '''Machine m(std::make_unique<Negator>());
+m.SetRule(std::make_unique<Doubler>());
+m.SetRule(std::make_unique<Negator>());
+std::cout << m.Run(-3);'''
+expect = "3"
+
+[[mcq]]
+id = "list-loop"
+after = "The fifth pattern: iterator"
+ask = '''The container is changed from a `std::vector<int>` to a `std::list<int>`. Which loop still compiles and totals the elements?'''
+code = '''
+std::list<int> items = {4, 8, 15};
+int total = 0;
+____
+std::cout << total;
+'''
+verify = "fill"
+prints = "27"
+right = ['''`for (int x : items) { total += x; }`''', '''Range-for walks with `begin()`, `!=`, `++` and `*`, which every container's iterator supports, so it does not care how the elements are stored.''']
+wrong = [
+  ['''`for (size_t i = 0; i < items.size(); ++i) { total += items[i]; }`''', '''A list has no `operator[]`. Index access needs elements side by side in memory, and list nodes are not.'''],
+  ['''`for (auto it = items.begin(); it < items.end(); ++it) { total += *it; }`''', '''A list iterator can be compared only with `==` and `!=`. The `<` test needs a random-access iterator, which a vector has and a list does not.'''],
+  ['''`for (int i = 0; i < 3; ++i) { total += *(items.begin() + i); }`''', '''Adding an integer to an iterator is random-access arithmetic. A list iterator can only step one node at a time with `++`.'''],
+]
+
+[[mcq]]
+id = "choose-by-pain"
+after = "Choosing a pattern"
+ask = '''Each line of a level file names a monster: `goblin`, `troll`, and so on. The game must turn every name into an object of the right class, and the code that spawns monsters must not name any monster class. Which pattern fits?'''
+right = ['''Factory''', '''A factory function reads the name, picks the concrete class and returns the object through the base type. The spawning code only ever sees the base type.''']
+wrong = [
+  ['''Strategy''', '''Strategy swaps how one existing object does a job. Here the problem is which class to create in the first place.'''],
+  ['''Observer''', '''Observer notifies a list of listeners when something changes. Nothing here changes or needs to be announced.'''],
+  ['''Iterator''', '''An iterator walks the lines of the file, and that is useful, but it does not decide which class each line becomes.'''],
+]
+
+[[mcq]]
+id = "cost-of-one-rule"
+after = "The cost of a pattern"
+ask = '''A program computes sales tax as `price * 8 / 100` in one function. A teammate proposes a `TaxPolicy` base class, an `EightPercent` class and a `MakeTaxPolicy` factory. The rate has never changed and no other is planned. What is the most accurate assessment?'''
+right = ['''Extra code with no benefit until a second rate exists''', '''A pattern pays off when the problem it solves is present. With one rate there is nothing to choose between, so the classes are only overhead.''']
+wrong = [
+  ['''Good design, since every program should use patterns''', '''Patterns are tools for specific problems and not a goal. Using one with no variation to manage makes the program longer and no more flexible.'''],
+  ['''Poor, mainly because virtual calls make it much slower''', '''A virtual call costs a few instructions, which is rarely noticeable. The real cost is the extra classes a reader has to follow.'''],
+  ['''Fine, as long as `TaxPolicy` has a virtual destructor''', '''A virtual destructor makes the hierarchy safe to delete through the base, which is a separate matter. Three new types for a one-line calculation is the problem.'''],
+]
+
+[[code]]
+id = "connect-phones"
+after = "Mediator"
+title = "Route a call through the switchboard"
+kind = "function"
+prompt = '''
+A `Switchboard` is the mediator between phones: callers never find each other, they ask the switchboard to connect them. Write `Connect(from, to)`.
+
+- Find the plugged-in phone whose number is `to`.
+- If there is no such phone, or it is busy, return `false` and print nothing.
+- Otherwise mark it busy, ring it with `phone->Ring(from)`, and return `true`.
+'''
+given = '''
+class Phone {
+ public:
+  explicit Phone(const std::string& number) : number_(number) {}
+  const std::string& GetNumber() const { return number_; }
+  bool IsBusy() const { return busy_; }
+  void SetBusy(bool busy) { busy_ = busy; }
+  void Ring(const std::string& caller) const {
+    std::cout << number_ << " rings: call from " << caller << "\n";
+  }
+
+ private:
+  std::string number_;
+  bool busy_ = false;
+};
+'''
+starter = '''
+class Switchboard {
+ public:
+  void Plug(Phone* phone) { phones_.push_back(phone); }
+
+  bool Connect(const std::string& from, const std::string& to) {
+    // your code here
+    return false;
+  }
+
+ private:
+  std::vector<Phone*> phones_;
+};
+'''
+solution = '''
+class Switchboard {
+ public:
+  void Plug(Phone* phone) { phones_.push_back(phone); }
+
+  bool Connect(const std::string& from, const std::string& to) {
+    for (Phone* phone : phones_) {
+      if (phone->GetNumber() == to) {
+        if (phone->IsBusy()) {
+          return false;
+        }
+        phone->SetBusy(true);
+        phone->Ring(from);
+        return true;
+      }
+    }
+    return false;
+  }
+
+ private:
+  std::vector<Phone*> phones_;
+};
+'''
+hint = '''Loop over `phones_` and stop at the first phone whose number equals `to`. Check `IsBusy()` before you ring it. If the loop ends without a match, return `false`.'''
+takeaway = '''Callers only name a number. The switchboard holds the rule about who can be reached, so no phone needs to know about any other.'''
+[[code.tests]]
+run = '''Phone a("100");
+Phone b("200");
+Switchboard board;
+board.Plug(&a);
+board.Plug(&b);
+std::cout << board.Connect("100", "200") << "\n";'''
+expect = '''
+200 rings: call from 100
+1'''
+[[code.tests]]
+run = '''Phone a("100");
+Phone b("200");
+Switchboard board;
+board.Plug(&a);
+board.Plug(&b);
+std::cout << board.Connect("100", "200") << "\n";
+std::cout << board.Connect("300", "200") << "\n";'''
+expect = '''
+200 rings: call from 100
+1
+0'''
+[[code.tests]]
+run = '''Phone a("100");
+Switchboard board;
+board.Plug(&a);
+std::cout << board.Connect("100", "999") << "\n";'''
+expect = "0"
+[[code.tests]]
+run = '''Phone a("100");
+Phone b("200");
+Switchboard board;
+board.Plug(&a);
+board.Plug(&b);
+board.Connect("100", "200");
+b.SetBusy(false);
+std::cout << board.Connect("100", "200") << "\n";'''
+expect = '''
+200 rings: call from 100
+200 rings: call from 100
+1'''
+
+# ---- recall: a different angle on the same ideas, asked after the whole tutorial
+
+[[mcq]]
+id = "r-temporary-strategy"
+recall = true
+ask = '''What does C++ guarantee about this program?'''
+code = '''
+struct Rule {
+  virtual ~Rule() = default;
+  virtual int Apply(int x) const = 0;
+};
+struct Triple : Rule {
+  int Apply(int x) const override { return x * 3; }
+};
+class Calculator {
+ public:
+  explicit Calculator(const Rule& rule) : rule_(rule) {}
+  int Run(int x) const { return rule_.Apply(x); }
+
+ private:
+  const Rule& rule_;
+};
+int main() {
+  Calculator calc(Triple{});
+  std::cout << calc.Run(4);
+}
+'''
+verify = "sanitizer"
+right = ['''Nothing: `rule_` refers to a destroyed object''', '''The `Triple{}` temporary dies at the end of the statement that creates `calc`. The member reference does not extend its life, so `Run` uses a dead object.''']
+wrong = [
+  ['''It prints `12`, because the reference keeps the temporary alive''', '''Lifetime extension applies to a reference variable bound directly to a temporary. A reference stored in a member by a constructor gets no such extension.'''],
+  ['''It does not compile, since a reference cannot bind to a temporary''', '''A `const` reference parameter can bind to a temporary, so the call compiles. The trouble starts later, when the member outlives it.'''],
+  ['''It prints `12`, because `Triple` has no data to lose''', '''An object with no data members still has a lifetime, and a virtual call reads its hidden pointer. After destruction, any use is undefined.'''],
+]
+
+[[mcq]]
+id = "r-plain-base-delete"
+recall = true
+ask = '''A factory returns the `Fern` as a `std::unique_ptr<Plant>`. What does C++ guarantee when `p` goes out of scope?'''
+code = '''
+class Plant {
+ public:
+  virtual std::string Name() const = 0;
+};
+class Fern : public Plant {
+ public:
+  Fern() : leaves_(new int[8]) {}
+  ~Fern() { delete[] leaves_; }
+  std::string Name() const override { return "fern"; }
+
+ private:
+  int* leaves_;
+};
+std::unique_ptr<Plant> MakePlant() { return std::make_unique<Fern>(); }
+int main() {
+  std::unique_ptr<Plant> p = MakePlant();
+  std::cout << p->Name();
+}
+'''
+verify = "leak"
+right = ['''Nothing: the behavior is undefined''', '''The `unique_ptr` deletes through a `Plant*`, and `~Plant` is not virtual. The standard leaves that case undefined, whatever it seems to do.''']
+wrong = [
+  ['''`~Fern` runs first, then `~Plant`''', '''That order needs a virtual destructor in the base. Without one, the destructor is chosen by the pointer's type, which is `Plant`.'''],
+  ['''Only `~Plant` runs, so `leaves_` leaks''', '''This is a common symptom, but it is not promised. Deleting a derived object through a base pointer without a virtual destructor has no defined result at all.'''],
+  ['''It does not compile, because `unique_ptr<Plant>` needs a virtual destructor''', '''`unique_ptr` compiles for any complete type. The missing `virtual` is only discovered when the delete runs.'''],
+]
+
+[[mcq]]
+id = "r-sort-role"
+recall = true
+ask = '''In this call, which argument plays the role of the strategy?'''
+code = '''
+int main() {
+  std::vector<int> v = {3, 9, 4};
+  std::sort(v.begin(), v.end(), [](int a, int b) { return a > b; });
+  for (int x : v) {
+    std::cout << x << " ";
+  }
+}
+'''
+verify = "output"
+prints = "9 4 3"
+right = ['''The lambda, which decides the order''', '''It is the swappable piece of behavior. Replace `>` with `<` and the same `std::sort` gives the opposite order, without any change to the algorithm.''']
+wrong = [
+  ['''`std::sort`, which does the sorting''', '''`std::sort` is the context: the code that uses a strategy. A strategy is the behavior it is handed, not the algorithm that calls it.'''],
+  ['''`v.begin()` and `v.end()`, which mark the range''', '''These are iterators. They say where to work, so `sort` can walk any random-access container. They do not say how to compare.'''],
+  ['''The vector `v`, which supplies the values''', '''Data is not behavior. A strategy is something you could swap for a different version that does the same job another way.'''],
+]
+
+[[mcq]]
+id = "r-observer-not-mediator"
+recall = true
+ask = '''Which job suits an observer better than a mediator?'''
+right = ['''A sensor announces readings, and a log, a gauge and an alarm each react''', '''The sensor only announces and does not care what happens next. Each listener decides what a reading means, so no central rules are needed.''']
+wrong = [
+  ['''Form widgets whose enabled states depend on each other through shared rules''', '''Widgets affect each other under shared rules, and those rules belong in one coordinator. That is a mediator.'''],
+  ['''Cars at a junction that must take turns, with only one crossing at a time''', '''Someone has to decide who goes next and enforce the order. Deciding for many objects is the job of a mediator.'''],
+  ['''A chat room that must drop messages from muted users and route the rest''', '''The mute rule is about who may be heard by whom, and it lives in the middle of the room. That is a mediator again.'''],
+]
+
+[[mcq]]
+id = "r-subject-dies-first"
+recall = true
+ask = '''A `Beeper` unsubscribes itself in its destructor. Why is this program still wrong?'''
+code = '''
+struct Listener {
+  virtual ~Listener() = default;
+  virtual void Heard() = 0;
+};
+struct Feed {
+  void Add(Listener* l) { listeners.push_back(l); }
+  void Remove(Listener* l) { std::erase(listeners, l); }  // drops every entry equal to l
+  std::vector<Listener*> listeners;
+};
+class Beeper : public Listener {
+ public:
+  explicit Beeper(Feed& feed) : feed_(feed) { feed_.Add(this); }
+  ~Beeper() override { feed_.Remove(this); }
+  void Heard() override { std::cout << "beep\n"; }
+ private:
+  Feed& feed_;
+};
+int main() {
+  auto feed = std::make_unique<Feed>();
+  Beeper beeper(*feed);
+  feed.reset();
+}
+'''
+verify = "sanitizer"
+right = ['''The feed is destroyed before `~Beeper` runs''', '''`feed.reset()` destroys the feed while `beeper` is still alive. At the closing brace, `~Beeper` uses a feed that no longer exists.''']
+wrong = [
+  ['''A destructor cannot call members of another object''', '''A destructor may call anything that is still alive. The only problem is that the object it calls is not alive here.'''],
+  ['''`Add(this)` stores a copy of the `Beeper`''', '''`this` is the address of the real object, and the feed stores that pointer. No copy is made, which is why the pointer can dangle.'''],
+  ['''`~Beeper` cannot be marked `override`''', '''A derived destructor may use `override` when the base destructor is virtual. The keyword is not the cause of the failure.'''],
+]

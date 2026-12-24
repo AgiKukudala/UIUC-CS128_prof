@@ -11,6 +11,7 @@
   S.ready.then(function () {
     var p = document.querySelector("[data-flags]");
     p.textContent = S.compiler ? S.compiler + ", " + S.flags + ". The same as your VS Code build, plus checks for memory errors." :
+      S.web ? "The web version cannot compile code. Run the site on your own Mac to use the compiler." :
       "Start the site with “Start CS128 Site.command” to run code here.";
   });
 })();

@@ -31,7 +31,7 @@ Push the same three stations into each and drain them:
 #include <vector>
 
 int main() {
-  std::vector<std::string> names = {"DSM", "CHI", "DET"};
+  std::vector<std::string> names = {"MEM", "ATL", "JAX"};
   std::queue<std::string> q;
   std::stack<std::string> s;
   for (const std::string& name : names) {
@@ -60,10 +60,10 @@ int main() {
 ```
 
 ```output
-front of queue: DSM
-top of stack: DET
-queue pops: DSM CHI DET
-stack pops: DET CHI DSM
+front of queue: MEM
+top of stack: JAX
+queue pops: MEM ATL JAX
+stack pops: JAX ATL MEM
 ```
 
 The queue returns the elements in the order they went in, and the stack returns them in reverse. Everything else in this lesson follows from that difference.
@@ -111,16 +111,16 @@ std::vector<std::string> BreadthFirstOrder(const Graph& g,
 
 int main() {
   Graph g = {
-      {"DSM", {"CHI", "DET"}},
-      {"CHI", {"DSM", "CLE", "STL", "IND"}},
-      {"DET", {"DSM", "CLE"}},
-      {"CLE", {"CHI", "DET"}},
-      {"STL", {"CHI", "IND"}},
-      {"IND", {"CHI", "COL", "STL"}},
-      {"COL", {"IND"}},
+      {"MEM", {"ATL", "JAX"}},
+      {"ATL", {"MEM", "BHM", "RAL", "NSH"}},
+      {"JAX", {"MEM", "BHM"}},
+      {"BHM", {"ATL", "JAX"}},
+      {"RAL", {"ATL", "NSH"}},
+      {"NSH", {"ATL", "CLT", "RAL"}},
+      {"CLT", {"NSH"}},
   };
 
-  for (const std::string& v : BreadthFirstOrder(g, "DET")) {
+  for (const std::string& v : BreadthFirstOrder(g, "JAX")) {
     std::cout << v << " ";
   }
   std::cout << "\n";
@@ -129,33 +129,33 @@ int main() {
 ```
 
 ```output
-DET DSM CLE CHI STL IND COL 
+JAX MEM BHM ATL RAL NSH CLT 
 ```
 
 Compare this function with `ReachableFrom` from the last lesson. The only changes are a queue instead of a vector and `front()` instead of `back()`. It also records `order` as it goes. Traversal order depends on the order of each neighbor list, so the examples in this lesson always say "neighbors in the order listed".
 
-Here is the queue at each step when starting from DET:
+Here is the queue at each step when starting from JAX:
 
 ```text
 removed   queue afterward
-DET       DSM CLE
-DSM       CLE CHI
-CLE       CHI CHI          (CHI was added by both DSM and CLE)
-CHI       CHI STL IND
-CHI       STL IND          (second CHI is already visited, skipped)
-STL       IND IND
-IND       IND COL
-IND       COL              (second IND skipped)
-COL       (empty)
+JAX       MEM BHM
+MEM       BHM ATL
+BHM       ATL ATL          (ATL was added by both MEM and BHM)
+ATL       ATL RAL NSH
+ATL       RAL NSH          (second ATL is already visited, skipped)
+RAL       NSH NSH
+NSH       NSH CLT
+NSH       CLT              (second NSH skipped)
+CLT       (empty)
 ```
 
-**Why a queue gives breadth-first order.** DET is at distance 0. Its neighbors, DSM and CLE, go in at distance 1. Because the queue is FIFO, both are removed before anything added after them, and what they add (CHI, at distance 2) waits behind them. In general, all vertices at distance `d` are in the queue ahead of every vertex at distance `d + 1`, so the traversal finishes one layer completely before it starts the next. Starting from DET the layers are `DET`, then `DSM CLE`, then `CHI`, then `STL IND`, then `COL`, and the output above lists them in exactly that order.
+**Why a queue gives breadth-first order.** JAX is at distance 0. Its neighbors, MEM and BHM, go in at distance 1. Because the queue is FIFO, both are removed before anything added after them, and what they add (ATL, at distance 2) waits behind them. In general, all vertices at distance `d` are in the queue ahead of every vertex at distance `d + 1`, so the traversal finishes one layer completely before it starts the next. Starting from JAX the layers are `JAX`, then `MEM BHM`, then `ATL`, then `RAL NSH`, then `CLT`, and the output above lists them in exactly that order.
 
 The duplicate entries in the trace are why the visited check happens when a vertex is removed. They are harmless but wasteful, so the shortest-path version below marks a vertex the moment it is discovered, which keeps each vertex in the queue at most once.
 
 ## Shortest paths by edge count
 
-The layer property gives a second result for free. The first time BFS reaches a vertex, it has taken the fewest possible edges to get there. BFS removes every vertex at distance `d` before any vertex at distance `d + 1`, and each vertex at distance `d + 1` is adjacent to one at distance `d`, so it is discovered while that earlier layer is being processed. No shorter route can show up later. That makes BFS the right tool for questions such as "what is the fewest number of transfers from DET to COL?", and you can stop the moment the target comes out of the queue.
+The layer property gives a second result for free. The first time BFS reaches a vertex, it has taken the fewest possible edges to get there. BFS removes every vertex at distance `d` before any vertex at distance `d + 1`, and each vertex at distance `d + 1` is adjacent to one at distance `d`, so it is discovered while that earlier layer is being processed. No shorter route can show up later. That makes BFS the right tool for questions such as "what is the fewest number of transfers from JAX to CLT?", and you can stop the moment the target comes out of the queue.
 
 To report the path itself, record two things per vertex when it is discovered: its distance, and its **parent**, the vertex that discovered it. Following parents backward from the target leads to the start.
 
@@ -205,36 +205,36 @@ std::vector<std::string> ShortestPath(const Graph& g, const std::string& from,
 
 int main() {
   Graph g = {
-      {"DSM", {"CHI", "DET"}},
-      {"CHI", {"DSM", "CLE", "STL", "IND"}},
-      {"DET", {"DSM", "CLE"}},
-      {"CLE", {"CHI", "DET"}},
-      {"STL", {"CHI", "IND"}},
-      {"IND", {"CHI", "COL", "STL"}},
-      {"COL", {"IND"}},
+      {"MEM", {"ATL", "JAX"}},
+      {"ATL", {"MEM", "BHM", "RAL", "NSH"}},
+      {"JAX", {"MEM", "BHM"}},
+      {"BHM", {"ATL", "JAX"}},
+      {"RAL", {"ATL", "NSH"}},
+      {"NSH", {"ATL", "CLT", "RAL"}},
+      {"CLT", {"NSH"}},
       {"OTT", {}},
   };
 
-  std::vector<std::string> path = ShortestPath(g, "DET", "COL");
+  std::vector<std::string> path = ShortestPath(g, "JAX", "CLT");
   for (const std::string& v : path) {
     std::cout << v << " ";
   }
   std::cout << "(" << path.size() - 1 << " edges)\n";
-  std::cout << ShortestPath(g, "DET", "DET").size() << "\n";
-  std::cout << ShortestPath(g, "DET", "OTT").size() << "\n";
+  std::cout << ShortestPath(g, "JAX", "JAX").size() << "\n";
+  std::cout << ShortestPath(g, "JAX", "OTT").size() << "\n";
   return 0;
 }
 ```
 
 ```output
-DET DSM CHI IND COL (4 edges)
+JAX MEM ATL NSH CLT (4 edges)
 1
 0
 ```
 
-Here the `distance` map doubles as the visited set: a vertex has an entry as soon as it is discovered, so `distance.count(next) == 0` means "never seen". The walk back builds the path in reverse, so it is reversed once at the end. If the target is never discovered the function returns an empty vector, which is how the isolated station OTT shows up (size 0), and a trip from a station to itself is the one-element path `DET`.
+Here the `distance` map doubles as the visited set: a vertex has an entry as soon as it is discovered, so `distance.count(next) == 0` means "never seen". The walk back builds the path in reverse, so it is reversed once at the end. If the target is never discovered the function returns an empty vector, which is how the isolated station OTT shows up (size 0), and a trip from a station to itself is the one-element path `JAX`.
 
-DET to COL needs 4 edges. A second path with 4 edges exists, `DET CLE CHI IND COL`, but BFS reports the first one it finds. DSM is listed before CLE in DET's neighbor list, so DSM is processed first and claims CHI as its child. Neighbor order breaks ties between equally short paths.
+JAX to CLT needs 4 edges. A second path with 4 edges exists, `JAX BHM ATL NSH CLT`, but BFS reports the first one it finds. MEM is listed before BHM in JAX's neighbor list, so MEM is processed first and claims ATL as its child. Neighbor order breaks ties between equally short paths.
 
 !!! warning "Common mistake: fewest edges is not fewest miles"
     BFS counts every edge as 1. If the edges carry weights such as distances or prices, the path BFS returns can be much more expensive than another one that uses more edges. The next lesson handles weighted graphs.
@@ -308,34 +308,34 @@ void Print(const std::string& label, const std::vector<std::string>& order) {
 
 int main() {
   Graph g = {
-      {"DSM", {"CHI", "DET"}},
-      {"CHI", {"DSM", "CLE", "STL", "IND"}},
-      {"DET", {"DSM", "CLE"}},
-      {"CLE", {"CHI", "DET"}},
-      {"STL", {"CHI", "IND"}},
-      {"IND", {"CHI", "COL", "STL"}},
-      {"COL", {"IND"}},
+      {"MEM", {"ATL", "JAX"}},
+      {"ATL", {"MEM", "BHM", "RAL", "NSH"}},
+      {"JAX", {"MEM", "BHM"}},
+      {"BHM", {"ATL", "JAX"}},
+      {"RAL", {"ATL", "NSH"}},
+      {"NSH", {"ATL", "CLT", "RAL"}},
+      {"CLT", {"NSH"}},
   };
 
-  Print("recursive:", DepthFirstOrder(g, "DET"));
-  Print("iterative:", DepthFirstIterative(g, "DET"));
+  Print("recursive:", DepthFirstOrder(g, "JAX"));
+  Print("iterative:", DepthFirstIterative(g, "JAX"));
   return 0;
 }
 ```
 
 ```output
-recursive: DET DSM CHI CLE STL IND COL
-iterative: DET DSM CHI CLE STL IND COL
+recursive: JAX MEM ATL BHM RAL NSH CLT
+iterative: JAX MEM ATL BHM RAL NSH CLT
 ```
 
-The recursive `Visit` marks a vertex, records it, and immediately dives into its first unvisited neighbor. The visited set is passed by reference so every recursive call shares one record. Starting from DET it goes DET, DSM, CHI, and then CLE. CLE has nothing new to offer, so its call returns to CHI, which moves on to its next neighbor STL, then IND, then COL. At the moment COL is visited, the active calls are `DET, DSM, CHI, STL, IND, COL`. That chain of waiting calls is the stack, and returning from a call is the "back up" step.
+The recursive `Visit` marks a vertex, records it, and immediately dives into its first unvisited neighbor. The visited set is passed by reference so every recursive call shares one record. Starting from JAX it goes JAX, MEM, ATL, and then BHM. BHM has nothing new to offer, so its call returns to ATL, which moves on to its next neighbor RAL, then NSH, then CLT. At the moment CLT is visited, the active calls are `JAX, MEM, ATL, RAL, NSH, CLT`. That chain of waiting calls is the stack, and returning from a call is the "back up" step.
 
 The iterative version makes the stack explicit. Compare it with `BreadthFirstOrder`: `std::stack` replaces `std::queue`, and `top()` replaces `front()`. That is the entire difference between the two algorithms, and the data structure alone decides the order.
 
 One detail is easy to miss. A stack gives you the most recently pushed element first, so if you push a vertex's neighbors in the order listed, the **last** neighbor is processed first. The code above walks the neighbor list backward with `rbegin()` and `rend()` so that the first neighbor ends up on top, matching the recursive version exactly.
 
 !!! warning "Common mistake: pushing neighbors in listed order"
-    If you push neighbors front to back, the iterative DFS is still a correct depth-first search, but it tries neighbors in the opposite order. From DET it prints `DET CLE CHI IND STL COL DSM`. Both orders visit the same vertices. If a problem fixes the neighbor order, push in reverse to match the recursive result. For the same reason, DFS must mark a vertex visited when it is removed, not when it is pushed.
+    If you push neighbors front to back, the iterative DFS is still a correct depth-first search, but it tries neighbors in the opposite order. From JAX it prints `JAX BHM ATL NSH RAL CLT MEM`. Both orders visit the same vertices. If a problem fixes the neighbor order, push in reverse to match the recursive result. For the same reason, DFS must mark a vertex visited when it is removed, not when it is pushed.
 
 ## BFS or DFS?
 

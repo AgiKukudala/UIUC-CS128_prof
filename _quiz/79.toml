@@ -1,0 +1,500 @@
+[[mcq]]
+id = "dangling-copy"
+after = "The ownership question"
+ask = '''This program compiles. What can you say about the last line of `main`?'''
+code = '''
+struct Sprite {
+  explicit Sprite(int id) : id(id) {}
+  int id;
+};
+
+int main() {
+  Sprite* a = new Sprite(7);
+  Sprite* b = a;
+  delete a;
+  std::cout << b->id;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''`b` dangles, so reading `b->id` is undefined''', '''Copying a pointer copies only the address. `delete a` destroyed the one Sprite, and `b` still holds the address of an object that no longer exists.''']
+wrong = [
+  ['''It prints 7, because `b` keeps the Sprite alive''', '''A raw pointer never keeps anything alive. `delete a` destroyed the object no matter how many pointers held its address.'''],
+  ['''It prints 0, because `delete` clears the memory''', '''`delete` runs the destructor and returns the memory, but it does not promise to zero it. The old bytes may linger or be reused, so nothing can be relied on.'''],
+  ['''`b` became `nullptr` when `a` was deleted''', '''`delete a` does not even change `a`, and it cannot reach other pointers. `b` keeps the old address.'''],
+]
+
+[[mcq]]
+id = "scope-order"
+after = "One owner: `unique_ptr`"
+ask = '''What does this program print?'''
+code = '''
+struct Probe {
+  explicit Probe(char name) : name(name) { std::cout << "+" << name; }
+  ~Probe() { std::cout << "-" << name; }
+  char name;
+};
+
+int main() {
+  std::unique_ptr<Probe> a = std::make_unique<Probe>('a');
+  {
+    std::unique_ptr<Probe> b = std::make_unique<Probe>('b');
+  }
+  std::unique_ptr<Probe> c = std::make_unique<Probe>('c');
+}
+'''
+verify = "output"
+right = ['''`+a+b-b+c-c-a`''', '''`b` is a local of the inner block, so it is freed at that closing brace. `a` and `c` live until `main` ends and are freed in reverse order of construction, `c` first.''']
+wrong = [
+  ['''`+a+b+c-c-b-a`''', '''A `unique_ptr` is an ordinary local variable, so it dies when its own block ends. `b` is already gone before `c` is created.'''],
+  ['''`+a+b-b+c-a-c`''', '''Locals in the same scope are destroyed in the reverse of the order they were created, so `c` goes before `a`.'''],
+  ['''`+a+b+c`''', '''A `unique_ptr` deletes its object in its own destructor. Every `+` is matched by a `-` with no `delete` in the code.'''],
+]
+
+[[mcq]]
+id = "get-makes-two-owners"
+after = "Borrowing and giving up ownership"
+ask = '''Once `q` exists, how many owners does the `Probe` have, and what happens when `main` ends?'''
+code = '''
+struct Probe {};
+
+int main() {
+  std::unique_ptr<Probe> p = std::make_unique<Probe>();
+  std::unique_ptr<Probe> q(p.get());
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "double-free"
+right = ['''Two, so the Probe is deleted twice''', '''`get()` leaves `p` the owner, and building `q` from a raw pointer makes `q` an owner too. Both destructors delete the same object.''']
+wrong = [
+  ['''One, because `get()` moved ownership to `q`''', '''`get()` never changes who owns the object. `release()` is the call that gives ownership away, and `p` still holds the pointer here.'''],
+  ['''One, because `q` only borrows the address''', '''A `unique_ptr` always owns whatever it is given. Constructing it from a raw pointer is exactly how it becomes an owner.'''],
+  ['''None, because the second line does not compile''', '''A `unique_ptr` can be built directly from a raw pointer, so this compiles. The constructor is `explicit`, which only rules out writing `= p.get()`.'''],
+]
+
+[[type]]
+id = "give-up-name"
+after = "Borrowing and giving up ownership"
+ask = '''Complete the call so that `p` gives up the `int` without deleting it. The program deletes it by hand afterwards.'''
+code = '''
+std::unique_ptr<int> p = std::make_unique<int>(7);
+int* raw = p.____();
+std::cout << (p == nullptr) << *raw;
+delete raw;
+'''
+verify = "fill"
+prints = "17"
+answers = ["release"]
+why = '''`release()` returns the raw pointer and sets `p` to empty, so the object stays alive and is now yours to delete. `get()` would leave `p` as an owner and cause a double delete, and `reset()` would destroy the object.'''
+
+[[mcq]]
+id = "moved-from-state"
+after = "Moving a `unique_ptr`"
+ask = '''What happens when this code runs?'''
+code = '''
+std::unique_ptr<int> a = std::make_unique<int>(5);
+std::unique_ptr<int> b = std::move(a);
+std::cout << (a ? "full" : "empty") << " " << *b;
+'''
+verify = "output"
+right = ['''`empty 5`''', '''The move constructor takes the pointer and leaves `nullptr` in `a`. A moved-from `unique_ptr` is guaranteed to be empty, so testing it is safe, and `b` holds the 5.''']
+wrong = [
+  ['''`full 5`''', '''This treats `std::move` as a copy. A `unique_ptr` has one owner, so the source gives its pointer up.'''],
+  ['''`empty 0`''', '''The `int` itself is never touched by the move. Only the pointer changes hands, so `*b` is still 5.'''],
+  ['''Undefined, since `a` was moved from''', '''Moved-from objects are often "valid but unspecified", but a `unique_ptr` is guaranteed to be `nullptr`. Only dereferencing it would be undefined.'''],
+]
+
+[[mcq]]
+id = "which-call-fails"
+after = "Passing and returning"
+ask = '''Which line does the compiler reject?'''
+code = '''
+struct Probe {
+  explicit Probe(char name) : name(name) {}
+  char name;
+};
+
+void Show(const Probe& probe) { std::cout << probe.name; }
+void Consume(std::unique_ptr<Probe> probe) { std::cout << probe->name; }
+
+int main() {
+  std::unique_ptr<Probe> a = std::make_unique<Probe>('a');
+  Show(*a);
+  Consume(std::make_unique<Probe>('b'));
+  Consume(std::move(a));
+  Consume(a);
+}
+'''
+verify = "error"
+error_line = 14
+right = ['''`Consume(a);`''', '''The parameter is a `unique_ptr` taken by value, which needs a copy of `a`. Copying is deleted, so the caller must give `a` away with `std::move`.''']
+wrong = [
+  ['''`Show(*a);`''', '''`*a` is the Probe itself, and `Show` only borrows it by reference. No copy of the owner is made.'''],
+  ['''`Consume(std::make_unique<Probe>('b'));`''', '''A temporary is already movable, so it needs no `std::move`. The new owner moves into the parameter.'''],
+  ['''`Consume(std::move(a));`''', '''Passing an owner by value is allowed when it is moved. `std::move(a)` hands the Probe to `Consume`.'''],
+]
+
+[[code]]
+id = "heavier-crate"
+after = "Passing and returning"
+title = "Keep the heavier crate"
+kind = "function"
+prompt = '''
+`Heavier` receives ownership of two crates and returns the owner of the one with the larger `weight`. If the weights are equal, return the first. The crate you do not return must be destroyed, and you should not write `new` or `delete`.
+'''
+given = '''
+struct Crate {
+  Crate(const std::string& label, int weight) : label(label), weight(weight) {}
+  ~Crate() { std::cout << "drop " << label << "\n"; }
+  std::string label;
+  int weight;
+};
+'''
+starter = '''
+std::unique_ptr<Crate> Heavier(std::unique_ptr<Crate> a, std::unique_ptr<Crate> b) {
+  // your code here
+  return nullptr;
+}
+'''
+solution = '''
+std::unique_ptr<Crate> Heavier(std::unique_ptr<Crate> a, std::unique_ptr<Crate> b) {
+  if (b->weight > a->weight) {
+    return b;
+  }
+  return a;
+}
+'''
+hint = '''A `unique_ptr` parameter is destroyed when the function is done with it, and it takes its crate along. You only decide which of the two to return. Returning a parameter by name moves it.'''
+takeaway = '''A `unique_ptr` taken by value is owned by the function, so the one you do not return is destroyed for you.'''
+leaks = true
+[[code.tests]]
+run = '''std::unique_ptr<Crate> r = Heavier(std::make_unique<Crate>("x", 5), std::make_unique<Crate>("y", 9));
+std::cout << "kept " << r->label << " " << r->weight << "\n";'''
+expect = '''drop x
+kept y 9
+drop y'''
+[[code.tests]]
+run = '''std::unique_ptr<Crate> r = Heavier(std::make_unique<Crate>("p", 4), std::make_unique<Crate>("q", 4));
+std::cout << "kept " << r->label << "\n";'''
+expect = '''drop q
+kept p
+drop p'''
+[[code.tests]]
+run = '''std::unique_ptr<Crate> big = std::make_unique<Crate>("big", 80);
+std::unique_ptr<Crate> r = Heavier(std::move(big), std::make_unique<Crate>("small", 2));
+std::cout << (big == nullptr) << " " << r->label << "\n";'''
+expect = '''drop small
+1 big
+drop big'''
+
+[[mcq]]
+id = "unique-move-ctor"
+after = "Writing a `UniquePtr`"
+ask = '''Which statement completes the move constructor so that the object ends up with exactly one owner?'''
+code = '''
+template <typename T>
+class Box {
+ public:
+  explicit Box(T* ptr) : ptr_(ptr) {}
+  ~Box() { delete ptr_; }
+  Box(const Box&) = delete;
+  Box(Box&& other) noexcept : ptr_(other.ptr_) {
+    ____;
+  }
+  T* get() const { return ptr_; }
+
+ private:
+  T* ptr_;
+};
+
+int main() {
+  Box<int> a(new int(7));
+  Box<int> b = std::move(a);
+  std::cout << (a.get() == nullptr) << " " << *b.get();
+}
+'''
+verify = "fill"
+prints = "1 7"
+right = ['''`other.ptr_ = nullptr`''', '''The new object has taken the address, so the old one must forget it. With `other.ptr_` null, its destructor deletes nothing and only `b` frees the int.''']
+wrong = [
+  ['''`delete other.ptr_`''', '''This frees the int that the new object is about to use. `b` would hold a dangling pointer, and `a`'s destructor would delete it again.'''],
+  ['''`other.ptr_ = ptr_`''', '''Both pointers already hold the same address, so this changes nothing. Both objects would still delete the int.'''],
+  ['''`ptr_ = nullptr`''', '''This clears the wrong side. The new object would end up empty while `other` keeps the address, so the move would move nothing.'''],
+]
+
+[[mcq]]
+id = "use-count-trace"
+after = "Shared ownership: `shared_ptr`"
+ask = '''What does this program print?'''
+code = '''
+std::shared_ptr<int> a = std::make_shared<int>(10);
+std::shared_ptr<int> b = a;
+std::shared_ptr<int> c = std::move(a);
+b.reset();
+std::cout << c.use_count() << " " << a.use_count();
+'''
+verify = "output"
+right = ['''`1 0`''', '''Copying `a` into `b` made the count 2. Moving `a` into `c` changes no count and empties `a`. Resetting `b` then leaves `c` as the only owner.''']
+wrong = [
+  ['''`2 2`''', '''This treats the move as a copy. A move transfers ownership: it adds no owner and leaves `a` empty, with a count of 0.'''],
+  ['''`2 0`''', '''`b.reset()` removes `b` as an owner, so the count drops from 2 to 1. It does not wait for the object to be destroyed.'''],
+  ['''`0 0`''', '''`reset()` only affects the pointer it is called on. The object is destroyed only when the last owner lets go, and `c` still holds it.'''],
+]
+
+[[mcq]]
+id = "lock-count"
+after = "Cycles and `weak_ptr`"
+ask = '''What does this program print?'''
+code = '''
+std::weak_ptr<int> w;
+{
+  std::shared_ptr<int> s = std::make_shared<int>(4);
+  w = s;
+  std::shared_ptr<int> t = w.lock();
+  std::cout << s.use_count() << " ";
+}
+std::cout << w.use_count() << " " << (w.lock() == nullptr);
+'''
+verify = "output"
+right = ['''`2 0 1`''', '''`lock()` returns a real owner, so `s` and `t` make the count 2. After the block both are gone, the int is destroyed, and `lock()` now returns an empty pointer.''']
+wrong = [
+  ['''`1 0 1`''', '''`lock()` returns a `shared_ptr`, which is a full owner. While `t` exists the count is 2, not 1.'''],
+  ['''`3 0 1`''', '''A `weak_ptr` is never counted. Only `s` and `t` own the int, so the count is 2.'''],
+  ['''`2 1 0`''', '''`w` does not keep the int alive. When `s` and `t` are gone the object is destroyed, so the count is 0 and `lock()` finds nothing.'''],
+]
+
+[[type]]
+id = "lock-name"
+after = "Cycles and `weak_ptr`"
+ask = '''Complete the call that turns the `weak_ptr` into an owner you can dereference.'''
+code = '''
+std::shared_ptr<int> owner = std::make_shared<int>(5);
+std::weak_ptr<int> watcher = owner;
+std::shared_ptr<int> borrowed = watcher.____();
+std::cout << *borrowed;
+'''
+verify = "fill"
+prints = "5"
+answers = ["lock"]
+why = '''`lock()` returns a `shared_ptr`: a real owner if the object is still alive, and an empty one if it is gone. `expired()` only answers yes or no, and `use_count()` returns a number, so neither can fill the blank.'''
+
+[[code]]
+id = "owner-or-closed"
+after = "Cycles and `weak_ptr`"
+title = "Owner or closed"
+kind = "function"
+prompt = '''
+`OwnerOf` receives a weak reference to an account. Return the account's `owner` name if the account is still alive, and the text `closed` if it has been destroyed or the reference is empty. Call `lock()` once, and leave the account with the same number of owners it had before.
+'''
+given = '''
+struct Account {
+  explicit Account(const std::string& owner) : owner(owner) {}
+  std::string owner;
+};
+'''
+starter = '''
+std::string OwnerOf(const std::weak_ptr<Account>& account) {
+  // your code here
+  return "";
+}
+'''
+solution = '''
+std::string OwnerOf(const std::weak_ptr<Account>& account) {
+  std::shared_ptr<Account> alive = account.lock();
+  if (alive == nullptr) {
+    return "closed";
+  }
+  return alive->owner;
+}
+'''
+hint = '''`lock()` gives you a `shared_ptr` that is empty when the account is gone. Test that pointer, and read the name through it only when it is not empty.'''
+takeaway = '''Call `lock()` once and test the result. The `shared_ptr` it returns keeps the object alive while you use it, and asking `expired()` first leaves a gap.'''
+[[code.tests]]
+run = '''std::shared_ptr<Account> a = std::make_shared<Account>("lena");
+std::weak_ptr<Account> w = a;
+std::cout << OwnerOf(w) << " " << a.use_count();'''
+expect = "lena 1"
+[[code.tests]]
+run = '''std::weak_ptr<Account> w;
+{
+  std::shared_ptr<Account> a = std::make_shared<Account>("omar");
+  w = a;
+}
+std::cout << OwnerOf(w);'''
+expect = "closed"
+[[code.tests]]
+run = '''std::weak_ptr<Account> w;
+std::cout << OwnerOf(w);'''
+expect = "closed"
+
+[[mcq]]
+id = "prev-type"
+after = "A list with `unique_ptr` links"
+ask = '''In a doubly linked list whose `next` links are `std::unique_ptr<Node>`, which type should the `prev` link have?'''
+right = ['''`Node*`''', '''Each node already has one owner, the previous node's `next` or `head_`. `prev` only looks back at a node that is guaranteed to outlive it, so a plain pointer is enough.''']
+wrong = [
+  ['''`std::unique_ptr<Node>`''', '''Every node would then have two owners, its predecessor's `next` and its successor's `prev`, and both would try to delete it.'''],
+  ['''`std::shared_ptr<Node>`''', '''A `next` owner and a `prev` owner would form a cycle between neighbors. Neither count could reach 0, so the nodes would leak.'''],
+  ['''`std::weak_ptr<Node>`''', '''A `weak_ptr` can only observe objects managed by `shared_ptr`. These nodes are owned by `unique_ptr`, so a `weak_ptr` cannot be set to point at one.'''],
+]
+
+[[code]]
+id = "push-front-chain"
+after = "A list with `unique_ptr` links"
+title = "Push onto the front"
+kind = "function"
+prompt = '''
+`head` owns a chain of nodes (or is empty). Write `PushFront` so that a new node holding `value` becomes the first node and the old chain follows it. Do not write `new` or `delete`, and do not copy any node.
+'''
+given = '''
+struct Node {
+  explicit Node(int value) : value(value) {}
+  int value;
+  std::unique_ptr<Node> next;
+};
+
+void Print(const std::unique_ptr<Node>& head) {
+  for (const Node* n = head.get(); n != nullptr; n = n->next.get()) {
+    std::cout << n->value << " ";
+  }
+  std::cout << "\n";
+}
+'''
+starter = '''
+void PushFront(std::unique_ptr<Node>& head, int value) {
+  // your code here
+}
+'''
+solution = '''
+void PushFront(std::unique_ptr<Node>& head, int value) {
+  std::unique_ptr<Node> node = std::make_unique<Node>(value);
+  node->next = std::move(head);
+  head = std::move(node);
+}
+'''
+hint = '''Hook the old chain onto the new node first by moving `head` into `node->next`. Then `head` is empty and can take the new node.'''
+takeaway = '''Attach the existing chain to the new node before the new node becomes the head, so no owner is ever lost.'''
+leaks = true
+[[code.tests]]
+run = '''std::unique_ptr<Node> head;
+PushFront(head, 3);
+PushFront(head, 2);
+PushFront(head, 1);
+Print(head);'''
+expect = "1 2 3"
+[[code.tests]]
+run = '''std::unique_ptr<Node> head;
+PushFront(head, 9);
+std::cout << head->value << " " << (head->next == nullptr);'''
+expect = "9 1"
+
+[[mcq]]
+id = "choose-shared"
+after = "Choosing a pointer"
+ask = '''Which job really needs a `shared_ptr`?'''
+right = ['''Two windows share a document; the last one frees it''', '''Several parts of the program must keep one object alive, and nobody knows which finishes last. The use count makes the final owner delete it.''']
+wrong = [
+  ['''A factory function returns a new object to its caller''', '''There is one owner after the call, so a `unique_ptr` states that exactly and costs less. Returning an object is not a reason to share it.'''],
+  ['''A list node links to the node that follows it''', '''The list owns each node through exactly one link, which is what `unique_ptr` is for. A `shared_ptr` here would add counting and the risk of cycles.'''],
+  ['''A tree node keeps a link up to its parent''', '''The parent owns its children and outlives them, so the upward link only observes. A raw pointer says that, and a `shared_ptr` would form a cycle.'''],
+]
+
+# ---- recall: a different angle on the same ideas, asked after the whole tutorial
+
+[[mcq]]
+id = "r-cycle-leak"
+recall = true
+ask = '''What does this program print?'''
+code = '''
+struct Gone {
+  ~Gone() { std::cout << "gone "; }
+  std::shared_ptr<Gone> other;
+};
+
+int main() {
+  {
+    std::shared_ptr<Gone> x = std::make_shared<Gone>();
+    std::shared_ptr<Gone> y = std::make_shared<Gone>();
+    x->other = y;
+    y->other = x;
+  }
+  std::cout << "end";
+}
+'''
+verify = "output"
+right = ['''`end`''', '''Each object is owned by the other, so after the block both counts are 1, not 0. Neither destructor ever runs, and the memory leaks.''']
+wrong = [
+  ['''`gone gone end`''', '''This assumes both die with their variables. The variables only give up one owner each, and the other owner is the object next to it.'''],
+  ['''`gone end`''', '''Neither object is freed. A cycle keeps both counts at 1, so there is no first one to go.'''],
+  ['''`end gone gone`''', '''The program does not clean up leaked objects when it exits. A destructor runs only when the use count reaches 0.'''],
+]
+
+[[mcq]]
+id = "r-chain-depth"
+recall = true
+ask = '''Why can destroying a list of a million `unique_ptr` nodes crash the program when the list has no destructor of its own?'''
+right = ['''Each destructor starts the next, so calls nest''', '''A node's destructor destroys its `next` member before it finishes. The chain nests one call per node, and a million calls overflow the stack.''']
+wrong = [
+  ['''A million deletes use up all the free store''', '''Deleting returns memory to the free store. The limit that is hit is the call stack, which is far smaller.'''],
+  ['''Each `prev` pointer deletes its node again''', '''A raw `prev` pointer owns nothing and never deletes. Only the `unique_ptr` links destroy nodes.'''],
+  ['''A `unique_ptr` copies a node before deleting it''', '''No copy is made. A `unique_ptr` deletes the object it holds directly, and copying one is not even allowed.'''],
+]
+
+[[mcq]]
+id = "r-graph-edges"
+recall = true
+ask = '''A `Graph` owns every vertex through a `std::vector<std::unique_ptr<Vertex>>`. What type should each vertex use for its list of neighbors?'''
+right = ['''`std::vector<Vertex*>`''', '''The graph is the one owner of each vertex, so edges only need to find a vertex. A raw pointer does that and lets cycles exist without any ownership problem.''']
+wrong = [
+  ['''`std::vector<std::unique_ptr<Vertex>>`''', '''Each vertex would be owned by every neighbor that lists it, and each of those owners would try to delete it.'''],
+  ['''`std::vector<std::shared_ptr<Vertex>>`''', '''Two neighbors of each other would own each other. That is a cycle, so the vertices would never be freed.'''],
+  ['''`std::vector<Vertex>`''', '''This stores copies of the vertices, not links to them. Edits to one vertex would not be seen from its neighbors.'''],
+]
+
+[[mcq]]
+id = "r-return-by-name"
+recall = true
+ask = '''What does this program print?'''
+code = '''
+struct Probe {
+  explicit Probe(char name) : name(name) { std::cout << "+" << name; }
+  ~Probe() { std::cout << "-" << name; }
+  char name;
+};
+
+std::unique_ptr<Probe> Build(char name) {
+  std::unique_ptr<Probe> p = std::make_unique<Probe>(name);
+  return p;
+}
+
+int main() {
+  std::unique_ptr<Probe> q = Build('q');
+  std::cout << "|";
+}
+'''
+verify = "output"
+right = ['''`+q|-q`''', '''Returning a local by name moves it to the caller, so ownership leaves `Build` alive. The Probe is destroyed once, when `q` ends at the end of `main`.''']
+wrong = [
+  ['''`+q-q|`''', '''This destroys the Probe when `Build` returns, as if its local owner took the object down with it. The return moves the owner out first.'''],
+  ['''`+q|-q-q`''', '''A move does not create a second Probe. There is one object and one owner at a time, so there is one destruction.'''],
+  ['''`+q|`''', '''The owner `q` frees its Probe when `main` ends. A `unique_ptr` never needs a `delete` written by hand.'''],
+]
+
+[[mcq]]
+id = "r-vector-move"
+recall = true
+ask = '''What does this program print?'''
+code = '''
+std::vector<std::unique_ptr<int>> v;
+v.push_back(std::make_unique<int>(1));
+v.push_back(std::make_unique<int>(2));
+std::unique_ptr<int> first = std::move(v[0]);
+std::cout << v.size() << " " << (v[0] == nullptr) << " " << *first;
+'''
+verify = "output"
+right = ['''`2 1 1`''', '''Moving out of `v[0]` takes its pointer and leaves an empty `unique_ptr` in the slot. The vector still has 2 elements, and `first` owns the 1.''']
+wrong = [
+  ['''`1 0 1`''', '''A move does not remove the element. It leaves an empty `unique_ptr` behind, so the size is still 2 and `v[0]` is now empty.'''],
+  ['''`2 0 1`''', '''A move is not a copy: the slot gives its pointer up, so `v[0]` is `nullptr` and the test prints 1.'''],
+  ['''It does not compile''', '''`unique_ptr` is movable, and `push_back` accepts the temporaries from `make_unique`. A vector of them works as long as you never copy the vector or its elements.'''],
+]

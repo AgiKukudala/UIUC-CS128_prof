@@ -47,6 +47,8 @@ WEEKS = [
     (13, "Graphs", "Apr 20 – 24", [67, 68, 69, 70, 71]),
     (14, "Inheritance and polymorphism", "Apr 27 – May 1", [62, 63, 64, 65, 66]),
     (15, "Iterators", "May 4 – 6", [58, 59, 60, 61]),
+    # On the proficiency exam's published topic list, but not in the course's 76 lessons.
+    (16, "Proficiency exam extras", "", [77, 78, 79, 80]),
 ]
 
 TITLES = {
@@ -88,11 +90,18 @@ TITLES = {
     70: "Introduction to graph algorithms", 71: "More advanced graph algorithms",
     72: "Introduction to binary search trees (BSTs)", 73: "Building a BST",
     74: "BST find and traversals", 75: "BST remove", 76: "BST rule of three",
+    77: "Lambdas and standard algorithms", 78: "Move semantics and the rule of five",
+    79: "Smart pointers", 80: "Design patterns: strategy, factory, observer, mediator",
 }
 
 ORDER = [n for _, _, _, nums in WEEKS for n in nums]          # course order
 POSITION = {n: i + 1 for i, n in enumerate(ORDER)}            # 1-based position
 WEEK_OF = {n: w for w, _, _, nums in WEEKS for n in nums}
+EXTRAS = 16                                                   # the group that is not a course week
+
+
+def week_name(w: int) -> str:
+    return "Extra" if w == EXTRAS else f"Week {w}"
 
 
 def slug(n: int) -> str:

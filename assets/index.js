@@ -19,7 +19,7 @@
     today.replaceChildren(
       el("div", {"class": "go"},
         el("p", {"class": "eyebrow", text: started ? "Pick up where you left off" : "Start here"}),
-        el("h1", {text: next ? next.title : "Every lesson is done"}),
+        el("h2", {text: next ? next.title : "Every lesson is done"}),
         el("div", {"class": "actions"},
           next ? el("a", {"class": "btn primary", href: "lessons/" + next.slug + ".html", text: started ? "Continue reading" : "Start lesson 1"}) : null,
           due ? el("a", {"class": "btn", href: "review.html", text: "Review " + S.plural(due, "question")}) : null)),

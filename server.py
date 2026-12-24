@@ -44,7 +44,7 @@ KEEP = Path(os.environ.get("CS128_DATA") or HERE)      # tests point this somewh
 PROGRESS = KEEP / "progress.json"
 MINE = KEEP / "my-problems"
 WORKSPACE = Path(runner.FLAGS_FROM).parent.parent if runner.FLAGS_FROM.endswith("tasks.json") else HERE
-PAGE = re.compile(r"^/(?:(index|review|playground)\.html|lessons/[a-z0-9-]+\.html)$")
+PAGE = re.compile(r"^/(?:(index|review|playground|proficiency-exam)\.html|lessons/[a-z0-9-]+\.html)$")
 ASSET = re.compile(r"^/assets/(?:[a-z0-9-]+/)?[A-Za-z0-9._-]+\.(?:js|css|woff2|txt)$")
 MAX_BODY = 4 * 1024 * 1024
 MAX_CODE = 200 * 1024
@@ -298,7 +298,7 @@ def already_running(port):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="CS 128 study site 2")
+    ap = argparse.ArgumentParser(description="CS 128 study site")
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--open", action="store_true", help="open the site in your browser")
     a = ap.parse_args()

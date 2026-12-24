@@ -42,19 +42,19 @@ Step 4 is called **relaxation**: the best-known cost of a vertex can be lowered 
 
 ## Tracing Dijkstra by hand
 
-Here is the weighted train network from earlier, with miles on each route. Start at DSM. The routes are DSM-CHI 330, DSM-DET 570, CHI-CLE 345, CHI-STL 300, CHI-IND 180, DET-CLE 170, STL-IND 240, and IND-COL 175.
+Here is the weighted train network from earlier, with miles on each route. Start at MEM. The routes are MEM-ATL 330, MEM-JAX 570, ATL-BHM 345, ATL-RAL 300, ATL-NSH 180, JAX-BHM 170, RAL-NSH 240, and NSH-CLT 175.
 
 | Step | Finalize | Cost | Relaxations |
 | --- | --- | --- | --- |
-| 1 | DSM | 0 | CHI = 330 (from DSM), DET = 570 (from DSM) |
-| 2 | CHI | 330 | CLE = 675, STL = 630, IND = 510 (all from CHI) |
-| 3 | IND | 510 | COL = 685 (from IND). STL: 510 + 240 = 750 is not less than 630, so unchanged |
-| 4 | DET | 570 | CLE: 570 + 170 = 740 is not less than 675, so unchanged |
-| 5 | STL | 630 | none; its neighbors CHI and IND are finalized |
-| 6 | CLE | 675 | none |
-| 7 | COL | 685 | none |
+| 1 | MEM | 0 | ATL = 330 (from MEM), JAX = 570 (from MEM) |
+| 2 | ATL | 330 | BHM = 675, RAL = 630, NSH = 510 (all from ATL) |
+| 3 | NSH | 510 | CLT = 685 (from NSH). RAL: 510 + 240 = 750 is not less than 630, so unchanged |
+| 4 | JAX | 570 | BHM: 570 + 170 = 740 is not less than 675, so unchanged |
+| 5 | RAL | 630 | none; its neighbors ATL and NSH are finalized |
+| 6 | BHM | 675 | none |
+| 7 | CLT | 685 | none |
 
-Two things are worth noticing. First, vertices are finalized in cost order, not in edge-count order: DET is one edge from DSM but is finalized fourth, after IND, which is two edges away. Second, the failed relaxations in steps 3 and 4 are Dijkstra refusing to replace a good answer with a worse one. The final previous map is CHI from DSM, DET from DSM, CLE from CHI, STL from CHI, IND from CHI, and COL from IND. Following it backward from CLE gives DSM, CHI, CLE at 675 miles, the cheaper of the two 2-edge routes.
+Two things are worth noticing. First, vertices are finalized in cost order, not in edge-count order: JAX is one edge from MEM but is finalized fourth, after NSH, which is two edges away. Second, the failed relaxations in steps 3 and 4 are Dijkstra refusing to replace a good answer with a worse one. The final previous map is ATL from MEM, JAX from MEM, BHM from ATL, RAL from ATL, NSH from ATL, and CLT from NSH. Following it backward from BHM gives MEM, ATL, BHM at 675 miles, the cheaper of the two 2-edge routes.
 
 ## Implementing Dijkstra
 
@@ -141,17 +141,17 @@ std::vector<std::string> BuildPath(const DijkstraResult& result,
 
 int main() {
   WeightedGraph g;
-  AddRoad(g, "DSM", "CHI", 330);
-  AddRoad(g, "DSM", "DET", 570);
-  AddRoad(g, "CHI", "CLE", 345);
-  AddRoad(g, "CHI", "STL", 300);
-  AddRoad(g, "CHI", "IND", 180);
-  AddRoad(g, "DET", "CLE", 170);
-  AddRoad(g, "STL", "IND", 240);
-  AddRoad(g, "IND", "COL", 175);
+  AddRoad(g, "MEM", "ATL", 330);
+  AddRoad(g, "MEM", "JAX", 570);
+  AddRoad(g, "ATL", "BHM", 345);
+  AddRoad(g, "ATL", "RAL", 300);
+  AddRoad(g, "ATL", "NSH", 180);
+  AddRoad(g, "JAX", "BHM", 170);
+  AddRoad(g, "RAL", "NSH", 240);
+  AddRoad(g, "NSH", "CLT", 175);
   AddRoad(g, "PAR", "BRU", 300);
 
-  DijkstraResult result = Dijkstra(g, "DSM");
+  DijkstraResult result = Dijkstra(g, "MEM");
   for (const auto& entry : result.distance) {
     std::cout << entry.first << ": ";
     if (entry.second == kInfinity) {
@@ -161,35 +161,35 @@ int main() {
     }
   }
 
-  for (const std::string& stop : BuildPath(result, "DSM", "CLE")) {
+  for (const std::string& stop : BuildPath(result, "MEM", "BHM")) {
     std::cout << stop << " ";
   }
   std::cout << "\n";
-  for (const std::string& stop : BuildPath(result, "DSM", "COL")) {
+  for (const std::string& stop : BuildPath(result, "MEM", "CLT")) {
     std::cout << stop << " ";
   }
   std::cout << "\n";
-  std::cout << BuildPath(result, "DSM", "PAR").size() << "\n";
+  std::cout << BuildPath(result, "MEM", "PAR").size() << "\n";
   return 0;
 }
 ```
 
 ```output
+ATL: 330
+BHM: 675
 BRU: unreachable
-CHI: 330
-CLE: 675
-COL: 685
-DET: 570
-DSM: 0
-IND: 510
+CLT: 685
+JAX: 570
+MEM: 0
+NSH: 510
 PAR: unreachable
-STL: 630
-DSM CHI CLE
-DSM CHI IND COL
+RAL: 630
+MEM ATL BHM
+MEM ATL NSH CLT
 0
 ```
 
-The distances match the trace table. The extra PAR-BRU link is a separate component that DSM can never reach, so both stay at infinity and are reported as unreachable. `BuildPath` follows the previous map from the end back to the start and reverses the result, exactly as the BFS path builder did, and returns an empty vector (size 0) for an unreachable target.
+The distances match the trace table. The extra PAR-BRU link is a separate component that MEM can never reach, so both stay at infinity and are reported as unreachable. `BuildPath` follows the previous map from the end back to the start and reverses the result, exactly as the BFS path builder did, and returns an empty vector (size 0) for an unreachable target.
 
 !!! warning "Common mistake: continuing past the last reachable vertex"
     The `if (best_cost == kInfinity) break;` line is not decoration. Once only unreachable vertices are left, the scan finds nothing below `kInfinity`, so `best` stays an empty string. Without the guard, `g.at(best)` would look up a vertex named `""` and throw `std::out_of_range`. The same care applies to the arithmetic: `kInfinity` here is the largest `int`, so adding any positive weight to it overflows, which is undefined behavior. Never relax an edge from a vertex whose distance is still infinity.
@@ -208,7 +208,7 @@ Dijkstra answers "what is the cheapest way to get from here to there?" A differe
 
 A **spanning tree** of a connected graph is a subset of its edges that connects every vertex and contains no cycles. A graph with `V` vertices needs exactly `V - 1` edges for that. A **minimum spanning tree** (MST) is a spanning tree whose total edge weight is as small as possible. It is not a binary tree: there is no root, and no left or right child. Ties in weight can give several different MSTs, but all of them have the same total weight.
 
-An MST is not the same thing as a set of shortest paths. On the train network, the routes Dijkstra found from DSM (DSM-CHI, DSM-DET, CHI-CLE, CHI-STL, CHI-IND, IND-COL) total 1900 miles. The cheapest spanning tree totals only 1440, because it drops the 570-mile DSM-DET track and reaches DET through the 170-mile track from CLE. In that tree the trip from DSM to DET goes DSM, CHI, CLE, DET for 845 miles, much longer than the direct 570. The MST minimizes the cost of the whole network, not the distance between any particular pair.
+An MST is not the same thing as a set of shortest paths. On the train network, the routes Dijkstra found from MEM (MEM-ATL, MEM-JAX, ATL-BHM, ATL-RAL, ATL-NSH, NSH-CLT) total 1900 miles. The cheapest spanning tree totals only 1440, because it drops the 570-mile MEM-JAX track and reaches JAX through the 170-mile track from BHM. In that tree the trip from MEM to JAX goes MEM, ATL, BHM, JAX for 845 miles, much longer than the direct 570. The MST minimizes the cost of the whole network, not the distance between any particular pair.
 
 Several algorithms build an MST. Kruskal's algorithm sorts all edges and adds them cheapest first, skipping any that would create a cycle. This lesson covers Prim's algorithm, which grows one tree outward from a start vertex.
 
@@ -220,18 +220,18 @@ Several algorithms build an MST. Kruskal's algorithm sorts all edges and adds th
 2. Choose the cheapest such edge.
 3. Add that edge and its outside vertex to the tree.
 
-Each step adds one vertex and one edge, so after `V - 1` steps the tree spans the graph. Here is the trace from DSM on the train network:
+Each step adds one vertex and one edge, so after `V - 1` steps the tree spans the graph. Here is the trace from MEM on the train network:
 
 | Step | Tree before | Cheapest connecting edge | Weight |
 | --- | --- | --- | --- |
-| 1 | DSM | DSM-CHI (other choice: DSM-DET 570) | 330 |
-| 2 | DSM, CHI | CHI-IND (others: CHI-STL 300, CHI-CLE 345, DSM-DET 570) | 180 |
-| 3 | + IND | IND-COL (others: IND-STL 240, CHI-STL 300, ...) | 175 |
-| 4 | + COL | IND-STL (others: CHI-STL 300, CHI-CLE 345, DSM-DET 570) | 240 |
-| 5 | + STL | CHI-CLE (other: DSM-DET 570) | 345 |
-| 6 | + CLE | CLE-DET (other: DSM-DET 570) | 170 |
+| 1 | MEM | MEM-ATL (other choice: MEM-JAX 570) | 330 |
+| 2 | MEM, ATL | ATL-NSH (others: ATL-RAL 300, ATL-BHM 345, MEM-JAX 570) | 180 |
+| 3 | + NSH | NSH-CLT (others: NSH-RAL 240, ATL-RAL 300, ...) | 175 |
+| 4 | + CLT | NSH-RAL (others: ATL-RAL 300, ATL-BHM 345, MEM-JAX 570) | 240 |
+| 5 | + RAL | ATL-BHM (other: MEM-JAX 570) | 345 |
+| 6 | + BHM | BHM-JAX (other: MEM-JAX 570) | 170 |
 
-The total is 330 + 180 + 175 + 240 + 345 + 170 = 1440. The two edges left out, DSM-DET and CHI-STL, are each the heaviest edge of a cycle.
+The total is 330 + 180 + 175 + 240 + 345 + 170 = 1440. The two edges left out, MEM-JAX and ATL-RAL, are each the heaviest edge of a cycle.
 
 Why is picking the cheapest connecting edge safe? Suppose a cheaper tree existed that left that edge out. It would still have to join the tree side to the outside somewhere, using some other connecting edge that costs at least as much. Swapping that edge for the cheaper one cannot raise the total. This argument is called the **cut property**.
 
@@ -305,17 +305,17 @@ std::vector<TreeEdge> Prim(const WeightedGraph& g, const std::string& start) {
 
 int main() {
   WeightedGraph g;
-  AddRoad(g, "DSM", "CHI", 330);
-  AddRoad(g, "DSM", "DET", 570);
-  AddRoad(g, "CHI", "CLE", 345);
-  AddRoad(g, "CHI", "STL", 300);
-  AddRoad(g, "CHI", "IND", 180);
-  AddRoad(g, "DET", "CLE", 170);
-  AddRoad(g, "STL", "IND", 240);
-  AddRoad(g, "IND", "COL", 175);
+  AddRoad(g, "MEM", "ATL", 330);
+  AddRoad(g, "MEM", "JAX", 570);
+  AddRoad(g, "ATL", "BHM", 345);
+  AddRoad(g, "ATL", "RAL", 300);
+  AddRoad(g, "ATL", "NSH", 180);
+  AddRoad(g, "JAX", "BHM", 170);
+  AddRoad(g, "RAL", "NSH", 240);
+  AddRoad(g, "NSH", "CLT", 175);
 
   int total = 0;
-  for (const TreeEdge& e : Prim(g, "DSM")) {
+  for (const TreeEdge& e : Prim(g, "MEM")) {
     std::cout << e.from << "-" << e.to << " " << e.weight << "\n";
     total += e.weight;
   }
@@ -325,12 +325,12 @@ int main() {
 ```
 
 ```output
-DSM-CHI 330
-CHI-IND 180
-IND-COL 175
-IND-STL 240
-CHI-CLE 345
-CLE-DET 170
+MEM-ATL 330
+ATL-NSH 180
+NSH-CLT 175
+NSH-RAL 240
+ATL-BHM 345
+BHM-JAX 170
 total 1440
 ```
 

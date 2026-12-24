@@ -38,10 +38,10 @@ Here `a` arrives through `this`, and `b` is the one explicit argument. So a memb
 In declaration form, the difference looks like this:
 
 ```cpp
-// Non-member: two explicit parameters.
+// Outside the class, both operands are parameters.
 Fraction& operator+=(Fraction& lhs, const Fraction& rhs);
 
-// Member: one explicit parameter; the invoking object is implicit.
+// Inside the class, the left operand is the object it is called on.
 Fraction& Fraction::operator+=(const Fraction& rhs);
 ```
 
@@ -53,8 +53,9 @@ Declare the operator inside the class like any other member function and define 
 
 ```cpp
 Fraction& Fraction::operator+=(const Fraction& rhs) {
-  numerator_ = numerator_ * rhs.denominator_ + rhs.numerator_ * denominator_;
-  denominator_ = denominator_ * rhs.denominator_;
+  numerator_ *= rhs.denominator_;
+  numerator_ += rhs.numerator_ * denominator_;
+  denominator_ *= rhs.denominator_;
   return *this;
 }
 ```
@@ -85,8 +86,9 @@ class Fraction {
 };
 
 Fraction& Fraction::operator+=(const Fraction& rhs) {
-  numerator_ = numerator_ * rhs.denominator_ + rhs.numerator_ * denominator_;
-  denominator_ = denominator_ * rhs.denominator_;
+  numerator_ *= rhs.denominator_;
+  numerator_ += rhs.numerator_ * denominator_;
+  denominator_ *= rhs.denominator_;
   return *this;
 }
 
@@ -367,8 +369,9 @@ class Fraction {
   int GetDenominator() const { return denominator_; }
 
   Fraction& operator+=(const Fraction& rhs) {
-    numerator_ = numerator_ * rhs.denominator_ + rhs.numerator_ * denominator_;
-    denominator_ = denominator_ * rhs.denominator_;
+    numerator_ *= rhs.denominator_;
+    numerator_ += rhs.numerator_ * denominator_;
+    denominator_ *= rhs.denominator_;
     return *this;
   }
 

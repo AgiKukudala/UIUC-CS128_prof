@@ -6,19 +6,19 @@ summary: Graphs have no built-in starting vertex, so traversal begins wherever t
 
 Arrays start at index 0. A linked list starts at `head_`. A tree starts at `root_`. In each case everyone agrees where the structure begins, and a traversal walks forward from that point until the structure runs out.
 
-A graph has no such point. No vertex is "first", and no edge means "onward". If you want to learn something about a graph, you choose a start vertex that suits your question, and where you stop depends on the question too. "Can I get from Des Moines to Columbus?" can stop the moment Columbus turns up. "Which stations are cut off from the rest?" cannot stop until every vertex has been considered.
+A graph has no such point. No vertex is "first", and no edge means "onward". If you want to learn something about a graph, you choose a start vertex that suits your question, and where you stop depends on the question too. "Can I get from Memphis to Charlotte?" can stop the moment Charlotte turns up. "Which stations are cut off from the rest?" cannot stop until every vertex has been considered.
 
 A **traversal** is a procedure that visits vertices one at a time by following edges, beginning at a vertex you choose. Everything in this lesson (reachability, shortest paths, components) is a question you answer with some kind of traversal.
 
 The previous two lessons gave you the vocabulary (vertices joined by edges; directed or undirected; weighted or not) and three ways to store a graph. From here on we use an adjacency list: a `std::map` from each vertex to a `std::vector` of its neighbors. The running example is a small train network, where each vertex is a station and each edge is a direct route.
 
 ```text
-  DSM ─────── CHI ─────── STL
+  MEM ─────── ATL ─────── RAL
    │           │ ╲          │
    │           │   ╲        │
-  DET ─────── CLE   ╲       │
+  JAX ─────── BHM   ╲       │
                       ╲     │
-                        IND ─── COL
+                        NSH ─── CLT
 ```
 
 ```cpp
@@ -31,13 +31,13 @@ using Graph = std::map<std::string, std::vector<std::string>>;
 
 int main() {
   Graph g = {
-      {"DSM", {"CHI", "DET"}},
-      {"CHI", {"DSM", "CLE", "STL", "IND"}},
-      {"DET", {"DSM", "CLE"}},
-      {"CLE", {"CHI", "DET"}},
-      {"STL", {"CHI", "IND"}},
-      {"IND", {"CHI", "COL", "STL"}},
-      {"COL", {"IND"}},
+      {"MEM", {"ATL", "JAX"}},
+      {"ATL", {"MEM", "BHM", "RAL", "NSH"}},
+      {"JAX", {"MEM", "BHM"}},
+      {"BHM", {"ATL", "JAX"}},
+      {"RAL", {"ATL", "NSH"}},
+      {"NSH", {"ATL", "CLT", "RAL"}},
+      {"CLT", {"NSH"}},
   };
 
   for (const auto& entry : g) {
@@ -52,20 +52,20 @@ int main() {
 ```
 
 ```output
-CHI: DSM CLE STL IND
-CLE: CHI DET
-COL: IND
-DET: DSM CLE
-DSM: CHI DET
-IND: CHI COL STL
-STL: CHI IND
+ATL: MEM BHM RAL NSH
+BHM: ATL JAX
+CLT: NSH
+JAX: MEM BHM
+MEM: ATL JAX
+NSH: ATL CLT RAL
+RAL: ATL NSH
 ```
 
-The map prints its keys alphabetically, but each neighbor list keeps the order we wrote it. Because the graph is undirected, every edge appears twice: `DSM` lists `CHI`, and `CHI` lists `DSM`. That neighbor order will matter when you want a traversal to come out the same way every time.
+The map prints its keys alphabetically, but each neighbor list keeps the order we wrote it. Because the graph is undirected, every edge appears twice: `MEM` lists `ATL`, and `ATL` lists `MEM`. That neighbor order will matter when you want a traversal to come out the same way every time.
 
 ## Paths and reachability
 
-A **path** is a sequence of vertices in which every consecutive pair is joined by an edge. The **length** of a path is its number of edges, which is one less than its number of vertices. `DSM, CHI, IND, COL` is a path of length 3. `DSM, CHI, COL` is not a path at all, because there is no `CHI`-`COL` edge.
+A **path** is a sequence of vertices in which every consecutive pair is joined by an edge. The **length** of a path is its number of edges, which is one less than its number of vertices. `MEM, ATL, NSH, CLT` is a path of length 3. `MEM, ATL, CLT` is not a path at all, because there is no `ATL`-`CLT` edge.
 
 Checking a path is a loop over consecutive pairs:
 
@@ -102,17 +102,17 @@ bool IsPath(const Graph& g, const std::vector<std::string>& path) {
 
 int main() {
   Graph g = {
-      {"DSM", {"CHI", "DET"}},
-      {"CHI", {"DSM", "CLE", "STL", "IND"}},
-      {"DET", {"DSM", "CLE"}},
-      {"CLE", {"CHI", "DET"}},
-      {"STL", {"CHI", "IND"}},
-      {"IND", {"CHI", "COL", "STL"}},
-      {"COL", {"IND"}},
+      {"MEM", {"ATL", "JAX"}},
+      {"ATL", {"MEM", "BHM", "RAL", "NSH"}},
+      {"JAX", {"MEM", "BHM"}},
+      {"BHM", {"ATL", "JAX"}},
+      {"RAL", {"ATL", "NSH"}},
+      {"NSH", {"ATL", "CLT", "RAL"}},
+      {"CLT", {"NSH"}},
   };
 
-  std::vector<std::string> trip = {"DSM", "CHI", "IND", "COL"};
-  std::vector<std::string> shortcut = {"DSM", "CHI", "COL"};
+  std::vector<std::string> trip = {"MEM", "ATL", "NSH", "CLT"};
+  std::vector<std::string> shortcut = {"MEM", "ATL", "CLT"};
 
   std::cout << std::boolalpha;
   std::cout << "trip is a path: " << IsPath(g, trip) << "\n";
@@ -137,31 +137,31 @@ Vertex B is **reachable** from vertex A if there is a path that starts at A and 
 In a directed graph an edge `A → B` can be followed from A to B and not the other way. Suppose the railway makes its routes one-way:
 
 ```text
-  DSM ──► CHI ──► CLE
+  MEM ──► ATL ──► BHM
    │       │       ▲
    │       ▼       │
-   │      STL      │
-   └────► DET ─────┘
+   │      RAL      │
+   └────► JAX ─────┘
 ```
 
-Following arrows from DSM you can reach CHI, DET, CLE, and STL. But CLE and STL have no outgoing edges, so from CLE you can reach nothing except CLE itself. CHI reaches CLE and STL but cannot reach DET, because no sequence of arrows leads from CHI to DET. "Can A reach B?" and "Can B reach A?" are two separate questions with, possibly, two different answers.
+Following arrows from MEM you can reach ATL, JAX, BHM, and RAL. But BHM and RAL have no outgoing edges, so from BHM you can reach nothing except BHM itself. ATL reaches BHM and RAL but cannot reach JAX, because no sequence of arrows leads from ATL to JAX. "Can A reach B?" and "Can B reach A?" are two separate questions with, possibly, two different answers.
 
 | From | Can reach (besides itself) |
 | --- | --- |
-| DSM | CHI, DET, CLE, STL |
-| CHI | CLE, STL |
-| DET | CLE |
-| CLE | nothing |
-| STL | nothing |
+| MEM | ATL, JAX, BHM, RAL |
+| ATL | BHM, RAL |
+| JAX | BHM |
+| BHM | nothing |
+| RAL | nothing |
 
-In an adjacency list, a directed edge is stored once, under its tail. An undirected edge is stored twice. Either way, every vertex needs its own entry, even one with no outgoing edges: write `{"CLE", {}}` or later lookups with `g.at("CLE")` will throw.
+In an adjacency list, a directed edge is stored once, under its tail. An undirected edge is stored twice. Either way, every vertex needs its own entry, even one with no outgoing edges: write `{"BHM", {}}` or later lookups with `g.at("BHM")` will throw.
 
 !!! warning "Common mistake: assuming reachability is symmetric"
     It is symmetric only when every edge can be walked both ways. In a directed graph, finding a path from A to B tells you nothing about a path from B to A. When a problem says "directed", test both directions separately.
 
 ## The visited set
 
-How do you find out what a vertex can reach without looking at a picture? Start at it and follow edges. The trouble is cycles. In the train network, `DET → DSM → CHI → CLE → DET` is a cycle. A traversal that blindly follows edges from DET goes DET, DSM, CHI, CLE, DET, DSM, CHI, CLE, and never stops.
+How do you find out what a vertex can reach without looking at a picture? Start at it and follow edges. The trouble is cycles. In the train network, `JAX → MEM → ATL → BHM → JAX` is a cycle. A traversal that blindly follows edges from JAX goes JAX, MEM, ATL, BHM, JAX, MEM, ATL, BHM, and never stops.
 
 The fix is a **visited set**: a record of every vertex the traversal has already processed. Before doing anything with a vertex, check the set. If the vertex is in it, skip it. Each vertex is then processed at most once, so the traversal must finish, no matter how many cycles the graph has.
 
@@ -178,7 +178,7 @@ while to_explore is not empty:
         if neighbor is not in visited: add it to to_explore
 ```
 
-A vertex can be added to `to_explore` more than once before it is first removed. For example, CHI is a neighbor of both DSM and CLE, so both can add it. That is why the visited check happens when a vertex is removed, and why the check on the neighbor is only an optimization.
+A vertex can be added to `to_explore` more than once before it is first removed. For example, ATL is a neighbor of both MEM and BHM, so both can add it. That is why the visited check happens when a vertex is removed, and why the check on the neighbor is only an optimization.
 
 !!! warning "Common mistake: leaving out the visited set"
     Without it the loop finishes only when no path leads back to a vertex already seen, such as a directed tree followed from parent to child. Any cycle breaks it. The failure is not a wrong answer but a program that never ends, or one that runs out of memory as the worklist grows. In an undirected graph even a single edge lets a naive traversal bounce forever between its two ends (A lists B, and B lists A), so the visited set is never optional.
@@ -222,30 +222,30 @@ bool CanReach(const Graph& g, const std::string& from, const std::string& to) {
 
 int main() {
   Graph two_way = {
-      {"DSM", {"CHI", "DET"}},
-      {"CHI", {"DSM", "CLE", "STL", "IND"}},
-      {"DET", {"DSM", "CLE"}},
-      {"CLE", {"CHI", "DET"}},
-      {"STL", {"CHI", "IND"}},
-      {"IND", {"CHI", "COL", "STL"}},
-      {"COL", {"IND"}},
+      {"MEM", {"ATL", "JAX"}},
+      {"ATL", {"MEM", "BHM", "RAL", "NSH"}},
+      {"JAX", {"MEM", "BHM"}},
+      {"BHM", {"ATL", "JAX"}},
+      {"RAL", {"ATL", "NSH"}},
+      {"NSH", {"ATL", "CLT", "RAL"}},
+      {"CLT", {"NSH"}},
   };
   Graph one_way = {
-      {"DSM", {"CHI", "DET"}},
-      {"CHI", {"CLE", "STL"}},
-      {"DET", {"CLE"}},
-      {"CLE", {}},
-      {"STL", {}},
+      {"MEM", {"ATL", "JAX"}},
+      {"ATL", {"BHM", "RAL"}},
+      {"JAX", {"BHM"}},
+      {"BHM", {}},
+      {"RAL", {}},
   };
 
   std::cout << std::boolalpha;
-  std::cout << "two-way DSM -> COL: " << CanReach(two_way, "DSM", "COL") << "\n";
-  std::cout << "two-way COL -> DSM: " << CanReach(two_way, "COL", "DSM") << "\n";
-  std::cout << "one-way DSM -> CLE: " << CanReach(one_way, "DSM", "CLE") << "\n";
-  std::cout << "one-way CLE -> DSM: " << CanReach(one_way, "CLE", "DSM") << "\n";
-  std::cout << "one-way CHI -> DET: " << CanReach(one_way, "CHI", "DET") << "\n";
-  std::cout << "reachable from CHI:";
-  for (const std::string& v : ReachableFrom(one_way, "CHI")) {
+  std::cout << "two-way MEM -> CLT: " << CanReach(two_way, "MEM", "CLT") << "\n";
+  std::cout << "two-way CLT -> MEM: " << CanReach(two_way, "CLT", "MEM") << "\n";
+  std::cout << "one-way MEM -> BHM: " << CanReach(one_way, "MEM", "BHM") << "\n";
+  std::cout << "one-way BHM -> MEM: " << CanReach(one_way, "BHM", "MEM") << "\n";
+  std::cout << "one-way ATL -> JAX: " << CanReach(one_way, "ATL", "JAX") << "\n";
+  std::cout << "reachable from ATL:";
+  for (const std::string& v : ReachableFrom(one_way, "ATL")) {
     std::cout << " " << v;
   }
   std::cout << "\n";
@@ -254,30 +254,30 @@ int main() {
 ```
 
 ```output
-two-way DSM -> COL: true
-two-way COL -> DSM: true
-one-way DSM -> CLE: true
-one-way CLE -> DSM: false
-one-way CHI -> DET: false
-reachable from CHI: CHI CLE STL
+two-way MEM -> CLT: true
+two-way CLT -> MEM: true
+one-way MEM -> BHM: true
+one-way BHM -> MEM: false
+one-way ATL -> JAX: false
+reachable from ATL: ATL BHM RAL
 ```
 
 The undirected pairs agree in both directions. The directed ones do not, exactly as the table predicted. The last line prints the `std::set` in alphabetical order, so it shows which vertices are reachable but nothing about the order in which the loop found them.
 
-The loop leaves one decision open: which vertex to remove from `to_explore`. This version takes the newest one, because `pop_back` on a `std::vector` is cheap. For a yes/no reachability question the choice does not matter, since whatever order you pick, every reachable vertex ends up in `visited`. The choice shows itself only when the order of processing matters. Two natural rules are "take the vertex that has waited longest" (visit the vertices closest to the start first, layer by layer) and "take the vertex discovered most recently" (follow one route as deep as possible, then back up). Starting at DSM in the undirected network and trying neighbors in the order listed, they give:
+The loop leaves one decision open: which vertex to remove from `to_explore`. This version takes the newest one, because `pop_back` on a `std::vector` is cheap. For a yes/no reachability question the choice does not matter, since whatever order you pick, every reachable vertex ends up in `visited`. The choice shows itself only when the order of processing matters. Two natural rules are "take the vertex that has waited longest" (visit the vertices closest to the start first, layer by layer) and "take the vertex discovered most recently" (follow one route as deep as possible, then back up). Starting at MEM in the undirected network and trying neighbors in the order listed, they give:
 
 ```text
-closest first:   DSM CHI DET CLE STL IND COL
-deepest first:   DSM CHI CLE DET STL IND COL
+closest first:   MEM ATL JAX BHM RAL NSH CLT
+deepest first:   MEM ATL BHM JAX RAL NSH CLT
 ```
 
 Both orders visit all seven stations exactly once. They differ in the order, and that difference is what makes one useful for shortest paths and the other for simple searches. The next lesson turns each rule into a named algorithm and the standard container that enforces it.
 
-If you trace the loop above by hand you will get a third order, `DSM DET CLE CHI IND STL COL`. It also goes deepest first, but it pushes the neighbors front to back and takes the newest, so it tries the **last** listed neighbor first.
+If you trace the loop above by hand you will get a third order, `MEM JAX BHM ATL NSH RAL CLT`. It also goes deepest first, but it pushes the neighbors front to back and takes the newest, so it tries the **last** listed neighbor first.
 
 ## Fewest edges or fewest miles?
 
-Reachability says whether a path exists. Often you want the best one, and "best" has two meanings. In an unweighted graph the shortest path crosses the fewest edges. In a weighted graph it is the path whose edge weights add up to the smallest total. Here the train network has miles on each route, plus one extra slow direct line from DSM to IND:
+Reachability says whether a path exists. Often you want the best one, and "best" has two meanings. In an unweighted graph the shortest path crosses the fewest edges. In a weighted graph it is the path whose edge weights add up to the smallest total. Here the train network has miles on each route, plus one extra slow direct line from MEM to NSH:
 
 ```cpp
 #include <cstddef>
@@ -323,21 +323,21 @@ int PathWeight(const WeightedGraph& g, const std::vector<std::string>& path) {
 
 int main() {
   WeightedGraph g;
-  AddRoad(g, "DSM", "CHI", 330);
-  AddRoad(g, "DSM", "DET", 570);
-  AddRoad(g, "CHI", "CLE", 345);
-  AddRoad(g, "CHI", "STL", 300);
-  AddRoad(g, "CHI", "IND", 180);
-  AddRoad(g, "DET", "CLE", 170);
-  AddRoad(g, "STL", "IND", 240);
-  AddRoad(g, "IND", "COL", 175);
-  AddRoad(g, "DSM", "IND", 700);  // a slow direct line
+  AddRoad(g, "MEM", "ATL", 330);
+  AddRoad(g, "MEM", "JAX", 570);
+  AddRoad(g, "ATL", "BHM", 345);
+  AddRoad(g, "ATL", "RAL", 300);
+  AddRoad(g, "ATL", "NSH", 180);
+  AddRoad(g, "JAX", "BHM", 170);
+  AddRoad(g, "RAL", "NSH", 240);
+  AddRoad(g, "NSH", "CLT", 175);
+  AddRoad(g, "MEM", "NSH", 700);  // a slow direct line
 
   std::vector<std::vector<std::string>> trips = {
-      {"DSM", "CHI", "CLE"},
-      {"DSM", "DET", "CLE"},
-      {"DSM", "IND"},
-      {"DSM", "CHI", "IND"},
+      {"MEM", "ATL", "BHM"},
+      {"MEM", "JAX", "BHM"},
+      {"MEM", "NSH"},
+      {"MEM", "ATL", "NSH"},
   };
   for (const auto& trip : trips) {
     std::cout << trip.front() << " to " << trip.back() << " via";
@@ -352,10 +352,10 @@ int main() {
 ```
 
 ```output
-DSM to CLE via DSM CHI CLE: edges=2 miles=675
-DSM to CLE via DSM DET CLE: edges=2 miles=740
-DSM to IND via DSM IND: edges=1 miles=700
-DSM to IND via DSM CHI IND: edges=2 miles=510
+MEM to BHM via MEM ATL BHM: edges=2 miles=675
+MEM to BHM via MEM JAX BHM: edges=2 miles=740
+MEM to NSH via MEM NSH: edges=1 miles=700
+MEM to NSH via MEM ATL NSH: edges=2 miles=510
 ```
 
 The first two trips tie on edges but differ by 65 miles. The last two show something stronger: the one-edge trip is the fewest by edges, but the two-edge trip is 190 miles shorter. Counting edges and adding weights can rank the same paths in opposite orders, so you must say which meaning of "shortest" you want before you pick an algorithm.
@@ -369,7 +369,7 @@ Reachability asks about two vertices. A **connected component** extends the idea
 Extend the railway with a Canadian network and a European one. There are no routes between the three, so the graph has three components:
 
 ```text
-Midwest:  DSM CHI DET CLE STL IND COL
+South:    MEM ATL JAX BHM RAL NSH CLT
 Canada:   OTT TOR MTL QUE
 Europe:   PAR MUN BRU AMS BER
 ```
@@ -435,14 +435,14 @@ int CountComponents(const Graph& g) {
 
 int main() {
   Graph g;
-  AddLink(g, "DSM", "CHI");
-  AddLink(g, "DSM", "DET");
-  AddLink(g, "CHI", "CLE");
-  AddLink(g, "CHI", "STL");
-  AddLink(g, "CHI", "IND");
-  AddLink(g, "DET", "CLE");
-  AddLink(g, "STL", "IND");
-  AddLink(g, "IND", "COL");
+  AddLink(g, "MEM", "ATL");
+  AddLink(g, "MEM", "JAX");
+  AddLink(g, "ATL", "BHM");
+  AddLink(g, "ATL", "RAL");
+  AddLink(g, "ATL", "NSH");
+  AddLink(g, "JAX", "BHM");
+  AddLink(g, "RAL", "NSH");
+  AddLink(g, "NSH", "CLT");
   AddLink(g, "OTT", "TOR");
   AddLink(g, "OTT", "MTL");
   AddLink(g, "MTL", "QUE");
@@ -453,8 +453,8 @@ int main() {
   AddLink(g, "BER", "MUN");
 
   std::cout << "components: " << CountComponents(g) << "\n";
-  AddLink(g, "TOR", "DET");
-  std::cout << "after TOR-DET: " << CountComponents(g) << "\n";
+  AddLink(g, "TOR", "JAX");
+  std::cout << "after TOR-JAX: " << CountComponents(g) << "\n";
   AddLink(g, "MTL", "OTT");
   std::cout << "after a second OTT-MTL link: " << CountComponents(g) << "\n";
   AddLink(g, "QUE", "PAR");
@@ -465,12 +465,12 @@ int main() {
 
 ```output
 components: 3
-after TOR-DET: 2
+after TOR-JAX: 2
 after a second OTT-MTL link: 2
 after QUE-PAR: 1
 ```
 
-The outer loop walks the vertices in map order. A vertex that an earlier traversal already reached is skipped, since it belongs to a component that has been counted. Adding TOR-DET bridges Canada and the Midwest, so 3 becomes 2. Adding a second link inside Canada changes nothing. Adding QUE-PAR joins the last two groups, leaving a connected graph with one component. The component idea here is for undirected graphs; in a directed graph "everyone reaches everyone" is a stricter condition that this lesson does not cover.
+The outer loop walks the vertices in map order. A vertex that an earlier traversal already reached is skipped, since it belongs to a component that has been counted. Adding TOR-JAX bridges Canada and the South, so 3 becomes 2. Adding a second link inside Canada changes nothing. Adding QUE-PAR joins the last two groups, leaving a connected graph with one component. The component idea here is for undirected graphs; in a directed graph "everyone reaches everyone" is a stricter condition that this lesson does not cover.
 
 ## Recap
 

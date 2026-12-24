@@ -11,6 +11,9 @@
 
   S.base = document.body && document.body.classList.contains("lesson") ? "../" : "";
   S.live = /^http/.test(location.protocol) && token.indexOf("__") !== 0;
+  S.web = /^http/.test(location.protocol) && !S.live;   // the copy on the web, which has no compiler
+  var SETUP = "https://github.com/AgiKukudala/UIUC-CS128_prof#get-started";
+  S.weekName = function (w) { return +w === 16 ? "Extra" : "Week " + w; };
   S.byN = {};
   S.lessons.forEach(function (l) { S.byN[l.n] = l; });
 
@@ -162,7 +165,9 @@
 
   // ---- the local server ----------------------------------------------------
   S.api = function (path, body, keepalive) {
-    if (!S.live) return Promise.reject(new Error("Start the site with “Start CS128 Site.command” to run code."));
+    if (!S.live) return Promise.reject(new Error(S.web ?
+      "The web version cannot compile code. Run the site on your own Mac to use the compiler: the setup takes three commands, on the project's GitHub page." :
+      "Start the site with “Start CS128 Site.command” to run code."));
     return fetch(path, {
       method: body ? "POST" : "GET", keepalive: !!keepalive && JSON.stringify(body).length < 60000,
       headers: {"Content-Type": "application/json", "X-CS128-Token": token},
@@ -204,10 +209,11 @@
     }).catch(function (e) { compiler(false, "Compiler off", e.message); });
   } else {
     S.ready = Promise.resolve();
-    compiler(false, "Compiler off", "Opened as a file");
+    compiler(false, "Compiler off", S.web ? "The web version cannot compile code" : "Opened as a file");
     if (off) {
       off.hidden = false;
-      off.innerHTML = "You opened this page as a file, so code cannot run and progress stays in this browser. " +
+      off.innerHTML = S.web ? "This is the web version. The lessons and questions work, and your progress stays in this browser. " +
+        "To compile code too, <a href=\"" + SETUP + "\">run the site on your Mac</a>." : "You opened this page as a file, so code cannot run and progress stays in this browser. " +
         "Double-click <strong>Start CS128 Site.command</strong> in the site folder instead.";
     }
   }

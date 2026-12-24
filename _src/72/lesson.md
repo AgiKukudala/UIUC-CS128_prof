@@ -74,7 +74,7 @@ Every term below is shown on the seven-node tree above.
 | **Subtree** | A node together with all of its descendants. That node is the root of its subtree. | 15, 12, 20 is the subtree rooted at 15 |
 | **Level** | All nodes the same distance from the root. The root is level 0. | level 1 is 5 and 15 |
 
-A tree with n nodes always has exactly n − 1 edges, because every node except the root has exactly one pointer leading into it.
+Count the pointers that lead into nodes: one for each node except the root. So a tree with n nodes always has n − 1 edges.
 
 Two more terms measure position, and they point in opposite directions. The **depth** of a node is the number of edges on the path from the root down to it, which equals its level. The **height** of a node is the number of edges on the longest path from it down to a leaf. A leaf has height 0, and the height of a tree is the height of its root.
 

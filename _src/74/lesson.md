@@ -28,20 +28,14 @@ A list node has one way forward, so the search has to look at nodes one by one. 
 ```cpp
 const T* Find(const T& target) const {
   const TNode<T>* current = root_;
-  while (current != nullptr) {
-    if (target == current->value) {
-      return &current->value;
-    } else if (target < current->value) {
-      current = current->left;
-    } else {
-      current = current->right;
-    }
+  while (current != nullptr && !(current->value == target)) {
+    current = (target < current->value) ? current->left : current->right;
   }
-  return nullptr;
+  return current == nullptr ? nullptr : &current->value;
 }
 ```
 
-The structure is the list's `Find` with one change: instead of always moving to `next`, the loop picks `left` or `right`. The loop ends in one of two ways: a node matches, or `current` becomes `nullptr`, which means the target would have been in that spot and is not there.
+The loop keeps walking while there is a node to look at and it is not the target. Where the list's `Find` always moves to `next`, this one picks `left` or `right`. It stops in one of two ways: `current` is the matching node, or `current` is `nullptr`, which means the target would have been in that spot and is not there. The null test comes first, so `current->value` is never read through a null pointer.
 
 Here is what `Find(7)` and `Find(8)` do in the tree built from 10, 5, 15, 3, 7, 12, 20:
 
@@ -62,7 +56,7 @@ If the tree holds duplicates, `Find` returns the first equal node on the path fr
 
 ### The recursive version
 
-A BST is either empty, or a node whose left and right subtrees are themselves BSTs. That definition is already a recursive `Find`: an empty tree does not contain the target, and for a non-empty one you either match the root or search the one subtree that could hold the target.
+Every subtree of a BST is a smaller BST, and an empty one is the smallest of all. That definition is already a recursive `Find`: an empty tree does not contain the target, and for a non-empty one you either match the root or search the one subtree that could hold the target.
 
 ```cpp
 const T* FindIn(const TNode<T>* node, const T& target) const {
@@ -131,7 +125,7 @@ You will use "follow `left` as far as it goes" again when removal needs the next
 
 ## Computing height
 
-The **height** of a node is the number of edges on the longest path from that node down to a leaf. A leaf has height 0, and the height of the tree is the height of its root. A node's height follows directly from its children's: it is one more than the taller child's height.
+Recall that a node's **height** counts the edges on its longest downward path, so a leaf has height 0 and the tree's height is the root's. A node's height follows directly from its children's: it is one more than the taller child's height.
 
 ```cpp
 int Height(const TNode<T>* node) const {
@@ -186,22 +180,17 @@ class BinarySearchTree {
   BinarySearchTree& operator=(const BinarySearchTree& other) = delete;
 
   void Insert(const T& value) {
-    TNode<T>* new_node = new TNode<T>(value);
-    if (root_ == nullptr) {
-      root_ = new_node;
-      return;
-    }
-    TNode<T>* current = root_;
     TNode<T>* parent = nullptr;
+    TNode<T>* current = root_;
     while (current != nullptr) {
       parent = current;
-      if (value < current->value) {
-        current = current->left;
-      } else {
-        current = current->right;
-      }
+      current = (value < current->value) ? current->left : current->right;
     }
-    if (value < parent->value) {
+
+    TNode<T>* new_node = new TNode<T>(value);
+    if (parent == nullptr) {
+      root_ = new_node;
+    } else if (value < parent->value) {
       parent->left = new_node;
     } else {
       parent->right = new_node;
@@ -210,16 +199,10 @@ class BinarySearchTree {
 
   const T* Find(const T& target) const {
     const TNode<T>* current = root_;
-    while (current != nullptr) {
-      if (target == current->value) {
-        return &current->value;
-      } else if (target < current->value) {
-        current = current->left;
-      } else {
-        current = current->right;
-      }
+    while (current != nullptr && !(current->value == target)) {
+      current = (target < current->value) ? current->left : current->right;
     }
-    return nullptr;
+    return current == nullptr ? nullptr : &current->value;
   }
 
   const T* FindRecursive(const T& target) const { return FindIn(root_, target); }
@@ -426,22 +409,17 @@ class BinarySearchTree {
   BinarySearchTree& operator=(const BinarySearchTree& other) = delete;
 
   void Insert(const T& value) {
-    TNode<T>* new_node = new TNode<T>(value);
-    if (root_ == nullptr) {
-      root_ = new_node;
-      return;
-    }
-    TNode<T>* current = root_;
     TNode<T>* parent = nullptr;
+    TNode<T>* current = root_;
     while (current != nullptr) {
       parent = current;
-      if (value < current->value) {
-        current = current->left;
-      } else {
-        current = current->right;
-      }
+      current = (value < current->value) ? current->left : current->right;
     }
-    if (value < parent->value) {
+
+    TNode<T>* new_node = new TNode<T>(value);
+    if (parent == nullptr) {
+      root_ = new_node;
+    } else if (value < parent->value) {
       parent->left = new_node;
     } else {
       parent->right = new_node;
@@ -525,9 +503,9 @@ int main() {
 
   std::cout << "--- same values, different insertion orders ---\n";
   std::vector<std::vector<int>> orders = {
-      {7, 3, 10, 5, 15, 12, 20},
+      {15, 5, 20, 3, 12, 7, 10},
       {3, 5, 7, 10, 12, 15, 20},
-      {20, 15, 12, 10, 7, 5, 3},
+      {20, 3, 15, 5, 12, 7, 10},
       {12, 3, 20, 7, 15, 5, 10},
   };
   for (const std::vector<int>& order : orders) {
@@ -554,11 +532,11 @@ inorder:   3 5 7 10 12 15 20
 preorder:  10 5 3 7 15 12 20
 postorder: 3 7 5 12 20 15 10
 --- same values, different insertion orders ---
-inserted: 7 3 10 5 15 12 20
+inserted: 15 5 20 3 12 7 10
 inorder:  3 5 7 10 12 15 20
 inserted: 3 5 7 10 12 15 20
 inorder:  3 5 7 10 12 15 20
-inserted: 20 15 12 10 7 5 3
+inserted: 20 3 15 5 12 7 10
 inorder:  3 5 7 10 12 15 20
 inserted: 12 3 20 7 15 5 10
 inorder:  3 5 7 10 12 15 20

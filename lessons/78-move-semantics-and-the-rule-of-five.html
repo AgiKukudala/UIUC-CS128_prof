@@ -1,0 +1,1133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Move semantics and the rule of five: C++ lesson and practice | CS 128 UIUC</title>
+<meta name="description" content="Hand a class&#x27;s resources to a new owner instead of copying them, using rvalues, std::move, move operations, noexcept, the rule of five, and the rule of zero.">
+<link rel="canonical" href="https://agikukudala.github.io/UIUC-CS128_prof/lessons/78-move-semantics-and-the-rule-of-five.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Move semantics and the rule of five: C++ lesson and practice | CS 128 UIUC">
+<meta property="og:url" content="https://agikukudala.github.io/UIUC-CS128_prof/lessons/78-move-semantics-and-the-rule-of-five.html">
+<meta property="og:image" content="https://agikukudala.github.io/UIUC-CS128_prof/docs/question.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:description" content="Hand a class&#x27;s resources to a new owner instead of copying them, using rvalues, std::move, move operations, noexcept, the rule of five, and the rule of zero.">
+<script>try{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="lesson" data-lesson="78">
+<header class="topbar">
+  <a class="brand" href="../index.html"><strong>CS 128</strong><span>Study site</span></a>
+  <nav aria-label="Site">
+    <a href="../index.html">Lessons</a>
+    <a href="../review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="../playground.html">Playground</a>
+    <a href="../proficiency-exam.html">Prof exam</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<div class="layout">
+  <aside class="toc" aria-label="On this page">
+    <p class="tag">Reading</p><ol><li><a href="#why-copies-waste-work" data-marks=""><span>Why copies waste work</span></a></li><li><a href="#lvalues-and-rvalues" data-marks="q:78.address-of-call"><span>Lvalues and rvalues</span></a></li><li><a href="#rvalue-references-and-stdmove" data-marks="q:78.which-overload q:78.by-value-parameter q:78.name-the-cast"><span>Rvalue references and std::move</span></a></li><li><a href="#writing-the-move-operations" data-marks="q:78.double-free q:78.move-parameter q:78.move-assign-leak c:78.fix-move-assign q:78.moved-from-string"><span>Writing the move operations</span></a></li><li><a href="#noexcept-and-stdvector" data-marks="q:78.nothrow-trio c:78.silent-copy"><span>noexcept and std::vector</span></a></li><li><a href="#the-rule-of-five" data-marks="q:78.deleted-copy"><span>The rule of five</span></a></li><li><a href="#returning-by-value" data-marks="q:78.guaranteed-elision"><span>Returning by value</span></a></li><li><a href="#the-rule-of-zero" data-marks="q:78.cheap-correct-class c:78.drop-destructor"><span>The rule of zero</span></a></li><li><a href="#recap" data-marks=""><span>Recap</span></a></li></ol>
+    <p class="tag">Then</p><ol><li><a href="#drill" data-marks="q:78.r-vector-checks-noexcept q:78.r-which-return-fails q:78.r-unguarded-self-move q:78.r-sink-parameter q:78.r-move-alone"><span>Drill</span></a></li></ol>
+    <p class="tag">In VS Code</p><ol><li><a href="#problem-1" data-pmark="78-1"><span>Lvalue or Rvalue?</span></a></li><li><a href="#problem-2" data-pmark="78-2"><span>Tally That Moves</span></a></li><li><a href="#problem-3" data-pmark="78-3"><span>Gather Without Copying</span></a></li><li><a href="#problem-4" data-pmark="78-4"><span>A Stack That Moves Its Items</span></a></li></ol>
+  </aside>
+  <main>
+    <header class="lesson-head">
+      <p class="eyebrow">Extra, lesson 78 of 80</p>
+      <h1>Move semantics and the rule of five</h1>
+      <p class="lede">Hand a class's resources to a new owner instead of copying them, using rvalues, std::move, move operations, noexcept, the rule of five, and the rule of zero.</p>
+    </header>
+    <section class="warmup" data-warmup hidden></section>
+    <article class="prose tutorial">
+<h2 id="why-copies-waste-work">Why copies waste work</h2>
+<p>The copy semantics lessons made copying correct. Their copy constructor allocates a fresh array and copies every element, so two <code>IntBuffer</code> objects never share storage. Correct is not the same as cheap, and sometimes the work is wasted outright. Here is the same <code>IntBuffer</code>, with a message added to the copy constructor so you can see when it runs:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">IntBuffer</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">size</span><span class="p">]()),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">]),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"copied "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">size_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" ints</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span><span class="w">  </span><span class="c1">// not needed here</span>
+<span class="w">  </span><span class="o">~</span><span class="n">IntBuffer</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">IntBuffer</span><span class="o">&gt;</span><span class="w"> </span><span class="n">shelf</span><span class="p">;</span>
+<span class="w">  </span><span class="n">shelf</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">IntBuffer</span><span class="p">(</span><span class="mi">1000</span><span class="p">));</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"shelf holds "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">shelf</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" buffer</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>copied 1000 ints
+shelf holds 1 buffer</pre></div>
+<p><code>IntBuffer(1000)</code> builds a temporary buffer, and <code>push_back</code> has to put a buffer inside the vector. The vector cannot keep the temporary itself, because the temporary is destroyed at the end of the statement. So the copy constructor allocates a second array and copies 1,000 ints into it, and a moment later the original array is freed. All that work produced a duplicate of something that was about to vanish.</p>
+<p>Nobody will ever look at that temporary again, so the vector could simply take its array: copy the pointer and the size, and leave the temporary holding nothing. That costs two assignments, however long the array is. This is a <strong>move</strong>: transferring ownership of a resource from one object to another instead of duplicating it.</p>
+<p>Moves pay off for classes that own something expensive to duplicate, such as a free-store array, a string's characters, or a vector's elements. A class holding a few <code>int</code>s gains nothing.</p>
+<h2 id="lvalues-and-rvalues">Lvalues and rvalues</h2>
+<p>To move only when it is safe, the compiler has to tell a value somebody still wants from a value nobody will use again. C++ draws that line with <strong>lvalues</strong> and <strong>rvalues</strong>. Two categories are enough in practice:</p>
+<ul>
+<li>An <strong>lvalue</strong> is an expression that refers to an object with a name or a stable location: a variable, <code>v[2]</code>, <code>*p</code>, a data member. The object is still there after the statement finishes.</li>
+<li>An <strong>rvalue</strong> is an expression whose result is a temporary: a literal like <code>42</code>, the sum <code>a + b</code>, a call to a function that returns by value, <code>IntBuffer(1000)</code>. The temporary is destroyed at the end of the full expression it appears in, and nothing else can refer to it.</li>
+</ul>
+<p>A reliable test is to ask whether you can take the expression's address with <code>&amp;</code>. If you can, it is an lvalue. The compiler refuses to take the address of a temporary:</p>
+<div class="code bad"><div class="code-bar"><span class="code-lang">C++</span><span class="code-flag">Won't compile</span><button class="run" type="button" data-run>See the error</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="kt">int</span><span class="w"> </span><span class="nf">Double</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">n</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">a</span><span class="p">;</span><span class="w">          </span><span class="c1">// fine: a is an lvalue</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">q</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="p">(</span><span class="n">a</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">b</span><span class="p">);</span><span class="w">    </span><span class="c1">// error: cannot take the address of an rvalue</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">Double</span><span class="p">(</span><span class="n">a</span><span class="p">);</span><span class="w">  </span><span class="c1">// error: a function result is an rvalue too</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Expression</th>
+<th>Kind</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>count</code></td>
+<td>lvalue</td>
+<td>A named variable</td>
+</tr>
+<tr>
+<td><code>v[2]</code></td>
+<td>lvalue</td>
+<td>An element that stays in the vector</td>
+</tr>
+<tr>
+<td><code>*p</code></td>
+<td>lvalue</td>
+<td>The object <code>p</code> points to</td>
+</tr>
+<tr>
+<td><code>42</code></td>
+<td>rvalue</td>
+<td>A literal, with no object of its own to refer to</td>
+</tr>
+<tr>
+<td><code>a + b</code></td>
+<td>rvalue</td>
+<td>A freshly computed value with no home</td>
+</tr>
+<tr>
+<td><code>IntBuffer(1000)</code></td>
+<td>rvalue</td>
+<td>A temporary object, like any function result returned by value</td>
+</tr>
+</tbody>
+</table></div>
+<p>This matters for moves because nobody else can see an rvalue, so taking its contents can never surprise anyone. An lvalue is different. After <code>IntBuffer b = a;</code> the caller may read <code>a</code> on the very next line, so <code>a</code> has to keep its data. The rule C++ follows is <strong>copy from lvalues, move from rvalues</strong>. A class supplies two different functions, and overload resolution picks between them according to whether the argument is an lvalue or an rvalue.</p>
+<section class="deck" data-deck="78.address-of-call" aria-label="Check yourself"></section>
+<h2 id="rvalue-references-and-stdmove">Rvalue references and <code>std::move</code></h2>
+<h3 id="t-parameters"><code>T&amp;&amp;</code> parameters</h3>
+<p>An <strong>rvalue reference</strong> is written <code>T&amp;&amp;</code>. It is a reference that can bind to an rvalue but not to an lvalue. A <code>const T&amp;</code> can bind to either, so when a function has both overloads, an rvalue argument picks <code>T&amp;&amp;</code> and an lvalue picks <code>const T&amp;</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Describe</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">s</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"const&amp;: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">Describe</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">s</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"&amp;&amp;: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"ada"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Describe</span><span class="p">(</span><span class="n">name</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Describe</span><span class="p">(</span><span class="n">name</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">"!"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Describe</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="s">"bo"</span><span class="p">));</span>
+<span class="w">  </span><span class="n">Describe</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">name</span><span class="p">));</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"name is still "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>const&amp;: ada
+&amp;&amp;: ada!
+&amp;&amp;: bo
+&amp;&amp;: ada
+name is still ada</pre></div>
+<p><code>Describe(name)</code> passes a variable, so only the <code>const&amp;</code> overload can take it. <code>name + "!"</code> and <code>std::string("bo")</code> are temporaries, so the <code>&amp;&amp;</code> overload wins. The fourth call uses <code>std::move</code>, explained next. Notice the last line: that call took the <code>&amp;&amp;</code> overload, yet <code>name</code> kept its value. Binding to an rvalue reference moves nothing. It is only permission, telling the function the object is expendable; the function decides whether to take its contents.</p>
+<p>A <code>T&amp;&amp;</code> parameter is how a move operation announces itself: <code>IntBuffer(IntBuffer&amp;&amp; other)</code> means "build me from an <code>IntBuffer</code> that nobody else needs." (In a template, <code>T&amp;&amp;</code> can mean something more general; this lesson uses it only with concrete types.)</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: a named rvalue reference is an lvalue</p>
+<p>Inside a function, a parameter of type <code>std::string&amp;&amp;</code> has a name, and anything with a name is an lvalue. Passing it on without <code>std::move</code> selects the lvalue overload, so the data is copied, not moved.</p>
+</div>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Inner</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"lvalue</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">Inner</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"rvalue</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">Outer</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">s</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Inner</span><span class="p">(</span><span class="n">s</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Inner</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">s</span><span class="p">));</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Outer</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">(</span><span class="s">"x"</span><span class="p">));</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>lvalue
+rvalue</pre></div>
+<p><code>Outer</code> was called with a temporary, yet <code>Inner(s)</code> sees an lvalue, because <code>s</code> is a name. Only <code>std::move(s)</code> makes it an rvalue again.</p>
+<h3 id="stdmove-is-a-cast"><code>std::move</code> is a cast</h3>
+<p><code>std::move</code>, declared in <code>&lt;utility&gt;</code>, turns an lvalue into an rvalue so that the <code>T&amp;&amp;</code> overload is chosen. Despite its name, <strong><code>std::move</code> moves nothing</strong>. It is a cast, equivalent to <code>static_cast&lt;T&amp;&amp;&gt;(x)</code>. Any actual moving happens afterwards, inside whichever function receives the rvalue. Writing <code>std::move(x)</code> says: "I am finished with the value in <code>x</code>; treat it as expendable."</p>
+<p>Because it is only a cast, it can end up doing nothing at all. A move constructor takes a <code>T&amp;&amp;</code>, and <code>std::move</code> applied to a <code>const</code> object produces a <code>const T&amp;&amp;</code>, which cannot bind to it. The copy constructor takes <code>const T&amp;</code>, which binds to anything, so it runs instead, with no error and no warning:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Probe</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Probe</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Probe</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Probe</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"copy "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Probe</span><span class="p">(</span><span class="n">Probe</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"move "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">id_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">a</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">Probe</span><span class="w"> </span><span class="n">d</span><span class="p">(</span><span class="mi">4</span><span class="p">);</span>
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">e</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">d</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>copy 1
+move 1
+copy 4</pre></div>
+<p><code>b</code> copies from the variable <code>a</code>. <code>c</code> moves from <code>a</code>, because <code>std::move(a)</code> is an rvalue and <code>Probe(Probe&amp;&amp;)</code> is the better match. <code>e</code> asks to move from a <code>const</code> object, which cannot be stolen from, so the copy constructor quietly runs instead. The rule of five brings back this silent fallback.</p>
+<section class="deck" data-deck="78.which-overload 78.by-value-parameter 78.name-the-cast" aria-label="Check yourself"></section>
+<h2 id="writing-the-move-operations">Writing the move operations</h2>
+<p>Now for a class that owns a free-store array. A move constructor does the opposite of a copy constructor in one respect: it <strong>steals</strong> the pointer instead of allocating a new array, and then leaves the source in a state its destructor can safely handle.</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>before:  a.data_ ──► [7, 0, 0]       c does not exist yet
+after:   a.data_ == nullptr          c.data_ ──► [7, 0, 0]
+         a.size_ == 0                c.size_ == 3</code></pre></div>
+<h3 id="the-move-constructor">The move constructor</h3>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">IntBuffer</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span>
+<span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="p">),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>The initializer list takes the pointer and the size, and the body resets the source so that it no longer claims the array. Nothing is allocated, so nothing here can fail; the <code>noexcept</code> is explained in a later section. The reset is the step people forget.</p>
+<div class="admonition warning">
+<p class="admonition-title">Common mistake: copying the pointer without clearing the source</p>
+<p>A "move constructor" that only copies the pointer leaves two objects believing they own one array:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">IntBuffer</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span>
+<span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="p">),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span><span class="w">  </span><span class="c1">// bug: other still owns it</span></code></pre></div>
+<p>The first destructor to run frees the array, and the other object is left holding a dangling pointer to freed memory. The second destructor then frees the same array again, which is a double free. Setting the source's pointer to <code>nullptr</code> prevents both, because <code>delete[] nullptr</code> does nothing.</p>
+</div>
+<section class="deck" data-deck="78.double-free 78.move-parameter" aria-label="Check yourself"></section>
+<h3 id="the-move-assignment-operator">The move assignment operator</h3>
+<p>Move assignment handles <code>d = std::move(c);</code>, where <code>d</code> already exists and owns an array of its own:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span><span class="w">        </span><span class="c1">// 1. release what this object owns now</span>
+<span class="w">  </span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="p">;</span><span class="w">   </span><span class="c1">// 2. take over the other object's array</span>
+<span class="w">  </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span><span class="w"> </span><span class="c1">// 3. leave the source empty</span>
+<span class="w">  </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p>Compared with copy assignment, it has the same guard and release but no allocation and no loop. Leaving out the <code>delete[]</code> is a leak, because nothing points to the array <code>d</code> owned before. Leaving out step 3 is the double free from the warning above.</p>
+<section class="deck" data-deck="78.move-assign-leak" aria-label="Check yourself"></section><section class="exercise" id="ex-fix-move-assign" data-exercise="78.fix-move-assign" aria-label="Exercise"></section>
+<h3 id="self-move">Self-move</h3>
+<p><code>x = std::move(x)</code> looks silly, but like self-assignment it happens through references and aliases. Without the guard, <code>delete[] data_</code> frees the array, <code>data_ = other.data_</code> copies the freed pointer onto itself, and <code>other.data_ = nullptr</code> clears it. Nothing crashes, but the object has silently lost its data. The <code>this == &amp;other</code> check makes a self-move do nothing (and <code>&amp;other</code> is legal because a named <code>T&amp;&amp;</code> parameter is an lvalue).</p>
+<p>Here is the whole class with all five functions and a program that exercises each:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">IntBuffer</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">IntBuffer</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">size</span><span class="p">]()),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">size</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">]),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"copy "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">size_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" ints</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">size_</span><span class="p">];</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"copy-assign "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">size_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" ints</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">data_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="p">),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"move</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">IntBuffer</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">data_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"move-assign</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="o">~</span><span class="n">IntBuffer</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Get</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Set</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">data_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">value</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">data_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">IntBuffer</span><span class="o">&gt;</span><span class="w"> </span><span class="n">shelf</span><span class="p">;</span>
+<span class="w">  </span><span class="n">shelf</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">IntBuffer</span><span class="p">(</span><span class="mi">1000</span><span class="p">));</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">a</span><span class="p">(</span><span class="mi">3</span><span class="p">);</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">Set</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">);</span>
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"a: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", b: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", c: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">c</span><span class="p">.</span><span class="n">Size</span><span class="p">()</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="w"> </span><span class="n">d</span><span class="p">(</span><span class="mi">5</span><span class="p">);</span>
+<span class="w">  </span><span class="n">d</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">c</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"c: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">c</span><span class="p">.</span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", d: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">d</span><span class="p">.</span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", d[0] = "</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">d</span><span class="p">.</span><span class="n">Get</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">IntBuffer</span><span class="o">&amp;</span><span class="w"> </span><span class="n">alias</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">d</span><span class="p">;</span>
+<span class="w">  </span><span class="n">d</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">alias</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"d: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">d</span><span class="p">.</span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", d[0] = "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">d</span><span class="p">.</span><span class="n">Get</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"c: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">c</span><span class="p">.</span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>move
+copy 3 ints
+move
+a: 0, b: 3, c: 3
+move-assign
+c: 0, d: 3, d[0] = 7
+d: 3, d[0] = 7
+copy-assign 3 ints
+c: 3</pre></div>
+<p>The first <code>move</code> is the <code>shelf.push_back(IntBuffer(1000))</code> from the start of the lesson: the 1,000-int copy has become a move. <code>IntBuffer b = a;</code> copies because <code>a</code> is an lvalue, while <code>IntBuffer c = std::move(a);</code> moves and leaves <code>a</code> with size 0. <code>d = std::move(c)</code> frees <code>d</code>'s old five-int array and takes <code>c</code>'s. The self-move through <code>alias</code> changes nothing. Finally <code>c = b</code> assigns into the moved-from <code>c</code>, which is fine, and copies because <code>b</code> is an lvalue.</p>
+<h3 id="the-moved-from-state">The moved-from state</h3>
+<p>After <code>IntBuffer c = std::move(a);</code>, the object <code>a</code> still exists, and its destructor will run at the end of its scope. A moved-from object therefore has to be <strong>valid</strong>: safe to destroy, and safe to assign a new value to. For your own class you choose that state. <code>IntBuffer</code> leaves a size of 0 and a null pointer, so <code>Size()</code> is meaningful but <code>Get(0)</code> must be avoided.</p>
+<p>For standard library types, the standard promises only that a moved-from object is in a <strong>valid but unspecified</strong> state. You can destroy it, assign to it, and call functions that have no preconditions, but you cannot assume what it holds. A moved-from <code>std::string</code> is usually empty, but that is a detail of the implementation and not something your code may depend on.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"hello"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"again"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>hello
+again</pre></div>
+<p>Assigning a new value always works. If you want the object empty, call <code>clear()</code> instead of trusting the move to have emptied it. After <code>std::move(x)</code> there are three safe choices: stop using <code>x</code>, assign to it, or clear it.</p>
+<section class="deck" data-deck="78.moved-from-string" aria-label="Check yourself"></section>
+<h2 id="noexcept-and-stdvector"><code>noexcept</code> and <code>std::vector</code></h2>
+<p>When a <code>std::vector</code> is full, <code>push_back</code> allocates a bigger array and relocates the old elements into it. Relocating by move is cheap and by copy is expensive, so you would expect the vector to always move. It does not, because <code>push_back</code> makes a promise: if anything throws, the vector is left exactly as it was.</p>
+<p>Copying keeps that promise easily. If the fifth copy throws, the vector discards the new array, and the old elements are still intact. A move that throws partway is a disaster: the first four old elements are already moved-from, and there is no safe way to put them back. So the vector moves only when the move constructor is declared <strong><code>noexcept</code></strong>, a promise that the function cannot throw (if it throws anyway, the program is terminated). If the move might throw and the type can be copied, the vector copies instead.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">g_copies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="kt">int</span><span class="w"> </span><span class="n">g_moves</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Steady</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Steady</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Steady</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Steady</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">g_copies</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Steady</span><span class="p">(</span><span class="n">Steady</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">g_moves</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">id_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Shaky</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Shaky</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Shaky</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Shaky</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">g_copies</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Shaky</span><span class="p">(</span><span class="n">Shaky</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">g_moves</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">id_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">T</span><span class="o">&gt;</span>
+<span class="kt">void</span><span class="w"> </span><span class="n">GrowOnce</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="o">*</span><span class="w"> </span><span class="n">name</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">T</span><span class="o">&gt;</span><span class="w"> </span><span class="n">v</span><span class="p">;</span>
+<span class="w">  </span><span class="n">v</span><span class="p">.</span><span class="n">reserve</span><span class="p">(</span><span class="mi">3</span><span class="p">);</span>
+<span class="w">  </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="n">v</span><span class="p">.</span><span class="n">size</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">v</span><span class="p">.</span><span class="n">capacity</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">v</span><span class="p">.</span><span class="n">emplace_back</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">old_size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">v</span><span class="p">.</span><span class="n">size</span><span class="p">());</span>
+<span class="w">  </span><span class="n">g_copies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">g_moves</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">v</span><span class="p">.</span><span class="n">emplace_back</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span><span class="w">  </span><span class="c1">// the vector is full, so this must reallocate</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">": "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">old_size</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" elements, "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">g_copies</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" copies, "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">g_moves</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" moves</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="n">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">GrowOnce</span><span class="o">&lt;</span><span class="n">Steady</span><span class="o">&gt;</span><span class="p">(</span><span class="s">"Steady"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">GrowOnce</span><span class="o">&lt;</span><span class="n">Shaky</span><span class="o">&gt;</span><span class="p">(</span><span class="s">"Shaky"</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Steady: 3 elements, 0 copies, 3 moves
+Shaky: 3 elements, 3 copies, 0 moves</pre></div>
+<p>The two classes differ only in the word <code>noexcept</code>. Each run fills a vector to capacity, then adds one more element to force a reallocation, and counts what happened to the old elements. (The 3 is the capacity this library gave after <code>reserve(3)</code>. Another library may report a larger number, but the pattern is the same.) Libraries have to keep the promise above, so they copy <code>Shaky</code>'s elements, and every major library moves <code>Steady</code>'s. Nothing warned you about <code>Shaky</code>, and the program was correct. It was just silently slow.</p>
+<p>Library code can ask whether a move is <code>noexcept</code>:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;type_traits&gt;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Loose</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Loose</span><span class="p">(</span><span class="n">Loose</span><span class="o">&amp;&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="p">};</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Tight</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Tight</span><span class="p">(</span><span class="n">Tight</span><span class="o">&amp;&amp;</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="p">{}</span>
+<span class="p">};</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">Plain</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">text</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">is_nothrow_move_constructible_v</span><span class="o">&lt;</span><span class="n">Loose</span><span class="o">&gt;</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">is_nothrow_move_constructible_v</span><span class="o">&lt;</span><span class="n">Tight</span><span class="o">&gt;</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">is_nothrow_move_constructible_v</span><span class="o">&lt;</span><span class="n">Plain</span><span class="o">&gt;</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>011</pre></div>
+<p><code>Loose</code> makes no promise, so it prints 0. <code>Tight</code> does, so 1. <code>Plain</code> writes no move at all, and a compiler-generated move is <code>noexcept</code> whenever the moves of all its members are, as <code>std::string</code>'s is. The same holds for a move requested with <code>= default</code>. For your own hand-written moves, add <code>noexcept</code> whenever they only transfer pointers and numbers, as <code>IntBuffer</code>'s do: they allocate nothing, so they cannot throw.</p>
+<section class="deck" data-deck="78.nothrow-trio" aria-label="Check yourself"></section><section class="exercise" id="ex-silent-copy" data-exercise="78.silent-copy" aria-label="Exercise"></section>
+<h2 id="the-rule-of-five">The rule of five</h2>
+<p>The destructor, copy constructor, and copy assignment operator are the three special member functions of the rule of three. Moving adds two more:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Signature</th>
+<th>Runs for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Destructor</td>
+<td><code>~T()</code></td>
+<td>The object dies</td>
+</tr>
+<tr>
+<td>Copy constructor</td>
+<td><code>T(const T&amp; other)</code></td>
+<td><code>T b = a;</code> with an lvalue <code>a</code></td>
+</tr>
+<tr>
+<td>Copy assignment</td>
+<td><code>T&amp; operator=(const T&amp; other)</code></td>
+<td><code>b = a;</code> with an lvalue <code>a</code></td>
+</tr>
+<tr>
+<td>Move constructor</td>
+<td><code>T(T&amp;&amp; other) noexcept</code></td>
+<td><code>T b = std::move(a);</code>, or any other rvalue source</td>
+</tr>
+<tr>
+<td>Move assignment</td>
+<td><code>T&amp; operator=(T&amp;&amp; other) noexcept</code></td>
+<td><code>b = std::move(a);</code>, or any other rvalue source</td>
+</tr>
+</tbody>
+</table></div>
+<p>The <strong>rule of five</strong> extends the rule of three: if a class needs a user-written destructor, copy constructor, or copy assignment, it needs all five. Write each one, or ask for it explicitly with <code>= default</code> or <code>= delete</code>. The reason to be explicit is that the compiler decides what to generate by looking at what you declared:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>You declared</th>
+<th>Copy operations</th>
+<th>Move operations</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Nothing</td>
+<td>Generated</td>
+<td>Generated</td>
+</tr>
+<tr>
+<td>A destructor</td>
+<td>Generated (deprecated)</td>
+<td>Not generated: a move becomes a copy</td>
+</tr>
+<tr>
+<td>A copy constructor or copy assignment</td>
+<td>The other one is generated (deprecated)</td>
+<td>Not generated: a move becomes a copy</td>
+</tr>
+<tr>
+<td>A move constructor or move assignment</td>
+<td>Deleted</td>
+<td>The other one is not generated</td>
+</tr>
+</tbody>
+</table></div>
+<p>The dangerous direction is the quiet one. If you declare a destructor, the compiler generates no moves, and <code>std::move(x)</code> falls back to the copy constructor, exactly like the <code>const</code> case earlier. Your code still compiles and gives the right answers. It is only slow. That is why the very first program in this lesson copied 1,000 ints: <code>IntBuffer</code> had a destructor and copy operations but no moves. The other direction is loud. Declare a move and the copies are deleted, so <code>T b = a;</code> stops compiling.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Probe</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Probe</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Probe</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Probe</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  copy "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Probe</span><span class="p">(</span><span class="n">Probe</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"  move "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">id_</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">id_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Silent</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Silent</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">probe_</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">probe_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Noisy</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Noisy</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">probe_</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Noisy</span><span class="p">()</span><span class="w"> </span><span class="p">{}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">probe_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Restored</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Restored</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">probe_</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Restored</span><span class="p">()</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Restored</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Restored</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">default</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Restored</span><span class="p">(</span><span class="n">Restored</span><span class="o">&amp;&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">default</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">probe_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Silent:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Silent</span><span class="w"> </span><span class="n">a</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Silent</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Noisy:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Noisy</span><span class="w"> </span><span class="n">c</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Noisy</span><span class="w"> </span><span class="n">d</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">c</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"Restored:</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Restored</span><span class="w"> </span><span class="n">e</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Restored</span><span class="w"> </span><span class="n">f</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">e</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>Silent:
+  move 1
+Noisy:
+  copy 2
+Restored:
+  move 3</pre></div>
+<p><code>Silent</code> declares nothing, so the compiler generates a move that moves its <code>Probe</code> member. <code>Noisy</code> declares only an empty destructor, and that alone switches off the generated move: <code>std::move(c)</code> compiles and then copies. <code>Restored</code> has the same destructor but asks for the moves with <code>= default</code>, and moving works again. A complete version would also default the two assignment operators.</p>
+<section class="deck" data-deck="78.deleted-copy" aria-label="Check yourself"></section>
+<h2 id="returning-by-value">Returning by value</h2>
+<p>Returning a big object by value looks expensive, and old advice was to return pointers or fill output parameters instead. Modern C++ removes most of that cost without any help from <code>std::move</code>.</p>
+<p>There are three cases to tell apart:</p>
+<ul>
+<li><strong>Returning a temporary</strong>, as in <code>return Probe(1);</code>. Since C++17 the language <strong>guarantees</strong> that no temporary is created: the object is constructed directly where the caller wants it. No copy and no move constructor is even needed.</li>
+<li><strong>Returning a named local</strong>, as in <code>Probe p(2); return p;</code>. Compilers are allowed to build <code>p</code> directly in the caller's storage, a trick called <strong>named return value optimization (NRVO)</strong>, but they are not required to. If they do not, the language treats <code>p</code> as an rvalue for the return and moves it (when the class has a move constructor). So the cost is zero moves or one move, not a copy.</li>
+<li><strong>Returning <code>std::move(local)</code></strong>, as in <code>return std::move(p);</code>. This is worse. <code>std::move(p)</code> is no longer just the name of a local, so the compiler may not elide anything, and one move always happens.</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Probe</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Probe</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="n">Probe</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Probe</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">copies</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="n">Probe</span><span class="p">(</span><span class="n">Probe</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">id_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">id_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">moves</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Id</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">id_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="kr">inline</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">copies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="kr">inline</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">moves</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">id_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">Probe</span><span class="w"> </span><span class="nf">FromTemporary</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">Probe</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span><span class="w"> </span><span class="p">}</span>
+
+<span class="n">Probe</span><span class="w"> </span><span class="nf">FromLocal</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">p</span><span class="p">(</span><span class="mi">2</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">p</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="n">Probe</span><span class="w"> </span><span class="nf">FromMove</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">p</span><span class="p">(</span><span class="mi">3</span><span class="p">);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">p</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">a</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">FromTemporary</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"FromTemporary: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">Id</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Probe</span><span class="o">::</span><span class="n">copies</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" copies, "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Probe</span><span class="o">::</span><span class="n">moves</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" moves</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Probe</span><span class="o">::</span><span class="n">moves</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">FromLocal</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"FromLocal: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">Id</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Probe</span><span class="o">::</span><span class="n">copies</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" copies, "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">Probe</span><span class="o">::</span><span class="n">moves</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">"at most 1 move"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"more"</span><span class="p">)</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Probe</span><span class="o">::</span><span class="n">moves</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">Probe</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">FromMove</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"FromMove: "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">c</span><span class="p">.</span><span class="n">Id</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">", "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Probe</span><span class="o">::</span><span class="n">copies</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" copies, "</span>
+<span class="w">            </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">Probe</span><span class="o">::</span><span class="n">moves</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" moves</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>FromTemporary: 1, 0 copies, 0 moves
+FromLocal: 2, 0 copies, at most 1 move
+FromMove: 3, 0 copies, 1 moves</pre></div>
+<p>The first line is a guarantee. The second is worded carefully on purpose: a compiler may elide that move or may not, and both are correct, so the program only claims the bound. The third is guaranteed too, and it is the worst of the three. Clang even warns about it (<code>-Wpessimizing-move</code>), because the <code>std::move</code> took away the compiler's freedom to skip the move.</p>
+<div class="admonition tip">
+<p class="admonition-title">When <code>std::move</code> on a return is right</p>
+<p><code>std::move</code> belongs in a <code>return</code> only when the thing returned is not a local variable or a by-value parameter, for example a data member that must outlive the call:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">TakeName</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">name_</span><span class="p">);</span><span class="w"> </span><span class="p">}</span><span class="w">  </span><span class="c1">// name_ is a member</span></code></pre></div>
+<p>A local object is about to die anyway, and the compiler already knows it.</p>
+</div>
+<section class="deck" data-deck="78.guaranteed-elision" aria-label="Check yourself"></section>
+<h2 id="the-rule-of-zero">The rule of zero</h2>
+<p>The rule of five is for the rare class that manages a raw resource directly. The better design is a class that does not: build it from members that already own their memory, and write <strong>none</strong> of the five. This is the <strong>rule of zero</strong>, and you met it for copying in the copy semantics lessons. It covers moving too, because <code>std::string</code> and <code>std::vector</code> have correct, <code>noexcept</code> moves of their own, and the compiler-generated move of your class simply moves each member.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="run" type="button" data-run>Run</button><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;iostream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Playlist</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Playlist</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">title</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">title_</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">title</span><span class="p">))</span><span class="w"> </span><span class="p">{}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Add</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">song</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">songs_</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">song</span><span class="p">);</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">Data</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">songs_</span><span class="p">.</span><span class="n">data</span><span class="p">();</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Count</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">songs_</span><span class="p">.</span><span class="n">size</span><span class="p">());</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Title</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">title_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">title_</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="w"> </span><span class="n">songs_</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">Playlist</span><span class="w"> </span><span class="n">a</span><span class="p">(</span><span class="s">"Road trip"</span><span class="p">);</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">Add</span><span class="p">(</span><span class="mi">11</span><span class="p">);</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">Add</span><span class="p">(</span><span class="mi">12</span><span class="p">);</span>
+<span class="w">  </span><span class="n">a</span><span class="p">.</span><span class="n">Add</span><span class="p">(</span><span class="mi">13</span><span class="p">);</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">before</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">a</span><span class="p">.</span><span class="n">Data</span><span class="p">();</span>
+
+<span class="w">  </span><span class="n">Playlist</span><span class="w"> </span><span class="n">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">a</span><span class="p">);</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">b</span><span class="p">.</span><span class="n">Data</span><span class="p">()</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">before</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">"same buffer"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"new buffer"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">Title</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" has "</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">Count</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">" songs</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">Playlist</span><span class="w"> </span><span class="n">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">b</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">cout</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">Data</span><span class="p">()</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">before</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s">"same buffer"</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"new buffer"</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;&lt;</span><span class="w"> </span><span class="s">"</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<div class="io-block io-output"><div class="io-label">Output</div><pre>same buffer
+Road trip has 3 songs
+new buffer</pre></div>
+<p><code>Playlist</code> declares no destructor, copy operations, or move operations, yet it behaves like the five-function <code>IntBuffer</code>. The generated move gave <code>b</code> the vector's own buffer without copying a song, as the comparison of <code>Data()</code> before and after shows. The copy <code>c</code> is a deep copy with a buffer of its own. There is nothing to leak, nothing to double free, and nothing to mark <code>noexcept</code>.</p>
+<p>The constructor shows one more habit. It takes <code>title</code> <strong>by value</strong> and moves it into the member. If the caller passes a temporary, the parameter is built directly from it; if the caller passes a variable, the parameter is a copy of it; and either way the member is move-constructed from the parameter.</p>
+<p>Reach for the rule of zero first: arrays in <code>std::vector</code>, text in <code>std::string</code>, and let the compiler write the five. Write them by hand only for a class whose job is to own a raw resource, and then write all five.</p>
+<section class="deck" data-deck="78.cheap-correct-class" aria-label="Check yourself"></section><section class="exercise" id="ex-drop-destructor" data-exercise="78.drop-destructor" aria-label="Exercise"></section>
+<h2 id="recap">Recap</h2>
+<ul>
+<li>A <strong>move</strong> transfers ownership of a resource and leaves the source empty, at the cost of a few assignments. It replaces a copy of an object that is about to be destroyed.</li>
+<li>An <strong>lvalue</strong> has a name or stable location and you can take its address. An <strong>rvalue</strong> is a temporary. Copy from lvalues, move from rvalues.</li>
+<li><code>T&amp;&amp;</code> binds only to rvalues, but a named <code>T&amp;&amp;</code> parameter is itself an lvalue inside the function.</li>
+<li><strong><code>std::move</code> is only a cast</strong> to an rvalue. It moves nothing, and on a <code>const</code> object it silently falls back to copying.</li>
+<li>A move constructor takes the pointer and size and resets the source to <code>nullptr</code> and 0. Move assignment frees what the object owns, then does the same, and guards against self-move with <code>this == &amp;other</code>. A missing reset gives a double free; a missing <code>delete[]</code> gives a leak.</li>
+<li>A moved-from object must be valid. For library types it is also unspecified, so assign to it or <code>clear()</code> it before reading it.</li>
+<li>Mark moves <code>noexcept</code> when they cannot throw. <code>std::vector</code> moves elements on growth only then, and otherwise copies them, silently.</li>
+<li><strong>Rule of five:</strong> a class that needs a destructor, copy constructor, or copy assignment needs all five special functions. Declaring a destructor or a copy operation switches off the generated moves; declaring a move deletes the copies.</li>
+<li>Return locals by plain name. <code>return Probe(1);</code> builds in place by guarantee since C++17, NRVO may or may not happen, and <code>return std::move(local);</code> only prevents it.</li>
+<li><strong>Rule of zero:</strong> members that own their memory, like <code>std::vector</code> and <code>std::string</code>, give you correct copies and cheap moves with none of the five written. It is the usual best answer.</li>
+</ul>
+    </article>
+    <section class="drill-section" id="drill">
+      <h2>Drill</h2>
+      <p>New questions on what you just read, plus anything you missed on the way and a few from earlier lessons. Misses come back at the end.</p>
+      <div data-drill="78.r-vector-checks-noexcept 78.r-which-return-fails 78.r-unguarded-self-move 78.r-sink-parameter 78.r-move-alone"></div>
+    </section>
+    <section class="problems" id="problems">
+      <h2>Four problems</h2>
+      <p>Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both examples, and <strong>Check my file</strong> compiles what you saved and compares the output.</p>
+      
+<article class="problem" id="problem-1" data-key="78-1">
+  <header><p class="eyebrow">Problem 1 <span class="pill easy">Easy</span></p>
+    <h3>Lvalue or Rvalue?</h3>
+    <label class="solved"><input type="checkbox" data-solved="78-1"><span>Solved</span></label></header>
+  <div class="prose"><p>A logging helper needs to know whether the text it receives belongs to someone who still wants it (an lvalue) or is a temporary that can be used up (an rvalue). Write three functions:</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Kind</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">text</span><span class="p">);</span>
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Kind</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">text</span><span class="p">);</span>
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Relay</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">text</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">give_up</span><span class="p">);</span></code></pre></div>
+<ul>
+<li>The <code>const std::string&amp;</code> overload of <code>Kind</code> returns the word <code>"lvalue"</code>.</li>
+<li>The <code>std::string&amp;&amp;</code> overload of <code>Kind</code> returns the word <code>"rvalue"</code>.</li>
+<li>Neither overload changes the string it receives.</li>
+<li><code>Relay</code> calls <code>Kind</code> on <code>text</code> and returns whatever <code>Kind</code> returns. When <code>give_up</code> is <code>false</code>, <code>Kind</code> must receive <code>text</code> as an lvalue. When <code>give_up</code> is <code>true</code>, <code>Kind</code> must receive it as an rvalue.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>text</code> (in <code>Kind</code>): the string to classify. Which overload runs depends on how the caller wrote the argument.</li>
+<li><code>text</code> (in <code>Relay</code>): a string that the caller passed as an rvalue.</li>
+<li><code>give_up</code>: <code>false</code> to hand <code>text</code> on as an lvalue, <code>true</code> to hand it on as an rvalue.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p><code>Kind</code> returns <code>"lvalue"</code> or <code>"rvalue"</code>. <code>Relay</code> returns the same word that the <code>Kind</code> call inside it returned. The examples print these words, and also print a variable afterward to show whether the calls changed it.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::string title = &quot;Dune&quot;;
+std::cout &lt;&lt; Kind(title) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; Kind(title + &quot;!&quot;) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; Kind(std::move(title)) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; title &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>lvalue
+rvalue
+rvalue
+Dune</pre></div></div></div><div class="why"><p><code>title</code> is a named variable, so the first call picks the lvalue overload. <code>title + "!"</code> is a new temporary string, and <code>std::move(title)</code> casts the variable to an rvalue, so those two calls pick the rvalue overload. <code>Kind</code> never modifies its argument, so <code>title</code> is still <code>Dune</code>: <code>std::move</code> only changed how the call saw the variable.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>std::cout &lt;&lt; Relay(std::string(&quot;abc&quot;), false) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; Relay(std::string(&quot;abc&quot;), true) &lt;&lt; &quot;\n&quot;;
+std::string word = &quot;xyz&quot;;
+std::cout &lt;&lt; Relay(std::move(word), true) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; word &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>lvalue
+rvalue
+rvalue
+xyz</pre></div></div></div><div class="why"><p>Inside <code>Relay</code>, the parameter <code>text</code> has a name, so it is an lvalue even though its type is <code>std::string&amp;&amp;</code>. With <code>give_up</code> false the plain name goes to <code>Kind</code> and the lvalue overload runs. With <code>give_up</code> true, <code>std::move(text)</code> turns it back into an rvalue. The last two calls show that <code>word</code> survives: nothing in this program moves out of it.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>text</code> holds at most 1,000 characters.</li>
+<li>Do not copy the string anywhere in your functions, and do not change it.</li>
+<li><code>Relay</code> must call <code>Kind</code> exactly once.</li>
+<li>Include the headers you need (<code>&lt;string&gt;</code> and <code>&lt;utility&gt;</code>).</li>
+</ul></div>
+  <div class="vs" data-vs="78-1"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>A parameter declared as <code>std::string&amp;&amp;</code> still has a name, and a named object is an lvalue. To give it to <code>Kind</code> as an rvalue you have to say so with <code>std::move</code>.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Kind</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="s">"lvalue"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Kind</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;&amp;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="s">"rvalue"</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">Relay</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">text</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">give_up</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">give_up</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">Kind</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">text</span><span class="p">));</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">Kind</span><span class="p">(</span><span class="n">text</span><span class="p">);</span>
+<span class="p">}</span></code></pre></div>
+<p>The two <code>Kind</code> overloads differ only in how they bind: an rvalue argument prefers <code>std::string&amp;&amp;</code>, and an lvalue can only use <code>const std::string&amp;</code>. Their parameters have no names because the functions never look at the text. In <code>Relay</code>, <code>Kind(text)</code> passes a name, which is an lvalue, so it reaches the first overload. <code>Kind(std::move(text))</code> casts the same name to an rvalue, so it reaches the second. <code>std::move</code> moves nothing here; it only picks the overload.</p></div></details>
+</article>
+<article class="problem" id="problem-2" data-key="78-2">
+  <header><p class="eyebrow">Problem 2 <span class="pill medium">Medium</span></p>
+    <h3>Tally That Moves</h3>
+    <label class="solved"><input type="checkbox" data-solved="78-2"><span>Solved</span></label></header>
+  <div class="prose"><p>A <code>Tally</code> counts how many times each of <code>buckets</code> categories has been seen. It keeps its counters in an array on the free store. The copy operations below already work; your job is to add the two <strong>move</strong> operations so that moving a <code>Tally</code> hands the array over instead of copying it.</p>
+<p>Write the complete class, with these two functions defined (the rest is given):</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Tally</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Tally</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">buckets</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">counts_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">buckets</span><span class="p">]()),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">buckets</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+
+<span class="w">  </span><span class="n">Tally</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">counts_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">]),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">counts_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">counts_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">counts_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">counts_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">size_</span><span class="p">];</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">counts_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">counts_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Tally</span><span class="p">(</span><span class="n">Tally</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="p">;</span><span class="w">             </span><span class="c1">// you write this</span>
+<span class="w">  </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">Tally</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="p">;</span><span class="w">  </span><span class="c1">// and this</span>
+
+<span class="w">  </span><span class="o">~</span><span class="n">Tally</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">counts_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Add</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">bucket</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">counts_</span><span class="p">[</span><span class="n">bucket</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Count</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">bucket</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">counts_</span><span class="p">[</span><span class="n">bucket</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">Data</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">counts_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">counts_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>Rules for the move operations:</p>
+<ul>
+<li>The new object takes over the source's array and size. No element is copied and nothing is allocated.</li>
+<li>The source is left with <code>Size()</code> equal to 0 and <code>Data()</code> equal to <code>nullptr</code>, so it can be destroyed or assigned to safely.</li>
+<li>Move assignment first releases the array the object owns now, and must leave the object unchanged if it is assigned from itself.</li>
+<li>Both operations are marked <code>noexcept</code>.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>Tally(buckets)</code>: a tally with <code>buckets</code> zeroed counters.</li>
+<li><code>Tally b = std::move(a);</code> calls your move constructor.</li>
+<li><code>y = std::move(x);</code> calls your move assignment. <code>y</code> may already own an array, and may itself be a moved-from object.</li>
+</ul></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The class prints nothing. The examples print whether the array's address survived the move (<code>Data()</code> compared before and after), the sizes of both objects, and a counter value.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Tally a(3);
+a.Add(0);
+a.Add(2);
+a.Add(2);
+const int* original = a.Data();
+Tally b = std::move(a);
+std::cout &lt;&lt; (b.Data() == original ? &quot;same array&quot; : &quot;copied&quot;) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; (a.Data() == nullptr ? &quot;a is empty&quot; : &quot;a still points&quot;) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;a: &quot; &lt;&lt; a.Size() &lt;&lt; &quot;, b: &quot; &lt;&lt; b.Size() &lt;&lt; &quot;, b[2] = &quot; &lt;&lt; b.Count(2) &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>same array
+a is empty
+a: 0, b: 3, b[2] = 2</pre></div></div></div><div class="why"><p>The new object <code>b</code> uses the very array that <code>a</code> had, so the address is unchanged, and <code>a</code> is left holding no array and a size of 0.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Tally x(2);
+x.Add(1);
+Tally y(5);
+const int* held = x.Data();
+y = std::move(x);
+std::cout &lt;&lt; (y.Data() == held ? &quot;same array&quot; : &quot;copied&quot;) &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;x: &quot; &lt;&lt; x.Size() &lt;&lt; &quot;, y: &quot; &lt;&lt; y.Size() &lt;&lt; &quot;, y[1] = &quot; &lt;&lt; y.Count(1) &lt;&lt; &quot;\n&quot;;
+Tally&amp; alias = y;
+y = std::move(alias);
+std::cout &lt;&lt; &quot;after self-move: &quot; &lt;&lt; y.Size() &lt;&lt; &quot;, y[1] = &quot; &lt;&lt; y.Count(1) &lt;&lt; &quot;\n&quot;;
+x = std::move(y);
+std::cout &lt;&lt; &quot;y: &quot; &lt;&lt; y.Size() &lt;&lt; &quot;, x: &quot; &lt;&lt; x.Size() &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>same array
+x: 0, y: 2, y[1] = 1
+after self-move: 2, y[1] = 1
+y: 0, x: 2</pre></div></div></div><div class="why"><p><code>y</code> first frees its own 5-counter array, then takes <code>x</code>'s array. Moving <code>y</code> onto itself (through the reference <code>alias</code>) changes nothing, so its size and counter survive. The last line assigns into <code>x</code>, which is a moved-from object with no array: that is allowed, and now <code>y</code> is the empty one.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>1 &lt;= buckets &lt;= 1,000</code></li>
+<li><code>Add</code> and <code>Count</code> are only called with <code>0 &lt;= bucket &lt; Size()</code>, and never on a moved-from object.</li>
+<li>The array must be freed exactly once, with no leaks and no double frees. The tests are run with a memory checker.</li>
+<li>Both move functions must be <code>noexcept</code>; the tests check this at compile time.</li>
+<li>Do not change the copy operations.</li>
+</ul></div>
+  <div class="vs" data-vs="78-2"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>Give the object the source's two members, then reset the source's two members, in that order. In the assignment, the self-move check comes first and <code>delete[]</code> comes before you take the new array. Setting the source's pointer to <code>nullptr</code> is what stops two objects from freeing the same array.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">class</span><span class="w"> </span><span class="nc">Tally</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="k">explicit</span><span class="w"> </span><span class="n">Tally</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">buckets</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">counts_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">buckets</span><span class="p">]()),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">buckets</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+
+<span class="w">  </span><span class="n">Tally</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">counts_</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">]),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">counts_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">counts_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">counts_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">counts_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="kt">int</span><span class="p">[</span><span class="n">size_</span><span class="p">];</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">counts_</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">counts_</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Tally</span><span class="p">(</span><span class="n">Tally</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">counts_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">counts_</span><span class="p">),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">counts_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Tally</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">Tally</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">counts_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">counts_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">counts_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">counts_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="o">~</span><span class="n">Tally</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">counts_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Add</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">bucket</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">++</span><span class="n">counts_</span><span class="p">[</span><span class="n">bucket</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Count</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">bucket</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">counts_</span><span class="p">[</span><span class="n">bucket</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">Data</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">counts_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">int</span><span class="o">*</span><span class="w"> </span><span class="n">counts_</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p>The constructor copies the pointer and size in its initializer list, then clears the source so that only one object will ever free the array. The assignment does the same after freeing what the object owns now. Without the <code>this == &amp;other</code> check, a self-move would free the array, copy the dangling pointer onto itself, and then set it to <code>nullptr</code>, silently emptying the object. Moving never allocates, which is why both functions can honestly be <code>noexcept</code>.</p></div></details>
+</article>
+<article class="problem" id="problem-3" data-key="78-3">
+  <header><p class="eyebrow">Problem 3 <span class="pill medium">Medium</span></p>
+    <h3>Gather Without Copying</h3>
+    <label class="solved"><input type="checkbox" data-solved="78-3"><span>Solved</span></label></header>
+  <div class="prose"><p>A function template <code>Gather</code> takes three objects <strong>by value</strong> and returns a <code>std::vector</code> holding them in order. The caller decides what it costs: if the caller passes a variable, the parameter is a copy of it; if the caller passes a temporary, the parameter is built directly from that temporary. Either way, <code>Gather</code> owns its parameters and has no reason to copy them again, so each one must end up in the vector by a <strong>move</strong>.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">T</span><span class="o">&gt;</span>
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">T</span><span class="o">&gt;</span><span class="w"> </span><span class="n">Gather</span><span class="p">(</span><span class="n">T</span><span class="w"> </span><span class="n">first</span><span class="p">,</span><span class="w"> </span><span class="n">T</span><span class="w"> </span><span class="n">second</span><span class="p">,</span><span class="w"> </span><span class="n">T</span><span class="w"> </span><span class="n">third</span><span class="p">);</span></code></pre></div>
+<p>Rules:</p>
+<ul>
+<li>The returned vector has exactly three elements: <code>first</code>, <code>second</code>, <code>third</code>, in that order.</li>
+<li>Each element is created from its parameter with the type's move constructor.</li>
+<li>No element may be copied, and no element may be relocated while the vector fills, so the number of moves in total is exactly three.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>first</code>, <code>second</code>, <code>third</code>: objects of the same type <code>T</code>. <code>T</code> has a copy constructor and a move constructor.</li>
+</ul>
+<p>The tests use a class <code>Tracker</code> that remembers an integer id and counts how many times it has been copy-constructed and move-constructed.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The returned vector. The examples print the ids stored in it and the number of copies and moves that <code>Tracker</code> counted during the whole call, including the work of building the arguments.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Tracker::Reset();
+std::vector&lt;Tracker&gt; row = Gather(Tracker(1), Tracker(2), Tracker(3));
+std::cout &lt;&lt; row[0].Id() &lt;&lt; row[1].Id() &lt;&lt; row[2].Id() &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;copies: &quot; &lt;&lt; Tracker::copies &lt;&lt; &quot;, moves: &quot; &lt;&lt; Tracker::moves &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>123
+copies: 0, moves: 3</pre></div></div></div><div class="why"><p>The arguments are temporaries, so each parameter is built in place with no copy and no move. The function then moves each parameter into the vector: three moves in all.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Tracker::Reset();
+Tracker a(7);
+Tracker b(8);
+Tracker c(9);
+std::vector&lt;Tracker&gt; row = Gather(a, b, c);
+std::cout &lt;&lt; row[0].Id() &lt;&lt; row[1].Id() &lt;&lt; row[2].Id() &lt;&lt; &quot; &quot; &lt;&lt; a.Id() &lt;&lt; b.Id() &lt;&lt; c.Id() &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;copies: &quot; &lt;&lt; Tracker::copies &lt;&lt; &quot;, moves: &quot; &lt;&lt; Tracker::moves &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>789 789
+copies: 3, moves: 3</pre></div></div></div><div class="why"><p>This time the caller passes variables, so the three parameters are copies: three copies, paid for by the caller's choice to keep its objects. Inside <code>Gather</code> the parameters are moved into the vector, so there are three moves and no further copies. The caller's <code>a</code>, <code>b</code>, and <code>c</code> are untouched.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>T</code> is copy-constructible and move-constructible; it is not necessarily assignable and has no default constructor.</li>
+<li>Do not use an initializer list such as <code>std::vector&lt;T&gt;{first, second, third}</code> or <code>return {...}</code>; list elements cannot be moved from.</li>
+<li>Do not call <code>std::move</code> on the vector you return.</li>
+<li>Include the headers you need (<code>&lt;utility&gt;</code> and <code>&lt;vector&gt;</code>).</li>
+</ul></div>
+  <div class="vs" data-vs="78-3"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>A vector grows by relocating its elements, and every relocation of an element counts as a move. Ask for room for all three elements before adding the first. Then add each parameter with <code>std::move</code>: a parameter has a name, so without <code>std::move</code> it would be copied. Return the local vector by its plain name.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;vector&gt;</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">T</span><span class="o">&gt;</span>
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">T</span><span class="o">&gt;</span><span class="w"> </span><span class="n">Gather</span><span class="p">(</span><span class="n">T</span><span class="w"> </span><span class="n">first</span><span class="p">,</span><span class="w"> </span><span class="n">T</span><span class="w"> </span><span class="n">second</span><span class="p">,</span><span class="w"> </span><span class="n">T</span><span class="w"> </span><span class="n">third</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">T</span><span class="o">&gt;</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="w">  </span><span class="n">result</span><span class="p">.</span><span class="n">reserve</span><span class="p">(</span><span class="mi">3</span><span class="p">);</span>
+<span class="w">  </span><span class="n">result</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">first</span><span class="p">));</span>
+<span class="w">  </span><span class="n">result</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">second</span><span class="p">));</span>
+<span class="w">  </span><span class="n">result</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">third</span><span class="p">));</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">result</span><span class="p">;</span>
+<span class="p">}</span></code></pre></div>
+<p><code>reserve(3)</code> guarantees that the next three insertions cannot reallocate, so no element is ever relocated. Each <code>push_back(std::move(...))</code> selects the <code>T&amp;&amp;</code> overload and move-constructs the new element from the parameter. Without <code>std::move</code>, <code>first</code> is a named lvalue and would be copied. The braced-list form is wrong for a subtler reason: the elements of an initializer list are constant, so they are always copied into the vector. <code>return result;</code> needs no <code>std::move</code>: returning a local by name is already either elided or treated as a move, and in both cases the elements are not touched.</p></div></details>
+</article>
+<article class="problem" id="problem-4" data-key="78-4">
+  <header><p class="eyebrow">Problem 4 <span class="pill hard">Hard</span></p>
+    <h3>A Stack That Moves Its Items</h3>
+    <label class="solved"><input type="checkbox" data-solved="78-4"><span>Solved</span></label></header>
+  <div class="prose"><p>Write a class template <code>Stack&lt;T&gt;</code> that keeps its items in one array on the free store, grows that array when it fills up, and is built so that <strong>nothing is copied when a move will do</strong>. Whoever uses the stack sees this in two places: how items are stored and relocated, and how a whole stack changes hands.</p>
+<div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">T</span><span class="o">&gt;</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">Stack</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Stack</span><span class="p">()</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">default</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Stack</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Stack</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Stack</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Stack</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Stack</span><span class="p">(</span><span class="n">Stack</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Stack</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">Stack</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="p">;</span>
+<span class="w">  </span><span class="o">~</span><span class="n">Stack</span><span class="p">();</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Push</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">T</span><span class="o">&amp;</span><span class="w"> </span><span class="n">item</span><span class="p">);</span><span class="w">   </span><span class="c1">// stores a copy of item</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">Push</span><span class="p">(</span><span class="n">T</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">item</span><span class="p">);</span><span class="w">        </span><span class="c1">// stores item by moving it in</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">T</span><span class="o">&amp;</span><span class="w"> </span><span class="nf">Top</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span><span class="w">       </span><span class="c1">// the most recently pushed item</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span><span class="w">           </span><span class="c1">// number of items stored</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="nf">Capacity</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span><span class="w">       </span><span class="c1">// number of items the current array can hold</span>
+<span class="p">};</span></code></pre></div>
+<p>Rules:</p>
+<ul>
+<li>Items live in an array made with <code>new T[capacity]</code>. An empty stack has no array: <code>Size()</code> and <code>Capacity()</code> are both 0.</li>
+<li><code>Push</code> stores the item into the next free slot with an <strong>assignment</strong>: copy assignment for the <code>const T&amp;</code> overload, move assignment for the <code>T&amp;&amp;</code> overload.</li>
+<li>If the array is full when <code>Push</code> is called (<code>Size()</code> equals <code>Capacity()</code>, which is also true for an empty stack), first allocate a new array: capacity 1 if the old capacity was 0, otherwise double it. Relocate the existing items into it in order, <strong>by move assignment</strong>, one move per item. Free the old array, then store the new item.</li>
+<li>The move constructor and move assignment take over the other stack's array, size, and capacity without touching any item. The source ends up empty (<code>Size()</code> and <code>Capacity()</code> both 0, no array).</li>
+<li>Move assignment frees the array this stack owns first, and leaves the stack unchanged if it is assigned from itself.</li>
+<li>Both move operations are <code>noexcept</code>. Copying a stack is deleted.</li>
+</ul></div>
+  <div class="io-spec"><section><h4>Input</h4><div class="prose"><ul>
+<li><code>T</code> is a type with a default constructor, a copy assignment operator, and a move assignment operator.</li>
+<li><code>Push(x)</code> with a variable <code>x</code> calls the <code>const T&amp;</code> overload; <code>Push(T(...))</code> and <code>Push(std::move(x))</code> call the <code>T&amp;&amp;</code> overload.</li>
+</ul>
+<p>The tests use a class <code>Tracker</code> that counts copy assignments and copy constructions together as <code>copies</code>, and move assignments and move constructions together as <code>moves</code>.</p></div></section>
+    <section><h4>Expected output</h4><div class="prose"><p>The stack's observable state: <code>Size()</code>, <code>Capacity()</code>, <code>Top()</code>. The examples also print the counts that <code>Tracker</code> recorded, which show exactly how many items were copied and moved.</p></div></section></div>
+  <div class="example"><h4>Example 1</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Tracker::Reset();
+Stack&lt;Tracker&gt; s;
+Tracker a(1);
+Tracker b(2);
+Tracker c(3);
+s.Push(a);
+s.Push(b);
+s.Push(c);
+std::cout &lt;&lt; &quot;size &quot; &lt;&lt; s.Size() &lt;&lt; &quot;, capacity &quot; &lt;&lt; s.Capacity() &lt;&lt; &quot;, top &quot; &lt;&lt; s.Top().Id() &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;copies: &quot; &lt;&lt; Tracker::copies &lt;&lt; &quot;, moves: &quot; &lt;&lt; Tracker::moves &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>size 3, capacity 4, top 3
+copies: 3, moves: 3</pre></div></div></div><div class="why"><p>Each of the three pushes stores a copy: three copies. The first push allocates capacity 1 and relocates nothing. The second finds the array full, grows to 2, and relocates 1 item. The third grows to 4 and relocates 2 items. That is 1 + 2 = 3 moves, and the capacity ends at 4.</p></div></div><div class="example"><h4>Example 2</h4><div class="example-io"><div><div class="io-block io-input"><div class="io-label">Input</div><pre>Tracker::Reset();
+Stack&lt;Tracker&gt; s;
+s.Push(Tracker(1));
+s.Push(Tracker(2));
+s.Push(Tracker(3));
+Stack&lt;Tracker&gt; t = std::move(s);
+Stack&lt;Tracker&gt; u;
+u.Push(Tracker(9));
+u = std::move(t);
+Stack&lt;Tracker&gt;&amp; alias = u;
+u = std::move(alias);
+std::cout &lt;&lt; &quot;s: &quot; &lt;&lt; s.Size() &lt;&lt; &quot;/&quot; &lt;&lt; s.Capacity() &lt;&lt; &quot;, t: &quot; &lt;&lt; t.Size() &lt;&lt; &quot;/&quot; &lt;&lt; t.Capacity() &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;u: &quot; &lt;&lt; u.Size() &lt;&lt; &quot;/&quot; &lt;&lt; u.Capacity() &lt;&lt; &quot;, top &quot; &lt;&lt; u.Top().Id() &lt;&lt; &quot;\n&quot;;
+std::cout &lt;&lt; &quot;copies: &quot; &lt;&lt; Tracker::copies &lt;&lt; &quot;, moves: &quot; &lt;&lt; Tracker::moves &lt;&lt; &quot;\n&quot;;</pre></div></div><div><div class="io-block io-output"><div class="io-label">Output</div><pre>s: 0/0, t: 0/0
+u: 3/4, top 3
+copies: 0, moves: 7</pre></div></div></div><div class="why"><p>Pushing three temporaries stores three items by move (3 moves) and relocates 1 + 2 items while growing (3 more). Pushing <code>9</code> into <code>u</code> stores one more (1 move), making 7. Moving whole stacks around, including the self-move through <code>alias</code>, never touches an item, so the count stays at 7. The array that held <code>9</code> is freed when <code>u</code> is assigned from <code>t</code>.</p></div></div>
+  <h4>Constraints</h4><div class="prose"><ul>
+<li><code>0 &lt;= Size() &lt;= 1,000</code>.</li>
+<li><code>Top()</code> is never called on an empty stack.</li>
+<li><code>Push</code> is never called with a reference to an item that is already inside the same stack.</li>
+<li>Items must be relocated by move assignment, never by copying. The tests count the operations.</li>
+<li>Every array must be freed exactly once; the tests run with a memory checker.</li>
+<li>Both move operations must be <code>noexcept</code>; this is checked at compile time.</li>
+</ul></div>
+  <div class="vs" data-vs="78-4"><button class="primary" type="button" data-vs-open>Open in VS Code</button><button type="button" data-vs-check>Check my file</button><p class="muted" data-vs-note></p><div data-vs-result></div></div>
+  <details><summary>Hint</summary><div class="prose"><p>The two <code>Push</code> overloads share everything except the line that stores the item, so write a private helper that makes room (allocate the bigger array, move the old items across, free the old array) and call it first in both. In the move operations, take all three members and then reset all three members of the source.</p></div></details>
+  <details><summary>Solution</summary><div class="prose"><div class="code"><div class="code-bar"><span class="code-lang">C++</span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+
+<span class="k">template</span><span class="w"> </span><span class="o">&lt;</span><span class="k">typename</span><span class="w"> </span><span class="nc">T</span><span class="o">&gt;</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">Stack</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">Stack</span><span class="p">()</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">default</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Stack</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Stack</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+<span class="w">  </span><span class="n">Stack</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">Stack</span><span class="o">&amp;</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">delete</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">Stack</span><span class="p">(</span><span class="n">Stack</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span>
+<span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">items_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">items_</span><span class="p">),</span><span class="w"> </span><span class="n">size_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">),</span><span class="w"> </span><span class="n">capacity_</span><span class="p">(</span><span class="n">other</span><span class="p">.</span><span class="n">capacity_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">items_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">capacity_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">Stack</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">=</span><span class="p">(</span><span class="n">Stack</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">this</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="o">&amp;</span><span class="n">other</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">items_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">items_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">items_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">capacity_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">other</span><span class="p">.</span><span class="n">capacity_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">items_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="n">other</span><span class="p">.</span><span class="n">capacity_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="o">*</span><span class="k">this</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="o">~</span><span class="n">Stack</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">items_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Push</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">T</span><span class="o">&amp;</span><span class="w"> </span><span class="n">item</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">MakeRoom</span><span class="p">();</span>
+<span class="w">    </span><span class="n">items_</span><span class="p">[</span><span class="n">size_</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">item</span><span class="p">;</span>
+<span class="w">    </span><span class="o">++</span><span class="n">size_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">Push</span><span class="p">(</span><span class="n">T</span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">item</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">MakeRoom</span><span class="p">();</span>
+<span class="w">    </span><span class="n">items_</span><span class="p">[</span><span class="n">size_</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">item</span><span class="p">);</span>
+<span class="w">    </span><span class="o">++</span><span class="n">size_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">T</span><span class="o">&amp;</span><span class="w"> </span><span class="n">Top</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">items_</span><span class="p">[</span><span class="n">size_</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">];</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Size</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">Capacity</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">capacity_</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">MakeRoom</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">size_</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">capacity_</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">return</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">bigger_capacity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">capacity_</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">capacity_</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span>
+<span class="w">    </span><span class="n">T</span><span class="o">*</span><span class="w"> </span><span class="n">bigger</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">T</span><span class="p">[</span><span class="n">bigger_capacity</span><span class="p">];</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">size_</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">bigger</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">items_</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">delete</span><span class="p">[]</span><span class="w"> </span><span class="n">items_</span><span class="p">;</span>
+<span class="w">    </span><span class="n">items_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">bigger</span><span class="p">;</span>
+<span class="w">    </span><span class="n">capacity_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">bigger_capacity</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="n">T</span><span class="o">*</span><span class="w"> </span><span class="n">items_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">size_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int</span><span class="w"> </span><span class="n">capacity_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span></code></pre></div>
+<p><code>MakeRoom</code> is the only place that grows the array, and it relocates with <code>std::move(items_[i])</code> so that each old item costs one move assignment instead of one copy. The two <code>Push</code> overloads differ only in what they do with the new item: <code>item</code> is a named parameter even in the <code>T&amp;&amp;</code> overload, so it needs its own <code>std::move</code> to select the move assignment. The move constructor and move assignment never look at an item; they pass the three members across and reset the source, which is why a whole stack changes hands in constant time. The self-move check keeps <code>delete[] items_</code> from freeing the array the object is about to keep.</p></div></details>
+</article>
+    </section>
+    <nav class="pager" aria-label="Previous and next lesson"><a class="prev" href="77-lambdas-and-standard-algorithms.html"><span>Previous</span><strong>Lambdas and standard algorithms</strong></a><a class="next" href="79-smart-pointers.html"><span>Next lesson</span><strong>Smart pointers</strong></a></nav>
+  </main>
+</div>
+<script src="../assets/manifest.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/editor.js"></script>
+<script src="../assets/code.js"></script>
+<script src="../assets/bank/78.js"></script>
+<script src="../assets/lesson.js"></script>
+</body>
+</html>

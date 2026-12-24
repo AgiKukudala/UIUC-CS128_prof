@@ -1,0 +1,659 @@
+[[mcq]]
+id = "address-of-call"
+after = "Lvalues and rvalues"
+ask = '''Under the course's compile flags, which line is rejected?'''
+code = '''
+int Twice(int n) { return 2 * n; }
+
+int main() {
+  int count = 3;
+  int row[4] = {1, 2, 3, 4};
+  int* p = &count;
+  int* q = &row[count];
+  int* r = &Twice(count);
+  int* s = &*p;
+}
+'''
+verify = "error"
+error_line = 8
+right = ['''`int* r = &Twice(count);`''', '''`Twice(count)` returns its result by value, which is a temporary. A temporary has no stable location, so the compiler will not give you its address.''']
+wrong = [
+  ['''`int* p = &count;`''', '''`count` is a named variable, so it is an lvalue. It lives in one place for as long as it is in scope, and `&` can report where.'''],
+  ['''`int* q = &row[count];`''', '''Indexing names an element that stays in the array. It is an lvalue, not a temporary copy of the value, so it has an address.'''],
+  ['''`int* s = &*p;`''', '''`*p` is the object `p` points to, not a copy of its value. That object has an address, and `&*p` gives back the same address as `p`.'''],
+]
+
+[[mcq]]
+id = "which-overload"
+after = "`std::move` is a cast"
+ask = '''What does this print?'''
+code = '''
+void Show(const std::string&) { std::cout << "A"; }
+void Show(std::string&&) { std::cout << "B"; }
+
+void Pass(std::string&& s) { Show(s); }
+
+int main() {
+  std::string name = "lin";
+  Show(name);
+  Show(name + "x");
+  Pass(std::string("q"));
+  Show(std::move(name));
+}
+'''
+verify = "output"
+right = ['''`ABAB`''', '''`name` is a variable (A) and `name + "x"` is a temporary (B). Inside `Pass`, `s` has a name, so it is an lvalue (A). `std::move(name)` casts to an rvalue (B).''']
+wrong = [
+  ['''`ABBB`''', '''This treats `s` as an rvalue because its type is `std::string&&`. A named parameter is an lvalue inside the function, whatever its type, so `Show(s)` takes the `const&` overload.'''],
+  ['''`AAAB`''', '''`name + "x"` is not a variable. `operator+` returns a new `std::string` by value, which is a temporary, so the `&&` overload wins.'''],
+  ['''`ABAA`''', '''`std::move(name)` is what makes the last call prefer `&&`. The cast turns the lvalue into an rvalue, even though nothing has been moved yet.'''],
+]
+
+[[mcq]]
+id = "by-value-parameter"
+after = "`std::move` is a cast"
+ask = '''What does this print?'''
+code = '''
+class Probe {
+ public:
+  Probe() = default;
+  Probe(const Probe&) { std::cout << "copy "; }
+  Probe(Probe&&) noexcept { std::cout << "move "; }
+};
+
+void Take(Probe) {}
+
+int main() {
+  Probe a;
+  Take(a);
+  Take(std::move(a));
+}
+'''
+verify = "output"
+right = ['''`copy move`''', '''`Take(a)` builds its parameter from an lvalue, so it copies. `std::move(a)` is an rvalue, so the parameter for the second call is built by the move constructor.''']
+wrong = [
+  ['''`copy copy`''', '''A by-value parameter is not always a copy. Built from an rvalue, it is move-constructed.'''],
+  ['''`move move`''', '''The compiler does not move from a variable just because you never use it again. An lvalue argument is copied unless you write `std::move`.'''],
+  ['''`copy`''', '''`std::move` itself prints nothing, but the second call still has to build its parameter, and from an rvalue that runs the move constructor.'''],
+]
+
+[[type]]
+id = "name-the-cast"
+after = "`std::move` is a cast"
+ask = '''Complete the declaration so that `b` is built with the move constructor. Use the standard function from `<utility>`.'''
+code = '''
+class Probe {
+ public:
+  Probe() = default;
+  Probe(const Probe&) { std::cout << "copy"; }
+  Probe(Probe&&) noexcept { std::cout << "move"; }
+};
+
+int main() {
+  Probe a;
+  Probe b = ____(a);
+}
+'''
+verify = "fill"
+prints = "move"
+answers = ["std::move"]
+why = '''`std::move(a)` casts the lvalue `a` to an rvalue. The cast moves nothing; it makes the constructor call pick `Probe(Probe&&)` instead of the copy constructor.'''
+
+[[mcq]]
+id = "double-free"
+after = "The move constructor"
+ask = '''This program is run with a memory checker. What does the checker find?'''
+code = '''
+class Crate {
+ public:
+  explicit Crate(int n) : data_(new int[n]()) {}
+  Crate(Crate&& other) noexcept : data_(other.data_) {}
+  ~Crate() { delete[] data_; }
+
+ private:
+  int* data_;
+};
+
+int main() {
+  Crate a(4);
+  Crate b = std::move(a);
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "double-free"
+right = ['''Both objects delete the same array when destroyed''', '''The move constructor copies the pointer but never clears `other.data_`. Each destructor then calls `delete[]` on the one array, and the second call is a double free.''']
+wrong = [
+  ['''The array leaks because `a` is never destroyed''', '''A moved-from object is still an object, and its destructor runs at the end of the scope. The trouble is that it frees an array another object also frees.'''],
+  ['''`b` holds its own copy, so both deletes are fine''', '''Only the pointer was copied, not the ints it points to. Both objects point at one array, so the two `delete[]` calls hit the same memory.'''],
+  ['''It does not compile without a copy constructor''', '''Moving needs only a move constructor, and `Crate b = std::move(a);` picks it. This program never makes a copy.'''],
+]
+
+[[type]]
+id = "move-parameter"
+after = "The move constructor"
+ask = '''Fill in the type of the parameter so that this is a move constructor.'''
+code = '''
+class Box {
+ public:
+  explicit Box(int n) : data_(new int[n]()) {}
+  Box(____ other) noexcept : data_(other.data_) {
+    other.data_ = nullptr;
+    std::cout << "moved";
+  }
+  ~Box() { delete[] data_; }
+
+ private:
+  int* data_;
+};
+
+int main() {
+  Box a(2);
+  Box b = std::move(a);
+}
+'''
+verify = "fill"
+prints = "moved"
+answers = ["Box&&"]
+why = '''A move constructor takes an rvalue reference to its own class, `Box&&`. It must not be `const`, because the constructor has to change the source by setting its pointer to `nullptr`.'''
+
+[[mcq]]
+id = "move-assign-leak"
+after = "The move assignment operator"
+ask = '''This program is run with a leak checker. What does it report?'''
+code = '''
+class Pool {
+ public:
+  explicit Pool(int n) : data_(new int[n]()) {}
+  Pool& operator=(Pool&& other) noexcept {
+    data_ = other.data_;
+    other.data_ = nullptr;
+    return *this;
+  }
+  ~Pool() { delete[] data_; }
+
+ private:
+  int* data_;
+};
+
+int main() {
+  Pool a(4);
+  Pool b(8);
+  b = std::move(a);
+}
+'''
+verify = "leak"
+right = ['''The array `b` owned before is never freed''', '''The assignment overwrites `data_` without calling `delete[]`, so the only pointer to the 8-int array is lost and nothing can free it.''']
+wrong = [
+  ['''The array `a` owned is freed twice''', '''The assignment sets `other.data_` to `nullptr`, so `a`'s destructor frees nothing. Only `b` ends up owning the array that `a` had.'''],
+  ['''`b` needs a new array allocated for it first''', '''A move assignment takes over the source's array and allocates nothing. The step it is missing is releasing the array it owns now.'''],
+  ['''Nothing: the destructors free every array''', '''Each destructor frees only the array its own object points to at that moment. Nothing points to `b`'s old array, so no destructor reaches it.'''],
+]
+
+[[mcq]]
+id = "moved-from-string"
+after = "The moved-from state"
+ask = '''After `std::string b = std::move(a);`, which statement about `a` does the standard guarantee?'''
+code = '''
+std::string a = "hello";
+std::string b = std::move(a);
+'''
+verify = "compiles"
+right = ['''It is valid, so assigning it a new value is safe''', '''A moved-from library object is valid but unspecified. It can be destroyed and assigned to, and that is all the standard promises.''']
+wrong = [
+  ['''It is the empty string, because moving clears it''', '''A moved-from `std::string` is often empty in practice, but nothing requires it. Code that depends on it can break with another library.'''],
+  ['''It still holds hello, because std::move only casts''', '''The cast alone changes nothing, but `b` was then built by the move constructor, which is allowed to take the characters. What `a` holds afterwards is unspecified.'''],
+  ['''It is destroyed, so any use of it is undefined''', '''`a` is an ordinary object until its scope ends, and its destructor runs then. Until that point, operations without preconditions are fine.'''],
+]
+
+[[mcq]]
+id = "nothrow-trio"
+after = "`noexcept` and `std::vector`"
+ask = '''What does this print?'''
+code = '''
+struct A {
+  A(A&&) noexcept(false) {}
+};
+
+struct B {
+  B(B&&) = default;
+  std::vector<int> v;
+};
+
+struct C {
+  std::string s;
+  int n;
+};
+
+int main() {
+  std::cout << std::is_nothrow_move_constructible_v<A>
+            << std::is_nothrow_move_constructible_v<B>
+            << std::is_nothrow_move_constructible_v<C>;
+}
+'''
+verify = "output"
+right = ['''`011`''', '''`A` says outright that its move may throw. The moves of `B` and `C` are `noexcept` because they only move members (`std::vector`, `std::string`, `int`) whose own moves cannot throw.''']
+wrong = [
+  ['''`111`''', '''`noexcept(false)` states that the move may throw, and the trait reports exactly that. `A` is the one that gives 0.'''],
+  ['''`001`''', '''A move written as `= default` is `noexcept` too, as long as every member's move is. The `std::vector` member qualifies.'''],
+  ['''`010`''', '''The compiler-generated move of `C` is `noexcept` for the same reason. `std::string` and `int` both move without throwing.'''],
+]
+
+[[code]]
+id = "silent-copy"
+after = "`noexcept` and `std::vector`"
+title = "The silent copy"
+kind = "function"
+prompt = '''
+Growing a `std::vector<Part>` copies every old `Part`, even though `Part` has a working move constructor. Change `Part` so that growing the vector **moves** its elements instead.
+
+The tests fill a vector to capacity, add one more element, and print how many copies were made while it grew.
+'''
+given = '''
+int g_copies = 0;
+'''
+starter = '''
+class Part {
+ public:
+  explicit Part(int id) : id_(id) {}
+  Part(const Part& other) : id_(other.id_) { ++g_copies; }
+  Part(Part&& other) : id_(other.id_) { other.id_ = -1; }
+
+  int Id() const { return id_; }
+
+ private:
+  int id_;
+};
+'''
+solution = '''
+class Part {
+ public:
+  explicit Part(int id) : id_(id) {}
+  Part(const Part& other) : id_(other.id_) { ++g_copies; }
+  Part(Part&& other) noexcept : id_(other.id_) { other.id_ = -1; }
+
+  int Id() const { return id_; }
+
+ private:
+  int id_;
+};
+'''
+hint = '''The vector asks whether the move constructor is allowed to throw. Look at the declaration of that one function.'''
+takeaway = '''A move constructor without `noexcept` is never used for vector growth, and nothing warns you: the program just copies.'''
+[[code.tests]]
+run = '''std::vector<Part> v;
+v.reserve(4);
+while (v.size() < v.capacity()) {
+  v.emplace_back(1);
+}
+g_copies = 0;
+v.emplace_back(2);
+std::cout << g_copies;'''
+expect = "0"
+[[code.tests]]
+run = '''std::vector<Part> v;
+for (int i = 1; i <= 5; ++i) {
+  v.emplace_back(i);
+}
+for (const Part& p : v) {
+  std::cout << p.Id() << " ";
+}'''
+expect = "1 2 3 4 5"
+
+[[mcq]]
+id = "deleted-copy"
+after = "The rule of five"
+ask = '''Under the course's compile flags, which line is rejected?'''
+code = '''
+class Token {
+ public:
+  Token() = default;
+  Token(Token&&) = default;
+};
+
+int main() {
+  Token a;
+  Token b = std::move(a);
+  Token c = b;
+}
+'''
+verify = "error"
+error_line = 10
+right = ['''`Token c = b;`''', '''`b` is an lvalue, so this needs a copy constructor. Declaring `Token(Token&&)` made the implicit copy constructor deleted.''']
+wrong = [
+  ['''`Token() = default;`''', '''Declaring any constructor removes the implicit default one, so this line is what keeps `Token a;` legal. It is valid.'''],
+  ['''`Token(Token&&) = default;`''', '''Asking for the move constructor with `= default` is allowed. It moves each member, and `Token` has none.'''],
+  ['''`Token b = std::move(a);`''', '''`std::move(a)` is an rvalue, which is exactly what the declared move constructor accepts. Only the copy on the next line fails.'''],
+]
+
+[[mcq]]
+id = "guaranteed-elision"
+after = "Returning by value"
+ask = '''Under C++17 and later, what happens when this is compiled?'''
+code = '''
+class Fixed {
+ public:
+  Fixed() = default;
+  Fixed(const Fixed&) = delete;
+  Fixed(Fixed&&) = delete;
+};
+
+Fixed Make() { return Fixed(); }
+
+int main() {
+  Fixed f = Make();
+}
+'''
+verify = "compiles"
+right = ['''It compiles, since `f` is built in place by `Make`''', '''Returning a temporary constructs it directly in its final location, so no copy or move constructor is ever needed. The language guarantees this.''']
+wrong = [
+  ['''It fails, since returning needs a move constructor''', '''That was true before C++17, when elision was optional and the constructor still had to exist. Now a returned temporary involves neither.'''],
+  ['''It compiles only when optimizations are turned on''', '''Elision of a returned temporary is part of the language, not an optimization. It happens at every optimization level, and nothing in the build changes the answer.'''],
+  ['''It fails, since `Make` should return `Fixed&&`''', '''Returning an rvalue reference to a local would dangle, because the object is gone when `Make` returns. Returning by value is the right way.'''],
+]
+
+[[mcq]]
+id = "cheap-correct-class"
+after = "The rule of zero"
+ask = '''Which class is both correct and cheap to move exactly as described?'''
+right = ['''A class with a `std::vector<int>` member and no special functions''', '''Nothing is declared, so the compiler generates a move that moves the vector. The vector hands over its buffer, and the generated copy is a correct deep copy too.''']
+wrong = [
+  ['''A class with an `int*` member and a `delete[]` destructor''', '''The generated move copies the pointer, so two objects free one array. A destructor alone leaves a class unsafe to copy or move.'''],
+  ['''A class with an `int*` member and a written rule of three''', '''It is correct, but declaring those functions switched off the generated moves. Every `std::move` falls back to a deep copy of the whole array.'''],
+  ['''A class with a `std::vector<int>` member and a written destructor''', '''The destructor stops the compiler from generating moves, so moving this class copies the whole vector. It is correct but not cheap.'''],
+]
+
+[[code]]
+id = "drop-destructor"
+after = "The rule of zero"
+title = "Let the vector own it"
+kind = "function"
+prompt = '''
+`Album` keeps its track lengths in a raw array and has only a destructor, so copying an `Album` frees one array twice, and an album holds at most 8 tracks.
+
+Rewrite the class so that it stores the lengths in a `std::vector<int>` and declares **no** destructor, copy operations, or move operations. `Add`, `Count`, `Total`, and `Data` keep their meaning, but there is no limit of 8 tracks any more.
+'''
+starter = '''
+class Album {
+ public:
+  Album() : lengths_(new int[8]), count_(0) {}
+  ~Album() { delete[] lengths_; }
+
+  void Add(int seconds) {
+    lengths_[count_] = seconds;
+    ++count_;
+  }
+  int Count() const { return count_; }
+  int Total() const {
+    int sum = 0;
+    for (int i = 0; i < count_; ++i) {
+      sum += lengths_[i];
+    }
+    return sum;
+  }
+  const int* Data() const { return lengths_; }
+
+ private:
+  int* lengths_;
+  int count_;
+};
+'''
+solution = '''
+class Album {
+ public:
+  void Add(int seconds) { lengths_.push_back(seconds); }
+  int Count() const { return static_cast<int>(lengths_.size()); }
+  int Total() const {
+    int sum = 0;
+    for (int length : lengths_) {
+      sum += length;
+    }
+    return sum;
+  }
+  const int* Data() const { return lengths_.data(); }
+
+ private:
+  std::vector<int> lengths_;
+};
+'''
+hint = '''Replace the pointer and the count with one `std::vector<int>`. Then the constructor, the destructor, and the count variable all disappear.'''
+takeaway = '''A member that owns its memory makes copying and moving correct automatically, so the class needs none of the five special functions.'''
+[[code.tests]]
+run = '''Album a;
+a.Add(30);
+a.Add(45);
+Album b = a;
+b.Add(60);
+std::cout << a.Count() << " " << b.Count() << " " << b.Total();'''
+expect = "2 3 135"
+[[code.tests]]
+run = '''Album a;
+a.Add(10);
+const int* before = a.Data();
+Album b = std::move(a);
+std::cout << (b.Data() == before) << " " << b.Count();'''
+expect = "1 1"
+[[code.tests]]
+run = '''Album a;
+for (int i = 1; i <= 10; ++i) {
+  a.Add(i);
+}
+std::cout << a.Count() << " " << a.Total();'''
+expect = "10 55"
+
+[[code]]
+id = "fix-move-assign"
+after = "The move assignment operator"
+title = "Fix the move assignment"
+kind = "function"
+prompt = '''
+`Slab`'s move assignment has three bugs: it leaks the array the object owned before, it leaves the source pointing at the array it just gave away, and it cannot survive being assigned from itself.
+
+Fix `operator=(Slab&&)` so that it releases the old array, takes the source's array and size, leaves the source with size 0 and no array, and does nothing when the object is assigned from itself.
+'''
+starter = '''
+class Slab {
+ public:
+  explicit Slab(int n) : data_(new int[n]()), size_(n) {}
+  Slab(const Slab&) = delete;
+  Slab& operator=(const Slab&) = delete;
+  ~Slab() { delete[] data_; }
+
+  Slab& operator=(Slab&& other) noexcept {
+    data_ = other.data_;
+    size_ = other.size_;
+    return *this;
+  }
+
+  void Set(int i, int value) { data_[i] = value; }
+  int Get(int i) const { return data_[i]; }
+  int Size() const { return size_; }
+
+ private:
+  int* data_;
+  int size_;
+};
+'''
+solution = '''
+class Slab {
+ public:
+  explicit Slab(int n) : data_(new int[n]()), size_(n) {}
+  Slab(const Slab&) = delete;
+  Slab& operator=(const Slab&) = delete;
+  ~Slab() { delete[] data_; }
+
+  Slab& operator=(Slab&& other) noexcept {
+    if (this == &other) {
+      return *this;
+    }
+    delete[] data_;
+    data_ = other.data_;
+    size_ = other.size_;
+    other.data_ = nullptr;
+    other.size_ = 0;
+    return *this;
+  }
+
+  void Set(int i, int value) { data_[i] = value; }
+  int Get(int i) const { return data_[i]; }
+  int Size() const { return size_; }
+
+ private:
+  int* data_;
+  int size_;
+};
+'''
+hint = '''Do the self-move check first. Then free what the object owns, take the two members, and reset the two members of `other`. Run it: the sanitizer names the first bug.'''
+takeaway = '''A move assignment is guard, release, take, reset: skipping any step gives a leak, a double free, or a lost object.'''
+leaks = true
+[[code.tests]]
+run = '''Slab a(3);
+a.Set(0, 5);
+Slab b(2);
+b = std::move(a);
+std::cout << a.Size() << " " << b.Size() << " " << b.Get(0);'''
+expect = "0 3 5"
+[[code.tests]]
+run = '''Slab a(3);
+a.Set(1, 8);
+Slab& same = a;
+a = std::move(same);
+std::cout << a.Size() << " " << a.Get(1);'''
+expect = "3 8"
+[[code.tests]]
+run = '''Slab a(2);
+Slab b(4);
+b = std::move(a);
+a = std::move(b);
+std::cout << a.Size() << " " << b.Size();'''
+expect = "2 0"
+
+# ---- recall: a different angle on the same ideas, asked after the whole tutorial
+
+[[mcq]]
+id = "r-vector-checks-noexcept"
+recall = true
+ask = '''A class can be copied, and it has a working move constructor that is not marked `noexcept`. A `std::vector` of it grows and copies the old elements. Why not move them?'''
+right = ['''A move that throws midway cannot be undone''', '''Elements already moved out are left emptied, and the vector cannot put them back. A copy leaves the old buffer intact, so the vector can still give up cleanly.''']
+wrong = [
+  ['''Moves without `noexcept` always run slower''', '''The function runs at the same speed with or without the keyword. The keyword only tells library code whether it may rely on the move.'''],
+  ['''The language bans calling a move that might throw''', '''Nothing stops you calling it. It is only library code, such as the vector, that declines to rely on it when a safe alternative exists.'''],
+  ['''A move allocates memory, and allocation can fail''', '''A move that hands over a pointer allocates nothing, which is exactly why it can be marked `noexcept`. The concern is any throw partway through.'''],
+]
+
+[[mcq]]
+id = "r-which-return-fails"
+recall = true
+ask = '''A class `Pinned` can be neither copied nor moved. Under the course's compile flags, which line is rejected?'''
+code = '''
+class Pinned {
+ public:
+  Pinned() = default;
+  Pinned(const Pinned&) = delete;
+  Pinned(Pinned&&) = delete;
+};
+
+Pinned MakeA() { return Pinned(); }
+Pinned MakeB() { Pinned p; return p; }
+Pinned MakeC() { return MakeA(); }
+void UseD() { Pinned q = MakeA(); }
+'''
+verify = "error"
+error_line = 9
+right = ['''`Pinned MakeB() { Pinned p; return p; }`''', '''`p` is a named local. Compilers may build it in the caller's storage, but they are not required to, so the line needs a move constructor, and `Pinned` has none.''']
+wrong = [
+  ['''`Pinned MakeA() { return Pinned(); }`''', '''Returning a temporary is guaranteed to build the object in place since C++17. No copy or move constructor is looked up.'''],
+  ['''`Pinned MakeC() { return MakeA(); }`''', '''A function call that returns by value is a temporary too, so returning it is guaranteed elision as well.'''],
+  ['''`void UseD() { Pinned q = MakeA(); }`''', '''Initializing from a returned temporary also builds the object in place. `q` is the object `MakeA` constructs.'''],
+]
+
+[[mcq]]
+id = "r-unguarded-self-move"
+recall = true
+ask = '''This move assignment has no self-move check. What happens when it runs?'''
+code = '''
+struct Ring {
+  int* data;
+  int size;
+  explicit Ring(int n) : data(new int[n]()), size(n) {}
+  ~Ring() { delete[] data; }
+  Ring& operator=(Ring&& other) noexcept {
+    delete[] data;
+    data = other.data;
+    size = other.size;
+    other.data = nullptr;
+    other.size = 0;
+    return *this;
+  }
+};
+
+int main() {
+  Ring r(3);
+  Ring& same = r;
+  r = std::move(same);
+  std::cout << r.size;
+}
+'''
+verify = "output"
+prints = "0"
+right = ['''It prints 0, because the object empties itself''', '''The array is freed, then `data` is copied onto itself and cleared, along with `size`. Nothing crashes, but the data is gone.''']
+wrong = [
+  ['''It prints 3, because assigning to itself does nothing''', '''Only a guard makes a self-move do nothing. Without one, every step still runs, and the last two reset the object that is also the source.'''],
+  ['''It crashes, because the array is freed twice''', '''The array is freed once, by the `delete[]` in the assignment. `data` is then set to `nullptr`, so the destructor frees nothing.'''],
+  ['''It prints a garbage size read from freed memory''', '''`size` is a member of the object, not part of the freed array. It is copied onto itself and then set to 0, so the value is well defined.'''],
+]
+
+[[mcq]]
+id = "r-sink-parameter"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct Probe {
+  Probe() = default;
+  Probe(const Probe&) { std::cout << "copy "; }
+  Probe(Probe&&) noexcept { std::cout << "move "; }
+};
+
+struct Holder {
+  Probe p;
+  explicit Holder(Probe in) : p(std::move(in)) {}
+};
+
+int main() {
+  Probe a;
+  Holder h(a);
+  Holder k{Probe()};
+}
+'''
+verify = "output"
+right = ['''`copy move move`''', '''`h` copies `a` into the parameter, then moves the parameter into the member. For `k`, the temporary is built directly as the parameter, so only the move into the member remains.''']
+wrong = [
+  ['''`copy move move move`''', '''A temporary passed to a by-value parameter is built in place since C++17. There is no extra move into the parameter.'''],
+  ['''`copy copy move`''', '''The member is initialized with `std::move(in)`, and `in` was the copy already. Copying it a second time would need the cast to be missing.'''],
+  ['''`move move`''', '''`a` is a variable, so it is copied into the parameter. The compiler never turns an lvalue into an rvalue because it is unused later.'''],
+]
+
+[[mcq]]
+id = "r-move-alone"
+recall = true
+ask = '''What does this print?'''
+code = '''
+struct Probe {
+  Probe() = default;
+  Probe(const Probe&) { std::cout << "copy "; }
+  Probe(Probe&&) noexcept { std::cout << "move "; }
+};
+
+int main() {
+  Probe a;
+  std::move(a);
+  Probe&& r = std::move(a);
+  std::cout << "done";
+}
+'''
+verify = "output"
+right = ['''`done`''', '''`std::move` only casts, and neither line builds a new `Probe`: the first discards the result, and the second binds a reference to `a`. No constructor runs.''']
+wrong = [
+  ['''`move move done`''', '''This counts each `std::move` as a move. A move happens only when a move constructor or assignment runs, and none does here.'''],
+  ['''`move done`''', '''Neither statement constructs an object. A reference binds to `a` itself, and the move constructor is only called when something is built from it.'''],
+  ['''`copy done`''', '''Binding `Probe&& r` to an rvalue makes no copy. A reference names the existing object and does not create one.'''],
+]

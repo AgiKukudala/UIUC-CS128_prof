@@ -50,6 +50,7 @@ Week 12: Introduction to BSTs [72], Building a BST [73], BST find and traversals
 Week 13: Introduction to graphs [67], Graph representations [68], Abstraction of traversal [69], Introduction to graph algorithms [70], More advanced graph algorithms [71]
 Week 14: Inheritance [62], The derived object [63], Inclusion polymorphism [64], Inclusion polymorphism cont. [65], Introduction to iterators [66]
 Week 15: Building a forward iterator [58], Completing the iterator contract [59], Forward iterators for trees [60], Bidirectional iterators [61]
+Proficiency exam extras (after the course): Lambdas and standard algorithms [77], Move semantics and the rule of five [78], Smart pointers [79], Design patterns: strategy, factory, observer, mediator [80]
 
 When a topic is split across a lesson and its "cont." or "part 2", plan both
 before writing either, split the material the way the course does, and do not repeat the

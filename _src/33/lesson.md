@@ -223,10 +223,10 @@ Not every operator returns a `bool`. Adding fractions produces a new fraction, u
 
 ```cpp
 Fraction operator+(const Fraction& lhs, const Fraction& rhs) {
-  int numerator = lhs.GetNumerator() * rhs.GetDenominator() +
-                  rhs.GetNumerator() * lhs.GetDenominator();
-  int denominator = lhs.GetDenominator() * rhs.GetDenominator();
-  return Fraction(numerator, denominator);
+  int bottom = lhs.GetDenominator() * rhs.GetDenominator();
+  int top = lhs.GetNumerator() * rhs.GetDenominator();
+  top += rhs.GetNumerator() * lhs.GetDenominator();
+  return Fraction(top, bottom);
 }
 ```
 
@@ -264,10 +264,10 @@ bool operator<(const Fraction& lhs, const Fraction& rhs) {
 }
 
 Fraction operator+(const Fraction& lhs, const Fraction& rhs) {
-  int numerator = lhs.GetNumerator() * rhs.GetDenominator() +
-                  rhs.GetNumerator() * lhs.GetDenominator();
-  int denominator = lhs.GetDenominator() * rhs.GetDenominator();
-  return Fraction(numerator, denominator);
+  int bottom = lhs.GetDenominator() * rhs.GetDenominator();
+  int top = lhs.GetNumerator() * rhs.GetDenominator();
+  top += rhs.GetNumerator() * lhs.GetDenominator();
+  return Fraction(top, bottom);
 }
 
 void Print(const Fraction& f) {

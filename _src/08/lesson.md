@@ -29,15 +29,15 @@ Overloaded functions share a name and differ in their **parameter lists**. Two p
 #include <iostream>
 
 void Print(int i) {
-  std::cout << "(" << i << ", int)\n";
+  std::cout << i << " is an int\n";
 }
 
 void Print(double d) {
-  std::cout << "(" << d << ", double)\n";
+  std::cout << d << " is a double\n";
 }
 
 void Print(int a, int b) {
-  std::cout << "(" << a << ", " << b << ", two ints)\n";
+  std::cout << a << " and " << b << " are two ints\n";
 }
 
 int main() {
@@ -49,9 +49,9 @@ int main() {
 ```
 
 ```output
-(42, int)
-(2.5, double)
-(1, 2, two ints)
+42 is an int
+2.5 is a double
+1 and 2 are two ints
 ```
 
 Each call finds the version whose parameters match its arguments. Each overload is a separate function with its own body.
@@ -98,11 +98,11 @@ The winner is the function that is at least as good as every other candidate on 
 #include <iostream>
 
 void Print(int i) {
-  std::cout << "(" << i << ", int)\n";
+  std::cout << i << " is an int\n";
 }
 
 void Print(double d) {
-  std::cout << "(" << d << ", double)\n";
+  std::cout << d << " is a double\n";
 }
 
 int main() {
@@ -119,14 +119,14 @@ int main() {
 ```
 
 ```output
-(42, int)
-(2.5, double)
-(65, int)
-(1, int)
-(1.5, double)
-(2, int)
-(2.5, double)
-(5, double)
+42 is an int
+2.5 is a double
+65 is an int
+1 is an int
+1.5 is a double
+2 is an int
+2.5 is a double
+5 is a double
 ```
 
 Walk through them:
