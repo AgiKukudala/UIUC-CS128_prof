@@ -142,8 +142,9 @@ def verify_item(kind, q):
         if not r["compiled"]:
             return [f"code does not compile: {r['log'][:500]}"]
         err = r["run"]["err"]
-        if "AddressSanitizer" not in err and "runtime error" not in err:
-            return ["verify = \"sanitizer\" but no memory or undefined-behaviour error was reported"]
+        if not re.search(r"AddressSanitizer|runtime error|Assertion '.*' failed", err):
+            return ["verify = \"sanitizer\" but no memory or undefined-behaviour error was reported: "
+                    f"exit {r['run']['code']} {r['run']['signal']}, output {r['run']['out'][:100]!r}, errors {err[:400]!r}"]
         if q.get("sanitizer_has") and q["sanitizer_has"] not in err:
             return [f"sanitizer report does not contain {q['sanitizer_has']!r}: {err[:400]}"]
         return []

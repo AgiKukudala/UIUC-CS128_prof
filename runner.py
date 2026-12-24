@@ -153,7 +153,9 @@ def run_env(workdir):
     if WINDOWS:
         folders = [os.path.dirname(CXX)] if CXX else []
         if GIT:
-            folders += [str(GIT / "mingw64" / "bin"), str(GIT / "usr" / "bin")]
+            folders += [str(GIT / "mingw64" / "bin"), str(GIT / "usr" / "bin"), str(GIT / "cmd")]
+        if shutil.which("git"):
+            folders.append(os.path.dirname(shutil.which("git")))
         root = os.environ.get("SystemRoot", r"C:\Windows")
         env.update(PATH=os.pathsep.join([*folders, os.path.join(root, "System32")]),
                    SystemRoot=root, TEMP=workdir, TMP=workdir, USERPROFILE=workdir)
@@ -318,6 +320,8 @@ def explain(run):
     if m:
         return "Undefined behaviour: " + m.group(2).strip() + "." + (
             f" Look at line {m.group(1)} of your code." if m.group(1) else "")
+    if re.search(r"Assertion '__n < (?:this->)?size\(\)' failed", err):      # Linux's standard library
+        return "The program used an index that is out of range."
     if run["timeout"]:
         return f"Stopped after {RUN_TIMEOUT} seconds. Look for a loop that never ends, or a read that waits for input."
     if "terminating" in err and "exception" in err:
