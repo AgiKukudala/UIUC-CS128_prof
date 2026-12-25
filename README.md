@@ -59,6 +59,12 @@ python3 server.py --open
 
 You can also double-click **Start CS128 Site.command**. Keep its window open while you study.
 
+**To skip that step**, let your Mac keep the site running. It starts when you log in, and the site is always at http://127.0.0.1:8128/:
+
+```bash
+python3 server.py --autostart on     # to undo: --autostart off
+```
+
 **On Windows, with the compiler:** you need [Python](https://www.python.org/downloads/), [Git](https://git-scm.com/download/win) (its bash runs the shell exercises) and clang. If you don't have clang, run `winget install MartinStorsjo.LLVM-MinGW.UCRT` and open a new terminal.
 
 ```powershell

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""CS 128 study site 2: serves the pages, runs the compiler, and saves your progress.
+"""CS 128 study site: serves the pages, runs the compiler, and saves your progress.
 
     python3 server.py            start, and print the address
     python3 server.py --open     start, and open the site in your browser
+    python3 server.py --autostart on     let macOS keep it running, from login on (or: off)
 
 It uses the compiler and flags from your VS Code build task (see runner.py).
 
@@ -20,6 +21,7 @@ import argparse
 import json
 import mimetypes
 import os
+import plistlib
 import re
 import secrets
 import shlex
@@ -27,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import traceback
 import urllib.request
 import webbrowser
@@ -47,6 +50,9 @@ MINE = KEEP / "my-problems"
 WORKSPACE = Path(runner.FLAGS_FROM).parent.parent if runner.FLAGS_FROM.endswith("tasks.json") else HERE
 PAGE = re.compile(r"^/(?:(index|review|playground|proficiency-exam)\.html|lessons/[a-z0-9-]+\.html)$")
 ASSET = re.compile(r"^/assets/(?:[a-z0-9-]+/)?[A-Za-z0-9._-]+\.(?:js|css|woff2|txt)$")
+LABEL = "io.github.agikukudala.cs128-study-site"
+AGENT = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+LOG = Path.home() / "Library" / "Logs" / "cs128-study-site.log"
 MAX_BODY = 4 * 1024 * 1024
 MAX_CODE = 200 * 1024
 VERSION = runner.compiler_version()
@@ -286,7 +292,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(ex)})
         except Exception:
             traceback.print_exc()
-            self.reply(500, {"error": "Something went wrong in the server. Its terminal window has the details."})
+            where = f", or in ~/Library/Logs/{LOG.name}" if AGENT.exists() else ""
+            self.reply(500, {"error": f"Something went wrong in the server. The details are in its terminal window{where}."})
 
 
 class Server(ThreadingHTTPServer):
@@ -303,18 +310,84 @@ def already_running(port):
         return False
 
 
+def autostart(on):
+    """Ask macOS (launchd) to keep the server running, or to stop doing that."""
+    if sys.platform != "darwin":
+        sys.exit("Starting by itself only works on a Mac.")
+    me = f"gui/{os.getuid()}"
+
+    def launchctl(*args):
+        return subprocess.run(["launchctl", *args], capture_output=True, text=True)
+
+    launchctl("bootout", f"{me}/{LABEL}")
+    for _ in range(50):                                  # it takes a moment to stop
+        if launchctl("print", f"{me}/{LABEL}").returncode:
+            break
+        time.sleep(0.1)
+    if not on:
+        if AGENT.exists():
+            AGENT.unlink()
+        print("Off. The site now runs only when you start it.")
+        return
+    # Apple's own Python comes with the compiler and does not move when another Python is updated.
+    apple = "/usr/bin/python3"
+    works = os.path.exists(apple) and not subprocess.run([apple, "--version"], capture_output=True).returncode
+    script = str(HERE / "server.py")
+    AGENT.parent.mkdir(parents=True, exist_ok=True)
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    AGENT.write_bytes(plistlib.dumps({
+        "Label": LABEL,
+        "ProgramArguments": [apple if works else sys.executable, script, "--service"],
+        "WorkingDirectory": str(HERE),
+        "RunAtLoad": True,
+        "KeepAlive": {"PathState": {script: True}},      # give up if this folder is moved or deleted
+        "ProcessType": "Interactive",                    # compile at full speed
+        "StandardOutPath": str(LOG), "StandardErrorPath": str(LOG),
+    }))
+    by_hand = already_running(PORT)
+    r = launchctl("bootstrap", me, str(AGENT))
+    if r.returncode:
+        AGENT.unlink()
+        sys.exit(f"macOS did not accept it: {(r.stderr or r.stdout).strip()}")
+    url = f"http://127.0.0.1:{PORT}/"
+    if by_hand:
+        print(f"On. It takes over at {url} when you close the window that is running the site now.")
+        return
+    for _ in range(100):
+        if already_running(PORT):
+            print(f"On. The site is always at {url} now, also after a restart.\n"
+                  "To turn this off:  python3 server.py --autostart off")
+            return
+        time.sleep(0.2)
+    launchctl("bootout", f"{me}/{LABEL}")
+    AGENT.unlink()
+    sys.exit(f"The server did not start in the background, so this is off again. Look in {LOG}.\n"
+             "macOS may be blocking this folder: move it out of Desktop, Documents or Downloads and try again.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="CS 128 study site")
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--open", action="store_true", help="open the site in your browser")
+    ap.add_argument("--autostart", choices=["on", "off"], help="start by itself when you log in, and keep running")
+    ap.add_argument("--service", action="store_true", help=argparse.SUPPRESS)      # how macOS starts it
     a = ap.parse_args()
-    if already_running(a.port):
+    if a.autostart:
+        autostart(a.autostart == "on")
+        return
+    if already_running(a.port) and not a.service:
         print(f"The site is already running at http://127.0.0.1:{a.port}/")
         if a.open:
             webbrowser.open(f"http://127.0.0.1:{a.port}/")
         return
     server = None
-    for port in range(a.port, a.port + 20):
+    while a.service and server is None:                  # always the same address: wait until it is free
+        try:
+            port = a.port
+            server = Server(("127.0.0.1", port), Handler)
+        except OSError:
+            time.sleep(3)
+    for port in range(a.port, a.port + 20) if server is None else ():
         try:
             server = Server(("127.0.0.1", port), Handler)
             break
@@ -326,13 +399,17 @@ def main():
         hosts.add(f"{name}:{port}")
         origins.add(f"http://{name}:{port}")
     url = f"http://127.0.0.1:{port}/"
-    print(f"CS 128 study site 2:  {url}")
+    print(f"CS 128 study site:  {url}")
     print(f"Compiler:  {VERSION}\nFlags:     {' '.join(runner.FLAGS)}   (from {runner.FLAGS_FROM})")
     if not runner.CXX:
         print(runner.INSTALL)
     elif not runner.MEMORY_CHECKS:
         print("This compiler cannot check for memory errors, so some mistakes will not be reported.")
-    print("Keep this window open while you study. Close it, or press Control-C, to stop.", flush=True)
+    if not a.service:
+        print("Keep this window open while you study. Close it, or press Control-C, to stop.")
+        if sys.platform == "darwin" and not AGENT.exists():
+            print("To have the site start by itself instead:  python3 server.py --autostart on")
+    sys.stdout.flush()
     if a.open:
         webbrowser.open(url)
     try:

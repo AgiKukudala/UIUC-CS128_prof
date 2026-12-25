@@ -130,7 +130,7 @@ def head(title, base, desc="", path="", index=True):
 <meta name="cs128-token" content="__CS128_TOKEN__">
 <title>{esc(title)}</title>
 {extra}
-<script>try{{var t=localStorage.getItem('cs128v2:theme');if(t)document.documentElement.dataset.theme=t}}catch(e){{}}</script>
+<script>try{{var r=document.documentElement,g=function(k){{return localStorage.getItem('cs128v2:'+k)}},t=g('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');r.dataset.theme=t;r.dataset.look=g(t)||''}}catch(e){{}}</script>
 <link rel="stylesheet" href="{base}assets/site.css">
 </head>
 """
@@ -150,6 +150,7 @@ def topbar(base, here):
   </nav>
   <div class="tools">
     <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="colors" type="button" data-colors aria-label="Choose the site's colors" title="Colors" hidden><i aria-hidden="true"></i></button>
     <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
   </div>
 </header>

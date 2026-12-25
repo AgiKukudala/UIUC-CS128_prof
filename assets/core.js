@@ -49,13 +49,44 @@
     node.scrollIntoView({behavior: calm ? "auto" : "smooth", block: block || "start"});
   };
 
-  // ---- theme ---------------------------------------------------------------
-  var toggle = document.querySelector("[data-theme-toggle]");
+  // ---- light and dark --------------------------------------------------------
+  // Each mode has three variants, whose colors are in site.css. The first is the default. The
+  // script in each page's head applies the saved choice before anything is drawn.
+  var LOOKS = {light: ["paper", "white", "sepia"], dark: ["slate", "navy", "black"]};
+  var system = matchMedia("(prefers-color-scheme: dark)"), picks = {}, chosen = {};
+  function saved(k) { try { return localStorage.getItem("cs128v2:" + k); } catch (e) { return null; } }
+  function save(k, v) { chosen[k] = v; try { localStorage.setItem("cs128v2:" + k, v); } catch (e) { /* not saved */ } }
+  function paintLook() {
+    var mode = saved("theme") || chosen.theme || (system.matches ? "dark" : "light"), look = saved(mode) || chosen[mode];
+    root.dataset.theme = mode;
+    root.dataset.look = LOOKS[mode].indexOf(look) === -1 ? LOOKS[mode][0] : look;
+    if (picks[root.dataset.look]) picks[root.dataset.look].checked = true;
+  }
+  var toggle = document.querySelector("[data-theme-toggle]"), colors = document.querySelector("[data-colors]");
   if (toggle) toggle.addEventListener("click", function () {
-    var now = root.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-    root.dataset.theme = now === "dark" ? "light" : "dark";
-    try { localStorage.setItem("cs128v2:theme", root.dataset.theme); } catch (e) { /* not saved */ }
+    save("theme", root.dataset.theme === "dark" ? "light" : "dark");
+    paintLook();
   });
+  if (colors && "popover" in root) {
+    document.body.appendChild(S.el("div", {"class": "palette", id: "palette", popover: "auto"}, Object.keys(LOOKS).map(function (mode) {
+      return S.el("fieldset", {}, S.el("legend", {text: mode === "light" ? "Light" : "Dark"}), LOOKS[mode].map(function (look) {
+        picks[look] = S.el("input", {type: "radio", name: "look", value: look, on: {change: function () {
+          save("theme", mode);
+          save(mode, look);
+          paintLook();
+        }}});
+        return S.el("label", {}, picks[look], S.el("span", {"class": "swatch", "data-look": look, "aria-hidden": "true", text: "Aa"}),
+          look.charAt(0).toUpperCase() + look.slice(1));
+      }));
+    })));
+    colors.setAttribute("popovertarget", "palette");
+    colors.hidden = false;
+  }
+  paintLook();
+  // The system can change, and another tab or a page reached with Back may show the old choice.
+  system.addEventListener("change", paintLook);
+  addEventListener("storage", paintLook);
+  addEventListener("pageshow", function (e) { if (e.persisted) paintLook(); });
 
   // ---- progress ------------------------------------------------------------
   // q: questions {r: right, w: wrong, last, box, due, t}   c: exercises {done, tries, code, t}
@@ -169,16 +200,27 @@
   S.api = function (path, body, keepalive) {
     if (S.web) return web().then(function () { return S.webApi(path, body); });
     if (!S.live) return Promise.reject(new Error("Start the site with “Start CS128 Site” to run code."));
-    return fetch(path, {
-      method: body ? "POST" : "GET", keepalive: !!keepalive && JSON.stringify(body).length < 60000,
-      headers: {"Content-Type": "application/json", "X-CS128-Token": token},
-      body: body ? JSON.stringify(body) : undefined,
+    function send() {
+      return fetch(path, {
+        method: body ? "POST" : "GET", keepalive: !!keepalive && JSON.stringify(body).length < 60000,
+        headers: {"Content-Type": "application/json", "X-CS128-Token": token},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    }
+    return send().catch(function () {                      // not running: wait a little for it to come back
+      var returned = back();
+      if (keepalive) throw new Error(DOWN);                // a save waits in "dirty" instead
+      return Promise.race([returned, new Promise(function (ok, no) {
+        setTimeout(function () { no(new Error(DOWN)); }, 12000);
+      })]).then(send).catch(function () { throw new Error(DOWN); });
+    }).then(function (r) {
+      return r.status === 403 ? renew().then(send) : r;    // it was restarted
     }).then(function (r) {
       return r.json().then(function (d) {
         if (!r.ok) throw new Error(d.error || "The server could not do that.");
         return d;
       });
-    }, function () { throw new Error("The site's server is not running. Double-click “Start CS128 Site”, then reload."); });
+    });
   };
   var loading = null;
   function web() {                                         // the online compiler, loaded when first needed
@@ -191,6 +233,30 @@
     return loading;
   }
   S.webProblem = function (key) { return web().then(function () { return S.webProblem(key); }); };
+  var DOWN = "The site's server is not running. Double-click “Start CS128 Site”, and this page will reconnect by itself.";
+  // A restarted server has a new token. This page's own HTML carries it.
+  function renew() {
+    return fetch(location.pathname, {cache: "no-store"}).then(function (r) { return r.text(); }).then(function (t) {
+      var m = /name="cs128-token" content="([^"]+)"/.exec(t);
+      if (m) token = m[1];
+    });
+  }
+  var returning = null;
+  function back() {                                        // resolves when the server answers again
+    if (!returning) {
+      compiler(false, "Reconnecting…", DOWN);
+      returning = new Promise(function (ok) {
+        (function knock() {
+          fetch("/api/ping").then(function (r) { if (!r.ok) throw r; return renew(); }).then(function () {
+            returning = null;
+            ok();
+            connect();
+          }, function () { setTimeout(knock, document.hidden ? 5000 : 1000); });
+        })();
+      });
+    }
+    return returning;
+  }
   var chip = document.querySelector("[data-compiler]");
   function compiler(on, text, title) {
     if (!chip) return;
@@ -199,8 +265,8 @@
     chip.title = title;
   }
   var off = document.querySelector("[data-offline]");
-  if (S.live) {
-    S.ready = S.api("/api/state").then(function (d) {
+  function connect() {
+    return S.api("/api/state").then(function (d) {
       var v = /version ([\d.]+)/.exec(d.compiler);
       S.flags = d.flags;
       S.compiler = d.compiler;
@@ -220,6 +286,9 @@
         changed();
       }
     }).catch(function (e) { compiler(false, "Compiler off", e.message); });
+  }
+  if (S.live) {
+    S.ready = connect();
   } else {
     S.ready = Promise.resolve();
     if (S.web) compiler(true, "clang++ online", "Your code is compiled by Compiler Explorer (godbolt.org) when you press Run");
