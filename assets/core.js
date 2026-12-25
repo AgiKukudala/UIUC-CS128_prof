@@ -11,8 +11,10 @@
 
   S.base = document.body && document.body.classList.contains("lesson") ? "../" : "";
   S.live = /^http/.test(location.protocol) && token.indexOf("__") !== 0;
-  S.web = /^http/.test(location.protocol) && !S.live;   // the copy on the web, which has no compiler
+  S.web = /^http/.test(location.protocol) && !S.live;   // the copy on the web: web.js compiles there
   var SETUP = "https://github.com/AgiKukudala/UIUC-CS128_prof#get-started";
+  S.mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  S.runKeys = " <kbd>" + (S.mac ? "⌘↵" : "Ctrl ↵") + "</kbd>";
   S.weekName = function (w) { return +w === 16 ? "Extra" : "Week " + w; };
   S.byN = {};
   S.lessons.forEach(function (l) { S.byN[l.n] = l; });
@@ -165,9 +167,8 @@
 
   // ---- the local server ----------------------------------------------------
   S.api = function (path, body, keepalive) {
-    if (!S.live) return Promise.reject(new Error(S.web ?
-      "The web version cannot compile code. Run the site on your own computer to use the compiler: the setup takes three commands, on the project's GitHub page." :
-      "Start the site with “Start CS128 Site” to run code."));
+    if (S.web) return web().then(function () { return S.webApi(path, body); });
+    if (!S.live) return Promise.reject(new Error("Start the site with “Start CS128 Site” to run code."));
     return fetch(path, {
       method: body ? "POST" : "GET", keepalive: !!keepalive && JSON.stringify(body).length < 60000,
       headers: {"Content-Type": "application/json", "X-CS128-Token": token},
@@ -179,6 +180,17 @@
       });
     }, function () { throw new Error("The site's server is not running. Double-click “Start CS128 Site”, then reload."); });
   };
+  var loading = null;
+  function web() {                                         // the online compiler, loaded when first needed
+    loading = loading || new Promise(function (ok, no) {
+      document.head.appendChild(S.el("script", {src: S.base + "assets/web.js", on: {load: ok, error: function () {
+        loading = null;
+        no(new Error("The compiler did not load. Check your connection and try again."));
+      }}}));
+    });
+    return loading;
+  }
+  S.webProblem = function (key) { return web().then(function () { return S.webProblem(key); }); };
   var chip = document.querySelector("[data-compiler]");
   function compiler(on, text, title) {
     if (!chip) return;
@@ -210,11 +222,14 @@
     }).catch(function (e) { compiler(false, "Compiler off", e.message); });
   } else {
     S.ready = Promise.resolve();
-    compiler(false, "Compiler off", S.web ? "The web version cannot compile code" : "Opened as a file");
+    if (S.web) compiler(true, "clang++ online", "Your code is compiled by Compiler Explorer (godbolt.org) when you press Run");
+    else compiler(false, "Compiler off", "Opened as a file");
+    if (S.web) document.querySelectorAll("[data-web]").forEach(function (n) { n.textContent = n.dataset.web; });
     if (off) {
       off.hidden = false;
-      off.innerHTML = S.web ? "This is the web version. The lessons and questions work, and your progress stays in this browser. " +
-        "To compile code too, <a href=\"" + SETUP + "\">run the site on your computer</a>." : "You opened this page as a file, so code cannot run and progress stays in this browser. " +
+      off.innerHTML = S.web ? "Your progress stays in this browser. When you run code, it is sent to " +
+        "<a href=\"https://godbolt.org/\">Compiler Explorer</a>, a free service that compiles it. To keep it on your own computer, " +
+        "<a href=\"" + SETUP + "\">set the site up there</a>." : "You opened this page as a file, so code cannot run and progress stays in this browser. " +
         "Double-click <strong>Start CS128 Site</strong> in the site folder instead.";
     }
   }
@@ -236,7 +251,7 @@
     if (!btn) return;
     navigator.clipboard.writeText(btn.closest(".code").querySelector("pre").innerText).then(function () {
       btn.textContent = "Copied";
-    }, function () { btn.textContent = "Press ⌘C"; });
+    }, function () { btn.textContent = S.mac ? "Press ⌘C" : "Press Ctrl C"; });
     setTimeout(function () { btn.textContent = "Copy"; }, 1400);
   });
 })();

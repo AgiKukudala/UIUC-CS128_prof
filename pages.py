@@ -277,13 +277,15 @@ def build_lesson(n, built):
     where = ("These four need no editor: work them out by hand or in a terminal." if concept == 4 else
              "Do these in VS Code. <strong>Open in VS Code</strong> creates the file with the starting code and both "
              "examples, and <strong>Check my file</strong> compiles what you saved and compares the output.")
+    on_web = "" if concept == 4 else (' data-web="Write each answer on the page, then check it against both examples. '
+                                      'You can also work in VS Code if you set the site up on your computer."')
     page = head(f"{B.TITLES[n]}: C++ lesson and practice | CS 128 UIUC", "../", plain_text(meta.get("summary", "")), f"lessons/{B.slug(n)}.html") + f"""<body class="lesson" data-lesson="{n:02d}">
 {topbar("../", "lesson")}
 <div class="layout">
   <aside class="toc" aria-label="On this page">
     <p class="tag">Reading</p><ol>{toc_items}</ol>
     <p class="tag">Then</p><ol><li><a href="#drill" data-marks="{" ".join(f"q:{n:02d}.{i}" for i in recall)}"><span>Drill</span></a></li></ol>
-    <p class="tag">In VS Code</p><ol>{prob_items}</ol>
+    <p class="tag" data-web="Four problems">In VS Code</p><ol>{prob_items}</ol>
   </aside>
   <main>
     <header class="lesson-head">
@@ -302,7 +304,7 @@ def build_lesson(n, built):
     </section>
     <section class="problems" id="problems">
       <h2>Four problems</h2>
-      <p>{where}</p>
+      <p{on_web}>{where}</p>
       {"".join(render_problem(p) for p in probs)}
     </section>
     <nav class="pager" aria-label="Previous and next lesson">{pager(prev_n, "Previous", "prev")}{pager(next_n, "Next lesson", "next")}</nav>

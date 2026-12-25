@@ -14,8 +14,8 @@ Created with the help of multiple CS 128 students.
 | --- | --- |
 | **80 lessons** | One for each of the course's 76 lessons, in the same order, and four more on proficiency exam topics |
 | **1,130 multiple-choice questions** | Placed inside the readings, with an explanation for every option, right or wrong |
-| **166 coding exercises** | Compiled and tested on the page when you run the site on your Mac, Windows or Linux computer |
-| **320 practice problems** | Four per lesson, from easy to hard, to solve in VS Code or on paper |
+| **166 coding exercises** | Compiled and tested right on the page. Nine about the terminal, `make` and Git need the site on your computer |
+| **320 practice problems** | Four per lesson, from easy to hard, to solve on the page, in VS Code or on paper |
 | **Spaced review** | Missed questions return at the end of the lesson, and the rest come back after 1, 3, 7, 16 and 35 days |
 
 ## Topics
@@ -45,7 +45,9 @@ The [proficiency exam guide](https://agikukudala.github.io/UIUC-CS128_prof/profi
 
 ## Get started
 
-**In your browser:** open the [study site](https://agikukudala.github.io/UIUC-CS128_prof/). The lessons and questions work on any computer or phone, but code won't compile there.
+**In your browser:** open the [study site](https://agikukudala.github.io/UIUC-CS128_prof/). It works on any computer, tablet or phone with nothing to install, and code compiles there too. Nine exercises about the terminal, `make` and Git can only be tested when you run the site on your computer.
+
+You only need the steps below if you want to use your own compiler, work in VS Code, or keep your code on your computer.
 
 **On your Mac, with the compiler:** you need a Mac with Apple's command line tools. If you don't have them, run `xcode-select --install` first.
 
@@ -85,19 +87,21 @@ On Fedora, use `sudo dnf install clang libasan libubsan make git python3`.
 1. **Read and answer.** Short checks appear between sections.
 2. **Write code on the page.** When a test fails, the site explains what went wrong and points to the line.
 3. **Do the drill.** It mixes new questions with the ones you missed.
-4. **Solve the four problems.** For the coding ones, **Open in VS Code** creates a starter file, and **Check my file** runs it against the examples.
+4. **Solve the four problems.** For the coding ones, write your answer on the page and press **Check my code**. If you run the site on your computer, **Open in VS Code** creates a starter file instead, and **Check my file** runs it against the examples.
 
 ![A coding exercise with a failing test and an explanation](docs/exercise.png)
 
 ## Your progress
 
-Everything you do stays on your computer. The web version keeps your progress in that browser. When you run the site yourself, answers and exercise code are saved in `progress.json`, and your VS Code files in `my-problems/`. Git ignores both. Copy them to back up or move your work.
+The web version keeps your progress in that browser. When you run the site yourself, answers and exercise code are saved in `progress.json`, and your VS Code files in `my-problems/`. Git ignores both. Copy them to back up or move your work.
 
 ## How the compiler works
 
-Your code is compiled by your own computer's `clang++` as C++20, with extra checks for memory errors. If a parent folder has a VS Code build task, the site uses its compiler and flags.
+**On the web version,** your code is sent to [Compiler Explorer](https://godbolt.org/) (godbolt.org) when you press Run, and compiled there with clang as C++20. It is a free public service that this project doesn't run, so don't put anything private in your code. Its [privacy policy](https://godbolt.org/#privacy) says what it keeps. The site asks it not to store your code for debugging.
 
-The site is only reachable from your computer. Each program is stopped after six seconds. On a Mac it runs in a sandbox with no network access and can write only to a temporary folder. On Windows and Linux there is no such sandbox, so programs run with your own permissions: run only code you trust.
+**When you run the site yourself,** your code is compiled by your own computer's `clang++` as C++20, with extra checks for memory errors. If a parent folder has a VS Code build task, the site uses its compiler and flags.
+
+That copy of the site is only reachable from your computer. Each program is stopped after six seconds. On a Mac it runs in a sandbox with no network access and can write only to a temporary folder. On Windows and Linux there is no such sandbox, so programs run with your own permissions: run only code you trust.
 
 ## Contributing
 

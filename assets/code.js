@@ -42,7 +42,7 @@
     var stdin = el("textarea", {rows: "2", "aria-label": "Input for std::cin", placeholder: "Typed input for std::cin"});
     var args = el("input", {type: "text", "aria-label": "Command-line arguments", placeholder: "Command-line arguments", spellcheck: "false"});
     stdin.value = opts.stdin || ""; args.value = opts.args || "";
-    var run = el("button", {type: "button", "class": "primary", html: "Run <kbd>⌘↵</kbd>", on: {click: go}});
+    var run = el("button", {type: "button", "class": "primary", html: "Run" + S.runKeys, on: {click: go}});
     var wantsIn = opts.inputs || /\b(cin|getline|argv)\b/.test(opts.code);
     var box = el("div", {"class": "runner"}, holder,
       wantsIn ? el("div", {"class": "inputs"}, stdin, args) : null,
@@ -108,18 +108,20 @@
     var key = box.dataset.exercise, ex = S.bank(key.slice(0, 2)).code[key.slice(3)];
     var rec = Object.assign({tries: 0}, S.get("c", key));
     var holder = el("div", {"class": "editor"}), result = el("div", {"aria-live": "polite"});
-    var run = el("button", {type: "button", "class": "primary", html: "Run tests <kbd>⌘↵</kbd>", on: {click: go}});
+    var run = el("button", {type: "button", "class": "primary", html: "Run tests" + S.runKeys, on: {click: go}});
     var solve = el("button", {type: "button", text: "Solution", on: {click: showSolution}});
     var status = el("span", {"class": "status"});
-    var solution = el("div", {});
+    var solution = el("div", {}), offline = S.web && ex.kind === "files", failed = false;
     box.append(
       el("div", {"class": "card-top"}, el("p", {"class": "tag", text: "Write it here"}), status),
       el("h3", {text: ex.title}),
       el("div", {"class": "prose", html: ex.prompt}),
       ex.given ? el("details", {"class": "given", open: ex.given.split("\n").length <= 16}, el("summary", {text: "Already written for you"}), el("div", {html: ex.given})) : "",
-      ex.kind === "files" ? el("p", {"class": "muted"}, "Your text is saved as ", el("code", {text: ex.saveAs}), " in an empty folder, then checked.") : "",
+      ex.kind !== "files" ? "" : S.web ?
+        el("p", {"class": "muted", text: "This one uses the terminal, which the web version does not have. Write your answer and compare it with the solution, or set the site up on your computer to test it."}) :
+        el("p", {"class": "muted"}, "Your text is saved as ", el("code", {text: ex.saveAs}), " in an empty folder, then checked."),
       holder,
-      el("div", {"class": "actions"}, run,
+      el("div", {"class": "actions"}, offline ? null : run,
         el("button", {type: "button", text: "Start over", on: {click: function () { ed.set(ex.starter); result.replaceChildren(); ed.setErrors([]); }}}),
         solve),
       result,
@@ -139,7 +141,7 @@
     function paint() {
       status.textContent = rec.done ? "Solved" : "";
       box.classList.toggle("solved", !!rec.done);
-      solve.disabled = S.live && !rec.tries && !rec.done;   // without a compiler there is no first try
+      solve.disabled = (S.live || S.web) && !offline && !failed && !rec.tries && !rec.done;   // without a compiler there is no first try
       solve.title = solve.disabled ? "Opens after your first try" : "";
     }
     function showSolution() {
@@ -148,7 +150,7 @@
       S.scrollTo(solution, "nearest");
     }
     function go() {
-      if (run.disabled) return;
+      if (run.disabled || offline) return;
       busy(run, true);
       S.api("/api/check", {id: key, code: ed.get()}).then(function (d) {
         rec.tries++;
@@ -161,7 +163,11 @@
         if (d.passed) view.appendChild(el("p", {"class": "note ok"}, el("b", {text: "Keep this: "}), el("span", {html: ex.takeaway})));
         result.replaceChildren(view);
         paint();
-      }, function (e) { result.replaceChildren(failure(e)); }).then(function () { busy(run, false); });
+      }, function (e) {
+        failed = true;
+        result.replaceChildren(failure(e));
+        paint();
+      }).then(function () { busy(run, false); });
     }
     paint();
   };
@@ -170,10 +176,11 @@
   S.vscode = function (box) {
     var key = box.dataset.vs, note = box.querySelector("[data-vs-note]"), res = box.querySelector("[data-vs-result]");
     var open = box.querySelector("[data-vs-open]"), check = box.querySelector("[data-vs-check]");
+    if (S.web) { writeHere(); return; }
     open.addEventListener("click", function () {
       busy(open, true, "Opening…");
       S.api("/api/open", {key: key}).then(function (d) {
-        note.replaceChildren((d.created ? "Created " : "Opened your file ") , el("code", {text: d.path}), ". Build it with ⇧⌘B.");
+        note.replaceChildren((d.created ? "Created " : "Opened your file ") , el("code", {text: d.path}), ". Build it with " + (S.mac ? "⇧⌘B." : "Ctrl+Shift+B."));
       }, function (e) { note.textContent = e.message; }).then(function () { busy(open, false); });
     });
     check.addEventListener("click", function () {
@@ -186,5 +193,43 @@
         }
       }, function (e) { res.replaceChildren(failure(e)); }).then(function () { busy(check, false); });
     });
+
+    // A web page cannot create files for VS Code, so the web version has an editor instead.
+    function writeHere() {
+      var slot = "cs128v2:problem:" + key, ed = null, start = "";
+      var over = el("button", {type: "button", text: "Start over", on: {click: function () { ed.set(start); ed.setErrors([]); res.replaceChildren(); }}});
+      open.textContent = "Write it here";
+      check.innerHTML = "Check my code" + S.runKeys;
+      check.hidden = true;
+      open.addEventListener("click", function () {
+        busy(open, true, "Opening…");
+        S.webProblem(key).then(function (p) {
+          var saved = null, holder = el("div", {"class": "editor"});
+          try { saved = localStorage.getItem(slot); } catch (e) { /* use the starter */ }
+          start = p.starter;
+          open.before(holder);
+          open.hidden = true;
+          check.hidden = false;
+          check.className = "primary";
+          check.after(over);
+          note.textContent = "";
+          ed = window.CS128Editor({parent: holder, doc: saved || start, lang: "cpp", label: "Your code for this problem", onRun: go,
+            onChange: function (t) { try { localStorage.setItem(slot, t === start ? "" : t); } catch (e) { /* not saved */ } }});
+        }, function (e) { note.textContent = e.message; }).then(function () { busy(open, false); });
+      });
+      check.addEventListener("click", go);
+      function go() {
+        if (check.disabled) return;
+        busy(check, true);
+        S.api("/api/problem-check", {key: key, code: ed.get()}).then(function (d) {
+          ed.setErrors(parse(d.log));
+          res.replaceChildren(showTests(d));
+          if (d.passed) {
+            res.firstChild.firstChild.textContent = "Both examples match. Marked as solved.";
+            S.put("p", key, {done: 1});
+          }
+        }, function (e) { res.replaceChildren(failure(e)); }).then(function () { busy(check, false); });
+      }
+    }
   };
 })();

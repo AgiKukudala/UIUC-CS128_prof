@@ -12,7 +12,7 @@
       if (!row) return;
       row.classList.toggle("done", s.finished);
       row.querySelector("[data-meter]").replaceChildren(
-        bar("Questions", s.right, s.q), bar("Exercises", s.code, s.c), bar("VS Code", s.probs, 4));
+        bar("Questions", s.right, s.q), bar("Exercises", s.code, s.c), bar(S.web ? "Problems" : "VS Code", s.probs, 4));
     });
     var last = S.get("ui", "last"), resume = last && S.lessons.filter(function (l) { return l.slug === last.slug; })[0];
     if (resume && !S.lessonStats(resume).finished) next = resume;
@@ -24,7 +24,7 @@
           next ? el("a", {"class": "btn primary", href: "lessons/" + next.slug + ".html", text: started ? "Continue reading" : "Start lesson 1"}) : null,
           due ? el("a", {"class": "btn", href: "review.html", text: "Review " + S.plural(due, "question")}) : null)),
       el("dl", {"class": "totals"},
-        stat(tot.right, tot.q, "questions answered right"), stat(tot.code, tot.c, "exercises solved here"), stat(tot.probs, S.lessons.length * 4, "problems done in VS Code")));
+        stat(tot.right, tot.q, "questions answered right"), stat(tot.code, tot.c, "exercises solved here"), stat(tot.probs, S.lessons.length * 4, S.web ? "problems solved" : "problems done in VS Code")));
   }
   function stat(a, b, label) {
     return el("div", {role: "presentation"}, el("dt", {text: label}), el("dd", {}, el("b", {text: String(a)}), " / " + b),

@@ -1,4 +1,4 @@
-/* A blank editor with your own compiler. The code is remembered in this browser. */
+/* A blank editor with a compiler. The code is remembered in this browser. */
 (function () {
   "use strict";
   var S = window.CS128, KEY = "cs128v2:playground", saved = null;
@@ -11,7 +11,7 @@
   S.ready.then(function () {
     var p = document.querySelector("[data-flags]");
     p.textContent = S.compiler ? S.compiler + ", " + S.flags + (S.checks ? ", plus checks for memory errors." : ". This compiler cannot check for memory errors.") :
-      S.web ? "The web version cannot compile code. Run the site on your own computer to use the compiler." :
+      S.web ? "Compiled online by Compiler Explorer with clang++ as C++20, plus checks for memory errors." :
       "Start the site with “Start CS128 Site” to run code here.";
   });
 })();
