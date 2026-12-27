@@ -1,0 +1,688 @@
+title = "Polymorphism, patterns and smart pointers"
+focus = "Inheritance, design patterns, functional programming, ownership with smart pointers, and SQLite basics."
+minutes = 90
+
+[[mcq]]
+id = "through-reference"
+topics = ["inheritance", "trace"]
+lesson = 64
+ask = '''What does this print?'''
+code = '''
+struct Base {
+  virtual ~Base() = default;
+  virtual void F() const { std::cout << "BF "; }
+  void G() const { std::cout << "BG "; }
+};
+
+struct Derived : Base {
+  void F() const override { std::cout << "DF "; }
+  void G() const { std::cout << "DG "; }
+};
+
+int main() {
+  Derived d;
+  const Base& r = d;
+  r.F();
+  r.G();
+  d.G();
+}
+'''
+verify = "output"
+right = ['''`DF BG DG`''', '''`F` is virtual, so the real type of the object decides. `G` is not, so the type of the expression decides: `r` is a `Base`, and `d` is a `Derived`.''']
+wrong = [
+  ['''`DF DG DG`''', '''`G` has no `virtual`, so a call through `const Base&` is tied to `Base::G` when the code is compiled.'''],
+  ['''`BF BG DG`''', '''`F` is virtual, and `r` refers to a `Derived` object. The override is found while the program runs.'''],
+  ['''`DF BG BG`''', '''`d` is declared as `Derived`, so the version of `G` in `Derived` hides the one in `Base`.'''],
+]
+
+[[mcq]]
+id = "sliced"
+topics = ["inheritance", "trace"]
+lesson = 63
+ask = '''What does this print?'''
+code = '''
+struct Pet {
+  virtual ~Pet() = default;
+  virtual std::string Sound() const { return "..."; }
+};
+
+struct Dog : Pet {
+  std::string Sound() const override { return "Woof"; }
+};
+
+void ByValue(Pet p) { std::cout << p.Sound() << " "; }
+void ByRef(const Pet& p) { std::cout << p.Sound(); }
+
+int main() {
+  Dog rex;
+  ByValue(rex);
+  ByRef(rex);
+}
+'''
+verify = "output"
+right = ['''`... Woof`''', '''Passing by value makes a new `Pet` from the `Pet` part of `rex`. That object is no `Dog`, so its own `Sound` runs. A reference still leads to the dog.''']
+wrong = [
+  ['''`Woof Woof`''', '''Virtual functions depend on the type of the object, and `p` in `ByValue` really is a plain `Pet`. The rest was sliced off.'''],
+  ['''`... ...`''', '''`ByRef` makes no copy. `p` refers to `rex`, so the override is called.'''],
+  ['''`Woof ...`''', '''This has them the wrong way round. The copy is the one that loses the `Dog` part.'''],
+]
+
+[[mcq]]
+id = "abstract-type"
+topics = ["inheritance"]
+lesson = 65
+ask = '''Which line does not compile?'''
+code = '''
+class Shape {
+ public:
+  virtual ~Shape() = default;
+  virtual double Area() const = 0;
+};
+
+class Square : public Shape {
+ public:
+  explicit Square(double s) : side_(s) {}
+  double Area() const override { return side_ * side_; }
+
+ private:
+  double side_;
+};
+
+int main() {
+  Square q(2);
+  Shape* p = &q;
+  std::vector<Shape*> shapes = {p};
+  Shape s = q;
+}
+'''
+verify = "error"
+error_line = 20
+right = ['''`Shape s = q;`''', '''`= 0` makes `Area` pure virtual, so `Shape` is abstract. No object can have exactly that type, not even one copied from a `Square`.''']
+wrong = [
+  ['''`Shape* p = &q;`''', '''A pointer to an abstract class is fine, and it is the usual way to use one. It points to a complete `Square`.'''],
+  ['''`std::vector<Shape*> shapes = {p};`''', '''The vector holds pointers and not `Shape` objects. A `std::vector<Shape>` would be the problem.'''],
+  ['''`Square q(2);`''', '''`Square` overrides the only pure virtual function, so it can be created.'''],
+]
+
+[[mcq]]
+id = "add-a-shape"
+topics = ["factory"]
+lesson = 80
+ask = '''Twenty places in a program call `MakeShape(kind)`, which returns a `std::unique_ptr<Shape>`. You add a class `Hexagon` that derives from `Shape`. Where does existing code have to change?'''
+right = ['''Only in `MakeShape`''', '''The factory is the one place that names the concrete classes. The callers know only the interface `Shape`, so they work with a hexagon without being changed.''']
+wrong = [
+  ['''In all twenty callers''', '''This is what happens without a factory, when each caller writes `new Square` or `new Circle` itself.'''],
+  ['''In `Shape` and in every other shape''', '''A new derived class does not affect its base class or its siblings, as long as the interface stays the same.'''],
+  ['''In `MakeShape` and in all twenty callers''', '''The callers never mention a concrete class. They receive a pointer to `Shape` and call its virtual functions.'''],
+]
+
+[[mcq]]
+id = "name-the-pattern"
+topics = ["strategy"]
+lesson = 80
+ask = '''Which design pattern is this?'''
+code = '''
+class Pricing {
+ public:
+  virtual ~Pricing() = default;
+  virtual double Apply(double total) const = 0;
+};
+
+class Checkout {
+ public:
+  void SetPricing(std::unique_ptr<Pricing> p) { pricing_ = std::move(p); }
+  double Total(double sum) const { return pricing_->Apply(sum); }
+
+ private:
+  std::unique_ptr<Pricing> pricing_;
+};
+'''
+verify = "compiles"
+right = ['''Strategy''', '''`Checkout` hands one step of its work to an object behind an interface. Another pricing rule can be put in while the program runs, and `Checkout` stays the same.''']
+wrong = [
+  ['''Observer''', '''In an observer, a subject tells a whole list of listeners that something has changed. Here one object is asked for a result.'''],
+  ['''Factory''', '''A factory decides which class to create. `Checkout` creates nothing and receives an object that is ready.'''],
+  ['''Mediator''', '''A mediator passes messages between several objects so that they need not know each other. Here there is only one helper.'''],
+]
+
+[[mcq]]
+id = "notify-trace"
+topics = ["observer", "trace"]
+lesson = 80
+ask = '''What does this print?'''
+code = '''
+class Sensor {
+ public:
+  void Attach(int id, std::function<void(int)> f) { observers_[id] = f; }
+  void Detach(int id) { observers_.erase(id); }
+  void Set(int value) {
+    if (value == value_) { return; }
+    value_ = value;
+    for (const auto& [id, f] : observers_) { f(value_); }
+  }
+
+ private:
+  int value_ = 0;
+  std::map<int, std::function<void(int)>> observers_;
+};
+
+int main() {
+  Sensor s;
+  s.Attach(2, [](int v) { std::cout << "b" << v << " "; });
+  s.Attach(1, [](int v) { std::cout << "a" << v << " "; });
+  s.Set(3);
+  s.Set(3);
+  s.Detach(1);
+  s.Set(5);
+}
+'''
+verify = "output"
+right = ['''`a3 b3 b5`''', '''The map goes through its keys in order, so 1 comes before 2. The second `Set(3)` changes nothing and tells nobody. After the detach, only `b` hears about 5.''']
+wrong = [
+  ['''`b3 a3 b5`''', '''Observers are called in the order of the map's keys, not in the order they were attached.'''],
+  ['''`a3 b3 a3 b3 b5`''', '''The second `Set(3)` returns early because the value is the same as before.'''],
+  ['''`a3 b3 a5 b5`''', '''`Detach(1)` removes `a` from the map, so it is not called again.'''],
+]
+
+[[mcq]]
+id = "fewer-links"
+topics = ["mediator"]
+lesson = 80
+ask = '''Eight parts of a control panel each hold a pointer to all the others, so that they can react to each other. You add a mediator. How do the links between objects change?'''
+right = ['''Each part has one link, to the mediator''', '''The parts report to the mediator, and it decides who has to react. The 28 pairs become 8 links, and a part can be reused without the others.''']
+wrong = [
+  ['''Each part links to the mediator and the others''', '''Then nothing would be gained. The point is that the parts stop knowing about each other.'''],
+  ['''The mediator is linked only to the first part''', '''Then the message would have to travel from part to part. The mediator has to be able to reach all of them.'''],
+  ['''The links stay, but they become `const`''', '''Making the pointers `const` does not remove any dependency. Each part would still need to know all the others.'''],
+]
+
+[[mcq]]
+id = "capture-time"
+topics = ["functional", "trace"]
+lesson = 77
+ask = '''What does this print?'''
+code = '''
+int main() {
+  int rate = 2;
+  auto fixed = [rate](int n) { return n * rate; };
+  auto live = [&rate](int n) { return n * rate; };
+  rate = 5;
+  std::cout << fixed(10) << " " << live(10);
+}
+'''
+verify = "output"
+right = ['''`20 50`''', '''`[rate]` copies the value when the lambda is created, and that was 2. `[&rate]` refers to the variable, so it sees the 5.''']
+wrong = [
+  ['''`50 50`''', '''A capture by value is a copy made when the lambda is created. Changing the variable later does not reach it.'''],
+  ['''`20 20`''', '''`live` captured by reference, so it uses whatever `rate` holds at the time of the call.'''],
+  ['''`50 20`''', '''This has them the wrong way round. The `&` marks the one that follows the variable.'''],
+]
+
+[[mcq]]
+id = "accumulate-start"
+topics = ["functional", "types"]
+lesson = 77
+ask = '''What does this print?'''
+code = '''
+std::vector<double> v = {0.5, 0.5, 1.5};
+std::cout << std::accumulate(v.begin(), v.end(), 0);
+'''
+verify = "output"
+right = ['''`1`''', '''The type of the start value is the type of the total. `0` is an `int`, so the fraction is dropped at each step: 0, then 0, then 1. Start with `0.0`.''']
+wrong = [
+  ['''`2.5`''', '''This is what `0.0` as the start value would give. With `0`, the total is kept in an `int`.'''],
+  ['''`2`''', '''The fraction is not dropped once at the end. It is lost after every single addition.'''],
+  ['''`0`''', '''The first two additions do give 0, but 0 + 1.5 is 1.5, which becomes 1.'''],
+]
+
+[[mcq]]
+id = "copying-unique"
+topics = ["smart"]
+lesson = 79
+ask = '''Which line does not compile?'''
+code = '''
+std::unique_ptr<int> Make() { return std::make_unique<int>(1); }
+
+int main() {
+  auto a = Make();
+  auto b = std::move(a);
+  auto c = std::make_shared<int>(2);
+  auto d = c;
+  auto e = b;
+  std::cout << *d;
+}
+'''
+verify = "error"
+error_line = 8
+right = ['''`auto e = b;`''', '''A `std::unique_ptr` is the only owner of its object, so it cannot be copied. `std::move(b)` would hand the ownership over.''']
+wrong = [
+  ['''`auto d = c;`''', '''A `std::shared_ptr` can be copied. `c` and `d` then own the object together.'''],
+  ['''`auto a = Make();`''', '''The function returns a temporary, so nothing has to be copied. This is how a function hands over ownership.'''],
+  ['''`auto b = std::move(a);`''', '''Moving a `std::unique_ptr` is allowed. `b` becomes the owner and `a` becomes null.'''],
+]
+
+[[mcq]]
+id = "count-owners"
+topics = ["smart", "trace"]
+lesson = 79
+ask = '''What does this print?'''
+code = '''
+std::weak_ptr<int> w;
+{
+  auto a = std::make_shared<int>(7);
+  auto b = a;
+  w = b;
+  std::cout << a.use_count() << " ";
+}
+std::cout << (w.lock() ? "alive" : "gone");
+'''
+verify = "output"
+right = ['''`2 gone`''', '''A `std::weak_ptr` watches the object but does not own it, so the count is 2. When `a` and `b` go, so does the object, and `lock()` returns null.''']
+wrong = [
+  ['''`3 gone`''', '''`use_count` counts only the owners. `w` is not one of them.'''],
+  ['''`2 alive`''', '''`w` outlives the block, but it cannot keep the object alive. That is the difference from a third `std::shared_ptr`.'''],
+  ['''`3 alive`''', '''This treats `w` as a `std::shared_ptr`. A weak pointer neither counts nor keeps the object.'''],
+]
+
+[[mcq]]
+id = "shared-cycle"
+topics = ["smart", "leaks"]
+lesson = 79
+ask = '''What does this print?'''
+code = '''
+struct Person {
+  std::shared_ptr<Person> friend_;
+  ~Person() { std::cout << "bye "; }
+};
+
+int main() {
+  {
+    auto a = std::make_shared<Person>();
+    auto b = std::make_shared<Person>();
+    a->friend_ = b;
+    b->friend_ = a;
+  }
+  std::cout << "end";
+}
+'''
+verify = "output"
+right = ['''`end`''', '''Each object is still owned by the other after `a` and `b` are gone, so neither count reaches 0 and both leak. Make one of the links a `std::weak_ptr`.''']
+wrong = [
+  ['''`bye bye end`''', '''This would happen without the cycle. Losing `a` and `b` lowers each count from 2 to 1, and not to 0.'''],
+  ['''`bye end`''', '''The two objects are in the same position, so either both are destroyed or neither is.'''],
+  ['''`end bye bye`''', '''Reference counting never looks for cycles, not even when the program ends. The destructors do not run at all.'''],
+]
+
+[[mcq]]
+id = "two-control-blocks"
+topics = ["smart", "leaks"]
+lesson = 79
+ask = '''Why does AddressSanitizer stop this program?'''
+code = '''
+int main() {
+  int* raw = new int(4);
+  std::shared_ptr<int> a(raw);
+  std::shared_ptr<int> b(raw);
+}
+'''
+verify = "sanitizer"
+right = ['''`a` and `b` count separately, so both delete it''', '''Each one was built from the raw pointer and started its own count at 1. Write `b = a` to share one count, or use `std::make_shared` and never have a raw pointer.''']
+wrong = [
+  ['''`raw` is never deleted, so the `int` leaks''', '''The smart pointers do delete it. The trouble is that it happens twice.'''],
+  ['''`a` and `b` share one count, which reaches 2''', '''Sharing one count would be correct. They share a count only if one is copied from the other.'''],
+  ['''A `std::shared_ptr` cannot be built from `raw`''', '''It can, as long as this is done once for each object. The second time is the mistake.'''],
+]
+
+[[mcq]]
+id = "only-looking"
+topics = ["smart"]
+lesson = 79
+ask = '''`PrintStats` reads an `Image` and keeps nothing. Callers own their images in different ways: some use `std::unique_ptr`, some `std::shared_ptr`, some local variables. Which parameter type is best?'''
+right = ['''`const Image&`''', '''The function plays no part in ownership, so its signature should not mention it. Every caller can pass its image, for example as `*ptr`.''']
+wrong = [
+  ['''`std::unique_ptr<Image>`''', '''By value, this takes the image away from the caller. That is right for a function that keeps or destroys it.'''],
+  ['''`std::shared_ptr<Image>`''', '''This accepts only callers that already share ownership, and it raises and lowers the count for nothing.'''],
+  ['''`const std::unique_ptr<Image>&`''', '''This takes nothing away, but it still shuts out callers that have a local image or a `std::shared_ptr`.'''],
+]
+
+[[mcq]]
+id = "foreign-key"
+topics = ["sql"]
+ask = '''An author can write many books, and each book has one author. How should two SQLite tables, `authors` and `books`, record this?'''
+right = ['''A column `author_id` in `books`''', '''Each book has exactly one author, so one column is enough. It is a foreign key: it holds the `id` of a row in `authors`.''']
+wrong = [
+  ['''A column `book_id` in `authors`''', '''This leaves room for only one book per author. The key belongs on the side that has many rows.'''],
+  ['''A column in `authors` with a list of book ids''', '''A column holds one value. With a list inside it, the database could not join the tables or check the ids.'''],
+  ['''The columns of `authors` repeated in `books`''', '''Then a corrected name has to be changed in every book, and the copies can disagree.'''],
+]
+
+[[mcq]]
+id = "bind-values"
+topics = ["sql"]
+ask = '''A C++ program looks up a user by a name that was typed in. Why is version B better?'''
+code = '''
+// Version A
+std::string sql = "SELECT id FROM users WHERE name = '" + name + "'";
+sqlite3_exec(db, sql.c_str(), OnRow, nullptr, nullptr);
+
+// Version B
+sqlite3_prepare_v2(db, "SELECT id FROM users WHERE name = ?", -1, &stmt, nullptr);
+sqlite3_bind_text(stmt, 1, name.c_str(), -1, SQLITE_TRANSIENT);
+sqlite3_step(stmt);
+'''
+verify = "none"
+right = ['''The name can never be read as part of the SQL''', '''The statement is compiled before the name is supplied, so the name is only ever a value. In A, a name such as `x' OR '1'='1` changes the query. That is SQL injection.''']
+wrong = [
+  ['''The name is checked for spelling before it is used''', '''Binding does not look at whether the name makes sense. It only keeps data and commands apart.'''],
+  ['''The query in version A is not valid SQL''', '''For an ordinary name, version A works. It is only unsafe, and it also fails for a name with an apostrophe in it.'''],
+  ['''The results are stored in the database for later''', '''A prepared statement can be used again, but its results are not saved. Speed is not the main point here.'''],
+]
+
+[[frq]]
+id = "ciphers"
+topics = ["inheritance", "factory", "strategy", "smart"]
+lesson = 80
+title = "Ciphers behind one interface"
+kind = "function"
+leaks = true
+prompt = '''
+`Cipher` is an interface. Write three classes that implement it, and a factory that creates them.
+
+- `ShiftCipher(k)` moves every lowercase letter `k` places forward and wraps from `z` to `a`. Other characters stay as they are. `k` is from 0 to 25.
+- `ReverseCipher` reverses the text.
+- `ChainCipher` owns a `std::vector<std::unique_ptr<Cipher>>`, passed to its constructor, and applies them in order.
+
+`MakeCipher(spec)` returns the cipher that `spec` describes:
+
+| `spec` | Cipher |
+| --- | --- |
+| `"reverse"` | a `ReverseCipher` |
+| `"shift:3"` | a `ShiftCipher` with `k` = 3 |
+| `"shift:3+reverse"` | a `ChainCipher` of the parts between the `+` signs, two or more |
+
+Anything else throws `std::invalid_argument`. After `shift:` there is always a valid number. The tests start to compile once all three classes exist.
+'''
+given = '''
+class Cipher {
+ public:
+  virtual ~Cipher() = default;
+  virtual std::string Encode(const std::string& text) const = 0;
+};
+'''
+starter = '''
+class ReverseCipher : public Cipher {
+ public:
+  std::string Encode(const std::string& text) const override { return text; }
+};
+
+std::unique_ptr<Cipher> MakeCipher(const std::string& spec) {
+  return std::make_unique<ReverseCipher>();
+}
+'''
+starter_broken = true
+solution = '''
+class ShiftCipher : public Cipher {
+ public:
+  explicit ShiftCipher(int k) : k_(k) {}
+  std::string Encode(const std::string& text) const override {
+    std::string out = text;
+    for (char& c : out) {
+      if (c >= 'a' && c <= 'z') {
+        c = static_cast<char>('a' + (c - 'a' + k_) % 26);
+      }
+    }
+    return out;
+  }
+
+ private:
+  int k_;
+};
+
+class ReverseCipher : public Cipher {
+ public:
+  std::string Encode(const std::string& text) const override {
+    return std::string(text.rbegin(), text.rend());
+  }
+};
+
+class ChainCipher : public Cipher {
+ public:
+  explicit ChainCipher(std::vector<std::unique_ptr<Cipher>> parts)
+      : parts_(std::move(parts)) {}
+  std::string Encode(const std::string& text) const override {
+    std::string out = text;
+    for (const auto& part : parts_) {
+      out = part->Encode(out);
+    }
+    return out;
+  }
+
+ private:
+  std::vector<std::unique_ptr<Cipher>> parts_;
+};
+
+std::unique_ptr<Cipher> MakeCipher(const std::string& spec) {
+  if (spec.find('+') != std::string::npos) {
+    std::vector<std::unique_ptr<Cipher>> parts;
+    std::istringstream in(spec);
+    std::string part;
+    while (std::getline(in, part, '+')) {
+      parts.push_back(MakeCipher(part));
+    }
+    return std::make_unique<ChainCipher>(std::move(parts));
+  }
+  if (spec == "reverse") {
+    return std::make_unique<ReverseCipher>();
+  }
+  const std::string kShift = "shift:";
+  if (spec.rfind(kShift, 0) == 0) {
+    return std::make_unique<ShiftCipher>(std::stoi(spec.substr(kShift.size())));
+  }
+  throw std::invalid_argument("unknown cipher: " + spec);
+}
+'''
+hint = '''Split the text at each `+` with `std::getline(in, part, '+')`, and call `MakeCipher` again for each part. A `std::unique_ptr` cannot be copied, so the vector has to be moved into `ChainCipher`.'''
+takeaway = '''Callers depend on the interface only. The factory knows the concrete classes, and `std::unique_ptr` says who owns the result.'''
+rubric = [
+  "All three classes derive from `Cipher` and override `Encode` with `const override`.",
+  "`ShiftCipher` wraps around and leaves other characters alone.",
+  "`ChainCipher` owns its parts, moves them in, and applies them in order.",
+  "The factory returns `std::unique_ptr<Cipher>` and throws for an unknown name.",
+]
+[[frq.tests]]
+run = '''std::cout << MakeCipher("shift:3")->Encode("xyz Abc!") << " " << MakeCipher("reverse")->Encode("drawer");'''
+expect = "abc Aef! reward"
+[[frq.tests]]
+run = '''std::unique_ptr<Cipher> c = MakeCipher("shift:1+reverse+shift:25");
+std::cout << c->Encode("cat") << " [" << c->Encode("") << "]";'''
+expect = "tac []"
+[[frq.tests]]
+run = '''for (const char* spec : {"rot13", "shift:2+upper", ""}) {
+  try { MakeCipher(spec); std::cout << "made "; }
+  catch (const std::invalid_argument&) { std::cout << "threw "; }
+}'''
+expect = "threw threw threw"
+[[frq.tests]]
+run = '''std::vector<std::unique_ptr<Cipher>> parts;
+parts.push_back(std::make_unique<ReverseCipher>());
+parts.push_back(std::make_unique<ShiftCipher>(2));
+const ChainCipher chain(std::move(parts));
+const Cipher& c = chain;
+std::cout << c.Encode("ay");'''
+expect = "ac"
+
+[[frq]]
+id = "unique-ptr"
+topics = ["naive-smart", "templates", "rules"]
+lesson = 79
+title = "Write a naive unique_ptr"
+kind = "function"
+leaks = true
+prompt = '''
+Write the class template `UniquePtr<T>`, a small version of `std::unique_ptr` for single objects. Do not use the standard smart pointers.
+
+- It can be created empty, or from a raw pointer with an `explicit` constructor.
+- It cannot be copied. It can be moved, both when it is created and when it is assigned, and the source is then null. Assigning it to itself with `std::move` does no harm.
+- `*p` and `p->member` reach the object, `Get()` returns the raw pointer, and `if (p)` tests that it is not null.
+- `Release()` gives up ownership: it returns the raw pointer, and the `UniquePtr` becomes null.
+- `Reset(ptr)` deletes the current object and takes over `ptr`, which is null if it is left out.
+
+The tests start to compile once every member above exists.
+'''
+given = '''
+struct Loud {  // prints when it is destroyed
+  explicit Loud(char c) : name(c) {}
+  ~Loud() { std::cout << "~" << name << " "; }
+  char name;
+};
+'''
+starter = '''
+template <typename T>
+class UniquePtr {
+ public:
+  UniquePtr() = default;
+  explicit UniquePtr(T* ptr) : ptr_(ptr) {}
+
+  T* Get() const { return ptr_; }
+
+ private:
+  T* ptr_ = nullptr;
+};
+'''
+starter_broken = true
+solution = '''
+template <typename T>
+class UniquePtr {
+ public:
+  UniquePtr() = default;
+  explicit UniquePtr(T* ptr) : ptr_(ptr) {}
+  ~UniquePtr() { delete ptr_; }
+
+  UniquePtr(const UniquePtr&) = delete;
+  UniquePtr& operator=(const UniquePtr&) = delete;
+
+  UniquePtr(UniquePtr&& other) noexcept : ptr_(other.Release()) {}
+  UniquePtr& operator=(UniquePtr&& other) noexcept {
+    if (this != &other) {
+      Reset(other.Release());
+    }
+    return *this;
+  }
+
+  T& operator*() const { return *ptr_; }
+  T* operator->() const { return ptr_; }
+  T* Get() const { return ptr_; }
+  explicit operator bool() const { return ptr_ != nullptr; }
+
+  T* Release() {
+    T* ptr = ptr_;
+    ptr_ = nullptr;
+    return ptr;
+  }
+
+  void Reset(T* ptr = nullptr) {
+    T* old = ptr_;
+    ptr_ = ptr;
+    delete old;
+  }
+
+ private:
+  T* ptr_ = nullptr;
+};
+'''
+hint = '''Write `Release` and `Reset` first. The move constructor is then "take what the other one releases", and move assignment is "reset to what the other one releases". Mark the copy functions `= delete`.'''
+takeaway = '''One owner means: no copies, moving sets the source to null, and the destructor deletes.'''
+rubric = [
+  "The destructor deletes the object, and both copy functions are deleted.",
+  "The move constructor and move assignment set the source to null.",
+  "Move assignment and `Reset` delete the old object exactly once.",
+  "`Release` returns the pointer without deleting, and `*`, `->` and the `bool` test work.",
+]
+[[frq.tests]]
+run = '''UniquePtr<Loud> a(new Loud('a'));
+UniquePtr<Loud> b = std::move(a);
+std::cout << (a ? "full" : "null") << " " << b->name << " " << (*b).name << " ";'''
+expect = "null a a ~a"
+[[frq.tests]]
+run = '''UniquePtr<Loud> a(new Loud('a'));
+UniquePtr<Loud> b(new Loud('b'));
+b = std::move(a);
+std::cout << b.Get()->name << " ";
+UniquePtr<Loud>& same = b;
+b = std::move(same);
+std::cout << b->name << " ";'''
+expect = "~b a a ~a"
+[[frq.tests]]
+run = '''UniquePtr<Loud> a(new Loud('a'));
+a.Reset(new Loud('c'));
+Loud* raw = a.Release();
+std::cout << (a.Get() == nullptr) << raw->name << " ";
+delete raw;
+a.Reset();'''
+expect = "~a 1c ~c"
+[[frq.tests]]
+run = '''std::cout << std::is_copy_constructible_v<UniquePtr<int>> << std::is_copy_assignable_v<UniquePtr<int>>
+          << std::is_move_constructible_v<UniquePtr<int>> << std::is_convertible_v<int*, UniquePtr<int>>;'''
+expect = "0010"
+
+[[frq]]
+id = "schema-design"
+topics = ["sql", "solve"]
+title = "Design a small database"
+kind = "written"
+prompt = '''
+A club wants a SQLite database of its members and events. A member can sign up for many events, and an event has many members. For each sign-up, the club stores whether the member has paid.
+
+**(a)** Write the `CREATE TABLE` statements. Choose the primary keys and foreign keys, and make it impossible for a member to sign up twice for the same event.
+
+**(b)** Write a query that lists the names of the members who signed up for the event called `Picnic` but have **not** paid, in alphabetical order.
+
+**(c)** In a C++ program, a class `MemberStore` is the only code that talks to the database. Describe how its function `AddMember(const std::string& name)` should use a prepared statement, and give one advantage of keeping all SQL inside that class.
+
+*The HKN student guide says that CS 128 has stopped covering SQLite, but it is still on the published topic list. Do this question last if you are short of time.*
+'''
+answer = '''
+**(a)** Members and events have a many-to-many relationship, so the sign-ups need a table of their own:
+
+```sql
+CREATE TABLE members (
+  id   INTEGER PRIMARY KEY,
+  name TEXT NOT NULL
+);
+
+CREATE TABLE events (
+  id    INTEGER PRIMARY KEY,
+  title TEXT NOT NULL
+);
+
+CREATE TABLE signups (
+  member_id INTEGER NOT NULL REFERENCES members(id),
+  event_id  INTEGER NOT NULL REFERENCES events(id),
+  paid      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (member_id, event_id)
+);
+```
+
+The primary key over both columns is what stops a second sign-up for the same event. SQLite has no Boolean type, so `paid` is 0 or 1.
+
+**(b)**
+
+```sql
+SELECT members.name
+FROM members
+JOIN signups ON signups.member_id = members.id
+JOIN events ON events.id = signups.event_id
+WHERE events.title = 'Picnic' AND signups.paid = 0
+ORDER BY members.name;
+```
+
+**(c)** Prepare `INSERT INTO members (name) VALUES (?);`, bind `name` to the first `?`, step the statement once, check that it reports success, and finalize it. The name is never glued into the SQL text, so it cannot change the command.
+
+The class is an adapter between the program and the database. The rest of the program works with C++ types and does not know SQL, so the database can be changed, or replaced with a fake one in tests, in one place.
+'''
+rubric = [
+  "There are three tables, and the sign-ups table has a foreign key to each of the others.",
+  "Primary keys are chosen, and a key over both columns (or `UNIQUE`) stops double sign-ups.",
+  "The query joins all three tables and filters by title and payment, in alphabetical order.",
+  "(c) prepares with `?`, binds and steps, and names an advantage of keeping SQL in one class.",
+]

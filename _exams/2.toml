@@ -1,0 +1,562 @@
+title = "Containers, streams and testing"
+focus = "Vectors, maps and sets, text and binary streams, stream states, exceptions, and tests written with Catch2."
+minutes = 90
+
+[[mcq]]
+id = "bracket-inserts"
+topics = ["trace"]
+lesson = 12
+ask = '''What does this print?'''
+code = '''
+std::map<std::string, int> stock = {{"pen", 4}};
+if (stock["ink"] == 0) {
+  std::cout << "none ";
+}
+std::cout << stock.size();
+'''
+verify = "output"
+right = ['''`none 2`''', '''`stock["ink"]` adds the missing key with the value 0 and returns it. The comparison is true, and the map now has two entries.''']
+wrong = [
+  ['''`none 1`''', '''Reading with `[]` is not a pure lookup. If the key is missing it is inserted, so the map grows. `contains` or `find` would not change it.'''],
+  ['''`1`''', '''The new entry gets the value 0, so the condition is true and `none` is printed.'''],
+  ['''`2`''', '''The size is right, but the inserted value is 0 and not some leftover value, so the `if` body runs too.'''],
+]
+
+[[mcq]]
+id = "row-by-value"
+topics = ["trace"]
+lesson = 11
+ask = '''What does this print?'''
+code = '''
+std::vector<std::vector<int>> grid(2, std::vector<int>(2, 0));
+for (auto row : grid) {
+  row[0] = 9;
+}
+for (auto& row : grid) {
+  row[1] = 7;
+}
+std::cout << grid[1][0] << " " << grid[1][1];
+'''
+verify = "output"
+right = ['''`0 7`''', '''`auto row` copies each inner vector, so the 9s go into copies that disappear. `auto& row` refers to the real rows.''']
+wrong = [
+  ['''`9 7`''', '''The first loop has no `&`, so each `row` is a separate copy of a row in the grid.'''],
+  ['''`9 0`''', '''This has the two loops the wrong way round. The one with `&` changes the grid.'''],
+  ['''`0 0`''', '''The second loop uses `auto&`, so its assignments do reach the grid.'''],
+]
+
+[[mcq]]
+id = "set-order"
+topics = ["trace"]
+lesson = 12
+ask = '''What does this print?'''
+code = '''
+std::set<int> seen;
+for (int n : {30, 4, 30, 12}) {
+  seen.insert(n);
+}
+for (int n : seen) {
+  std::cout << n << " ";
+}
+'''
+verify = "output"
+right = ['''`4 12 30`''', '''A `std::set` keeps one copy of each value and visits them in increasing order, whatever order they were inserted in.''']
+wrong = [
+  ['''`30 4 12`''', '''The duplicate is gone, but a set does not remember the order of insertion. It is kept sorted.'''],
+  ['''`4 12 30 30`''', '''The second `insert(30)` finds an equal value and does nothing. `std::multiset` would keep both.'''],
+  ['''`12 30 4`''', '''This sorts the numbers as if they were text. The elements are `int`, so they are compared as numbers.'''],
+]
+
+[[mcq]]
+id = "failed-read-values"
+topics = ["states"]
+lesson = 35
+ask = '''What does this print?'''
+code = '''
+std::istringstream in("12 x 7");
+int a = 1;
+int b = 5;
+int c = 3;
+in >> a >> b >> c;
+std::cout << a << " " << b << " " << c;
+'''
+verify = "output"
+right = ['''`12 0 3`''', '''Reading `x` into `b` fails: `b` is set to 0 and the stream enters the fail state. The read of `c` then does nothing at all, so it keeps 3.''']
+wrong = [
+  ['''`12 5 7`''', '''The stream does not skip the bad word and carry on. Once a read has failed, every later read is ignored until you call `clear()`.'''],
+  ['''`12 5 3`''', '''This is how it worked before C++11. Now a read that finds no number stores 0 in the variable.'''],
+  ['''`12 0 7`''', '''`b` is right, but `c` is never read. The stream is in the fail state, and the `x` is still waiting in it.'''],
+]
+
+[[mcq]]
+id = "recover-line"
+topics = ["states"]
+lesson = 36
+ask = '''The first read fails on `abc`. Which statement completes the recovery so that this prints `42`?'''
+code = '''
+std::istringstream in("abc 42");
+int n = 0;
+if (!(in >> n)) {
+  in.clear();
+  ____
+  in >> n;
+}
+std::cout << n;
+'''
+verify = "fill"
+prints = "42"
+right = ['''`in.ignore(100, ' ');`''', '''`clear()` resets the state but leaves the bad text in the stream. `ignore` throws characters away up to and including the space.''']
+wrong = [
+  ['''`in.ignore();`''', '''With no arguments, `ignore` drops one character. The stream still holds `bc 42`, so the next read fails too.'''],
+  ['''`in.clear();`''', '''The state is already clear. The trouble is that `abc` is still the next thing in the stream.'''],
+  ['''`in.setstate(std::ios::failbit);`''', '''This puts the stream back into the fail state, so the next read does nothing.'''],
+]
+
+[[mcq]]
+id = "getline-leftover"
+topics = ["text-io"]
+lesson = 36
+ask = '''What does this print?'''
+code = '''
+std::istringstream in("3\nAda Lovelace\n");
+int count = 0;
+std::string name;
+in >> count;
+std::getline(in, name);
+std::cout << count << "[" << name << "]";
+'''
+verify = "output"
+right = ['''`3[]`''', '''`>>` stops right after the 3 and leaves the newline. `std::getline` reads up to that newline, so it gets an empty line.''']
+wrong = [
+  ['''`3[Ada Lovelace]`''', '''This needs the leftover newline removed first, for example with `in >> std::ws` or `in.ignore()`. `std::getline` does not skip whitespace by itself.'''],
+  ['''`3[Ada]`''', '''Stopping at a space is what `>>` does. `std::getline` stops at a newline, and there is one right after the 3.'''],
+  ['''`3[ Ada Lovelace]`''', '''The leftover character is a newline and not a space. `std::getline` stops at it instead of storing it.'''],
+]
+
+[[mcq]]
+id = "eof-loop"
+topics = ["states", "trace"]
+lesson = 35
+ask = '''The stream holds three numbers and ends with a space. What does this print?'''
+code = '''
+std::istringstream in("5 6 7 ");
+int n = 0;
+int reads = 0;
+while (!in.eof()) {
+  in >> n;
+  ++reads;
+}
+std::cout << reads;
+'''
+verify = "output"
+right = ['''`4`''', '''After reading 7 the stream has not reached the end, because a space is left. The loop runs again, that read fails, and it is counted anyway.''']
+wrong = [
+  ['''`3`''', '''`eof()` turns true only after a read has hit the end. Use `while (in >> n)`, which checks each read before counting it.'''],
+  ['''`2`''', '''The loop does not stop before the last number. It checks `eof()` too late, not too early.'''],
+  ['''`0`''', '''`eof()` is false when the loop starts. A stream does not know it is at the end until something tries to read past it.'''],
+]
+
+[[mcq]]
+id = "text-or-bytes"
+topics = ["binary-io", "types"]
+ask = '''What does this print?'''
+code = '''
+std::int32_t n = 1234567;
+std::ostringstream text;
+std::ostringstream bytes;
+text << n;
+bytes.write(reinterpret_cast<const char*>(&n), sizeof(n));
+std::cout << text.str().size() << " " << bytes.str().size();
+'''
+verify = "output"
+right = ['''`7 4`''', '''`<<` writes one character for each digit. `write` copies the 4 bytes that store the number in memory, whatever its value is.''']
+wrong = [
+  ['''`7 7`''', '''`write` does not turn the number into digits. It copies exactly `sizeof(n)` bytes.'''],
+  ['''`4 4`''', '''`<<` is formatted output. It writes the digits `1234567`, and each of them takes one byte.'''],
+  ['''`7 32`''', '''32 is the number of bits. `sizeof` counts bytes, and a `std::int32_t` has 4.'''],
+]
+
+[[mcq]]
+id = "string-in-binary"
+topics = ["binary-io"]
+ask = '''A program saves a `Player` like this, and a second program reads the bytes back. Why does the name not survive?'''
+code = '''
+struct Player {
+  std::string name;
+  int score;
+};
+
+void Save(std::ofstream& out, const Player& p) {
+  out.write(reinterpret_cast<const char*>(&p), sizeof(p));
+}
+'''
+verify = "compiles"
+right = ['''The bytes can hold a pointer to the text, not the text''', '''A `std::string` is a small object that manages its characters elsewhere. An address saved from one program means nothing in another. Write the length and then the characters.''']
+wrong = [
+  ['''`write` stops at the first space in the name''', '''`write` copies a fixed number of bytes and never looks at what they are. Stopping at spaces is what `>>` does.'''],
+  ['''`sizeof(p)` counts the score but not the name''', '''`sizeof(p)` includes the `std::string` object. What it leaves out is any text that the string keeps on the free store.'''],
+  ['''The file has to be opened as text to hold a string''', '''Text mode changes how line ends are written. It does not make the characters part of the object that is copied.'''],
+]
+
+[[mcq]]
+id = "unwinding"
+topics = ["trace", "lifetime"]
+lesson = 23
+ask = '''What does this print?'''
+code = '''
+struct Guard {
+  ~Guard() { std::cout << "d"; }
+};
+
+void Load() {
+  Guard g;
+  throw std::runtime_error("no file");
+  std::cout << "L";
+}
+
+int main() {
+  try {
+    Load();
+    std::cout << "t";
+  } catch (const std::exception& e) {
+    std::cout << "c";
+  }
+  std::cout << "e";
+}
+'''
+verify = "output"
+right = ['''`dce`''', '''The throw leaves `Load`, and its local `g` is destroyed on the way out (d). Then the handler runs (c), and the program continues after it (e).''']
+wrong = [
+  ['''`cde`''', '''Local objects are destroyed while the exception travels up, which is before the handler's body starts.'''],
+  ['''`ce`''', '''Leaving a function by an exception still destroys its local objects. RAII depends on that.'''],
+  ['''`dcte`''', '''The program does not go back into the `try` block after the handler. It continues after the whole `try`/`catch`.'''],
+]
+
+[[mcq]]
+id = "check-or-require"
+topics = ["catch2"]
+lesson = 29
+ask = '''How many of these assertions does Catch2 evaluate when the test runs?'''
+code = '''
+TEST_CASE("sums") {
+  CHECK(Add(1, 1) == 3);
+  REQUIRE(Add(2, 2) == 5);
+  CHECK(Add(3, 3) == 6);
+}
+'''
+verify = "none"
+right = ['''`2`''', '''`Add` returns correct sums, so the first two fail. A failed `CHECK` lets the test go on, but a failed `REQUIRE` ends the test case.''']
+wrong = [
+  ['''`1`''', '''This treats `CHECK` like `REQUIRE`. A failed `CHECK` is recorded, and the test case continues.'''],
+  ['''`3`''', '''This treats `REQUIRE` like `CHECK`. The failed `REQUIRE` stops the test case, so the last line never runs.'''],
+  ['''`0`''', '''The assertions run in order from the top. A failure later on does not cancel the earlier ones.'''],
+]
+
+[[mcq]]
+id = "fresh-sections"
+topics = ["catch2"]
+lesson = 29
+ask = '''Which number makes the second section pass?'''
+code = '''
+TEST_CASE("vector size") {
+  std::vector<int> v = {1, 2};
+  SECTION("push") {
+    v.push_back(3);
+    REQUIRE(v.size() == 3);
+  }
+  SECTION("pop") {
+    v.pop_back();
+    REQUIRE(v.size() == ____);
+  }
+}
+'''
+verify = "none"
+right = ['''`1`''', '''Catch2 runs the test case from the top once for each section. `v` is built again with two elements, and `pop_back` leaves one.''']
+wrong = [
+  ['''`2`''', '''This assumes the 3 pushed in the first section is still there. Each section starts from a fresh `v`.'''],
+  ['''`3`''', '''This is the size after the first section. That run has ended, and its `v` is gone.'''],
+  ['''`0`''', '''`pop_back` removes a single element, and `v` starts with two.'''],
+]
+
+[[mcq]]
+id = "passes-too-early"
+topics = ["tdd"]
+lesson = 30
+ask = '''You are working test-first. You write a test for a feature that you have not started, run it, and it passes. What does that tell you?'''
+right = ['''The test does not check the new behavior''', '''A test for something missing should fail. If it passes, it would pass with or without the feature, so fix the test before writing any code.''']
+wrong = [
+  ['''The feature works, so go on to the next test''', '''You have not written the feature. A test that cannot fail gives you no information about it.'''],
+  ['''The code should be refactored at this point''', '''Refactoring comes after a test has failed and then been made to pass. This test has not done its job yet.'''],
+  ['''The test must be deleted, since it is not needed''', '''The behavior still needs a test. This one has to be changed until it fails for the right reason.'''],
+]
+
+[[mcq]]
+id = "when-clause"
+topics = ["tdd"]
+lesson = 30
+ask = '''A behavior-driven test uses Given, When and Then. Which line belongs in the **When** part of a test for a shopping cart?'''
+right = ['''The customer removes the book''', '''When is the one action being tested. Given sets up the situation before it, and Then states what must be true after it.''']
+wrong = [
+  ['''The cart holds a book and a pen''', '''This describes the situation before anything happens, so it is a Given.'''],
+  ['''The total is the price of the pen''', '''This is the expected result, so it is a Then. In Catch2 it would hold the `REQUIRE`.'''],
+  ['''The cart stores its items in a vector''', '''This is an implementation detail. Behavior-driven tests describe what users can observe, so it fits in none of the three.'''],
+]
+
+[[mcq]]
+id = "bind-a-literal"
+topics = ["trace"]
+lesson = 27
+ask = '''Which line does not compile?'''
+code = '''
+void Trim(std::string& s) { s.pop_back(); }
+void Show(const std::string& s) { std::cout << s; }
+
+int main() {
+  std::string word = "hello";
+  Trim(word);
+  Show(word);
+  Show("hello");
+  Trim("hello");
+}
+'''
+verify = "error"
+error_line = 9
+right = ['''`Trim("hello");`''', '''The literal would have to become a temporary `std::string`. A non-const reference cannot bind to a temporary, since changes to it would be lost.''']
+wrong = [
+  ['''`Show("hello");`''', '''A `const` reference can bind to a temporary. The compiler builds a `std::string` from the literal for the length of the call.'''],
+  ['''`Trim(word);`''', '''`word` is a variable that is not `const`, which is what `std::string&` asks for.'''],
+  ['''`Show(word);`''', '''A `const` reference to a variable that is not `const` is fine. `Show` only promises not to change it.'''],
+]
+
+[[mcq]]
+id = "ignore-tracked"
+topics = ["git"]
+lesson = 22
+ask = '''`app.log` was committed last week. Today you add `app.log` to `.gitignore`, and the program writes to the log again. What does `git status` show?'''
+right = ['''`app.log` is listed as modified''', '''`.gitignore` applies only to files that Git does not track. To stop tracking it, run `git rm --cached app.log` and commit.''']
+wrong = [
+  ['''`app.log` is not mentioned at all''', '''This would be true if the file had never been committed. Git keeps following a file that it already tracks.'''],
+  ['''`app.log` is listed as untracked''', '''It is in the last commit, so it is tracked. An untracked file that matches `.gitignore` would be hidden.'''],
+  ['''`app.log` is listed as deleted''', '''Ignoring a file never removes it from the project or from the last commit.'''],
+]
+
+[[frq]]
+id = "read-with-recovery"
+topics = ["states", "text-io", "solve"]
+lesson = 36
+title = "Read a damaged sensor log"
+kind = "function"
+prompt = '''
+A log holds words separated by whitespace. Each word is either a whole number, such as `12` or `-7`, or a damaged reading that starts with a letter, such as `err` or `x9`.
+
+Write `ReadLog(in, damaged)`. It returns the numbers in order and sets `damaged` to how many damaged words were skipped. Read the numbers **directly into an `int`**, and use the stream's state to recover from each damaged word.
+
+- `damaged` may hold anything when the function is called.
+- An empty stream gives an empty vector and 0 damaged words.
+'''
+starter = '''
+std::vector<int> ReadLog(std::istream& in, int& damaged) {
+  return {};
+}
+'''
+solution = '''
+std::vector<int> ReadLog(std::istream& in, int& damaged) {
+  std::vector<int> readings;
+  damaged = 0;
+  int value = 0;
+  while (true) {
+    if (in >> value) {
+      readings.push_back(value);
+    } else if (in.eof()) {
+      return readings;
+    } else {
+      in.clear();
+      std::string skipped;
+      in >> skipped;
+      ++damaged;
+    }
+  }
+}
+'''
+hint = '''After a failed read, ask `in.eof()`. If it is true, there is nothing left. If not, a damaged word is in the way: clear the state, then read that word into a `std::string`.'''
+takeaway = '''Recovering takes two steps: `clear()` resets the state, and then you still have to remove the bad text.'''
+rubric = [
+  "`damaged` is set to 0 at the start.",
+  "The end of the stream is told apart from a damaged word.",
+  "`clear()` is called before anything else is read.",
+  "The damaged word is removed from the stream, so the loop always ends.",
+]
+[[frq.tests]]
+run = '''std::istringstream in("12 err 7 -3");
+int damaged = 50;
+for (int n : ReadLog(in, damaged)) std::cout << n << " ";
+std::cout << "| " << damaged;'''
+expect = "12 7 -3 | 1"
+[[frq.tests]]
+run = '''std::istringstream in("x9 err\n\n  4\nlost lost 8 end");
+int damaged = 0;
+for (int n : ReadLog(in, damaged)) std::cout << n << " ";
+std::cout << "| " << damaged;'''
+expect = "4 8 | 5"
+[[frq.tests]]
+run = '''std::istringstream in("  \n ");
+int damaged = 9;
+std::cout << ReadLog(in, damaged).size() << " " << damaged;'''
+expect = "0 0"
+
+[[frq]]
+id = "binary-samples"
+topics = ["binary-io", "solve"]
+title = "Save and load a binary file"
+kind = "function"
+prompt = '''
+Write `SaveSamples` and `LoadSamples`, which store samples in a **binary** file with this layout and nothing else:
+
+| Bytes | Content |
+| --- | --- |
+| 4 | the number of samples, as a `std::int32_t` |
+| 12 for each sample | its `id` (4 bytes), then its `value` (8 bytes) |
+
+- Write each member separately. `sizeof(Sample)` is 16 on most computers because of padding, so writing whole structs gives the wrong layout.
+- If the file cannot be opened, both functions throw `std::runtime_error`.
+- `LoadSamples` also throws `std::runtime_error` if the file ends before all the promised samples have been read.
+'''
+given = '''
+struct Sample {
+  std::int32_t id;
+  double value;
+};
+'''
+starter = '''
+void SaveSamples(const std::string& path, const std::vector<Sample>& samples) {
+}
+
+std::vector<Sample> LoadSamples(const std::string& path) {
+  return {};
+}
+'''
+solution = '''
+void SaveSamples(const std::string& path, const std::vector<Sample>& samples) {
+  std::ofstream out(path, std::ios::binary);
+  if (!out) {
+    throw std::runtime_error("cannot open " + path);
+  }
+  auto count = static_cast<std::int32_t>(samples.size());
+  out.write(reinterpret_cast<const char*>(&count), sizeof(count));
+  for (const Sample& s : samples) {
+    out.write(reinterpret_cast<const char*>(&s.id), sizeof(s.id));
+    out.write(reinterpret_cast<const char*>(&s.value), sizeof(s.value));
+  }
+}
+
+std::vector<Sample> LoadSamples(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    throw std::runtime_error("cannot open " + path);
+  }
+  std::int32_t count = 0;
+  if (!in.read(reinterpret_cast<char*>(&count), sizeof(count))) {
+    throw std::runtime_error("no count in " + path);
+  }
+  std::vector<Sample> samples;
+  for (std::int32_t i = 0; i < count; ++i) {
+    Sample s{};
+    in.read(reinterpret_cast<char*>(&s.id), sizeof(s.id));
+    in.read(reinterpret_cast<char*>(&s.value), sizeof(s.value));
+    if (!in) {
+      throw std::runtime_error("file is too short");
+    }
+    samples.push_back(s);
+  }
+  return samples;
+}
+'''
+hint = '''`write` takes a `const char*` and a number of bytes, so pass `reinterpret_cast<const char*>(&x)` and `sizeof(x)`. `read` is the same with `char*`. The stream is false after a `read` that came up short.'''
+takeaway = '''Binary I/O copies raw bytes, so open with `std::ios::binary`, write member by member, and check the stream after reading.'''
+rubric = [
+  "Both files are opened with `std::ios::binary`, and a failed open throws.",
+  "The count is written first, as 4 bytes.",
+  "`id` and `value` are written and read separately, in the same order.",
+  "The stream is checked after reading, so a short file throws.",
+]
+[[frq.tests]]
+run = '''SaveSamples("a.bin", {{7, 1.5}, {-2, 0.1}});
+for (const Sample& s : LoadSamples("a.bin")) std::cout << s.id << ":" << s.value << " ";'''
+expect = "7:1.5 -2:0.1"
+[[frq.tests]]
+run = '''SaveSamples("b.bin", {{1, 1}, {2, 2}, {3, 3}});
+std::ifstream in("b.bin", std::ios::binary | std::ios::ate);
+std::cout << in.tellg() << " bytes";'''
+expect = "40 bytes"
+[[frq.tests]]
+run = '''SaveSamples("c.bin", {});
+std::cout << LoadSamples("c.bin").size() << " ";
+try { LoadSamples("missing.bin"); std::cout << "no error"; }
+catch (const std::runtime_error&) { std::cout << "threw"; }'''
+expect = "0 threw"
+[[frq.tests]]
+run = '''{ std::ofstream out("d.bin", std::ios::binary);
+  std::int32_t count = 5;
+  out.write(reinterpret_cast<const char*>(&count), sizeof(count)); }
+try { LoadSamples("d.bin"); std::cout << "no error"; }
+catch (const std::runtime_error&) { std::cout << "threw"; }'''
+expect = "threw"
+
+[[frq]]
+id = "tests-from-spec"
+topics = ["catch2", "tdd"]
+lesson = 30
+title = "Write the tests before the code"
+kind = "written"
+prompt = '''
+You are about to write this function test-first:
+
+> `int ShippingCents(double kg, bool express)`
+>
+> - A parcel up to and including 1 kg costs 500 cents. A heavier one, up to and including 10 kg, costs 900.
+> - Express doubles the price.
+> - A weight of 0 or less, or above 10, throws `std::invalid_argument`.
+
+**(a)** Write Catch2 tests for it. Test each rule, and test on both sides of every limit. Use sections or several test cases, with names that say what is being checked.
+
+**(b)** Describe the red, green, refactor cycle in two or three sentences, using your first test as the example.
+
+**(c)** All your tests pass and they run every line of the function. Give one reason why the function could still be wrong.
+'''
+answer = '''
+**(a)** One possible set:
+
+```cpp
+TEST_CASE("standard shipping", "[shipping]") {
+  SECTION("light parcels cost 500") {
+    REQUIRE(ShippingCents(0.01, false) == 500);
+    REQUIRE(ShippingCents(1.0, false) == 500);
+  }
+  SECTION("heavier parcels cost 900") {
+    REQUIRE(ShippingCents(1.01, false) == 900);
+    REQUIRE(ShippingCents(10.0, false) == 900);
+  }
+}
+
+TEST_CASE("express doubles the price", "[shipping]") {
+  REQUIRE(ShippingCents(1.0, true) == 1000);
+  REQUIRE(ShippingCents(10.0, true) == 1800);
+}
+
+TEST_CASE("weights out of range throw", "[shipping]") {
+  REQUIRE_THROWS_AS(ShippingCents(0.0, false), std::invalid_argument);
+  REQUIRE_THROWS_AS(ShippingCents(-2.0, true), std::invalid_argument);
+  REQUIRE_THROWS_AS(ShippingCents(10.01, false), std::invalid_argument);
+}
+```
+
+**(b)** *Red:* write the test for a parcel of 1 kg or less and watch it fail, because the function does not exist or returns the wrong price. *Green:* write the least code that passes, such as `return 500;`. *Refactor:* clean up the code while the tests stay green, then start again with the next rule.
+
+**(c)** Running a line is not the same as checking every input that reaches it. For example, `kg < 1` in place of `kg <= 1` runs the same lines and is wrong only at exactly 1 kg. The tests could also share a wrong reading of the specification.
+'''
+rubric = [
+  "Both prices are tested, including exactly 1 kg and exactly 10 kg.",
+  "Express is tested, and the names say what each test is about.",
+  "Zero, negative and too-heavy weights are tested with `REQUIRE_THROWS_AS`.",
+  "(b) has a test that fails first, then the least code, then cleanup. (c) says that running a line does not prove it right for every input.",
+]

@@ -109,7 +109,7 @@
     var rec = Object.assign({tries: 0}, S.get("c", key));
     var holder = el("div", {"class": "editor"}), result = el("div", {"aria-live": "polite"});
     var run = el("button", {type: "button", "class": "primary", html: "Run tests" + S.runKeys, on: {click: go}});
-    var solve = el("button", {type: "button", text: "Solution", on: {click: showSolution}});
+    var solve = el("button", {type: "button", "class": "solve", text: "Solution", on: {click: showSolution}});
     var status = el("span", {"class": "status"});
     var solution = el("div", {}), offline = S.web && ex.kind === "files", failed = false;
     box.append(
@@ -125,7 +125,7 @@
         el("button", {type: "button", text: "Start over", on: {click: function () { ed.set(ex.starter); result.replaceChildren(); ed.setErrors([]); }}}),
         solve),
       result,
-      el("details", {}, el("summary", {text: "Hint"}), el("div", {"class": "prose", html: ex.hint})),
+      el("details", {"class": "hint"}, el("summary", {text: "Hint"}), el("div", {"class": "prose", html: ex.hint})),
       el("details", {"class": "tests"}, el("summary", {text: "What the " + S.plural(ex.tests.length, "test") + " check"}),
         ex.tests.map(function (t) {
           var given = [t.args.length ? "arguments: " + t.args.join(" ") : "", t.stdin ? "input: " + t.stdin : ""].filter(Boolean).join("\n");

@@ -110,9 +110,9 @@
   function flush() {
     clearTimeout(timer); timer = null;
     var patch = dirty;
-    if (!S.live || !Object.keys(patch).length) return;
+    if (!S.live || !Object.keys(patch).length) return Promise.resolve();
     dirty = {};
-    S.api("/api/state", patch, true).catch(function () {
+    return S.api("/api/state", patch, true).catch(function () {
       Object.keys(patch).forEach(function (g) {          // keep it for the next save
         dirty[g] = Object.assign({}, patch[g], dirty[g]);
       });
@@ -127,6 +127,7 @@
     timer = setTimeout(flush, 400);
     if (!quiet) changed();
   };
+  S.flush = flush;                            // save now; resolves when it is done
   S.get = function (group, key) { return state[group][key]; };
   window.addEventListener("pagehide", flush);
   document.addEventListener("visibilitychange", function () { if (document.hidden) flush(); });

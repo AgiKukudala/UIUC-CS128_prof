@@ -1,0 +1,740 @@
+title = "Pointers, memory and classes"
+focus = "Pointers and arrays, the stack and the free store, memory tools, class design, operators, and copying."
+minutes = 90
+
+[[mcq]]
+id = "pointer-steps"
+topics = ["trace"]
+lesson = 26
+ask = '''What does this print?'''
+code = '''
+int a[] = {10, 20, 30, 40};
+int* p = a + 1;
+std::cout << *p + 1 << " " << *(p + 1) << " " << p[-1];
+'''
+verify = "output"
+right = ['''`21 30 10`''', '''`p` points to 20. `*p + 1` adds 1 to that value, `*(p + 1)` reads the next element, and `p[-1]` is `*(p - 1)`, the element before.''']
+wrong = [
+  ['''`30 30 10`''', '''`*` binds more tightly than `+`, so `*p + 1` reads 20 first and then adds 1 to it.'''],
+  ['''`21 30 40`''', '''A negative index does not count from the end as it does in Python. `p[-1]` is one element before `p`.'''],
+  ['''`11 20 10`''', '''This takes `p` to point to `a[0]`. `a + 1` is the address of the second element.'''],
+]
+
+[[mcq]]
+id = "static-local"
+topics = ["lifetime", "trace"]
+lesson = 37
+ask = '''What does this print?'''
+code = '''
+int Next() {
+  static int total = 0;
+  int calls = 0;
+  ++total;
+  ++calls;
+  return total * 10 + calls;
+}
+
+int main() {
+  Next();
+  Next();
+  std::cout << Next();
+}
+'''
+verify = "output"
+right = ['''`31`''', '''`total` has static storage: it is set to 0 once and lasts for the whole program, so it reaches 3. `calls` is a new stack variable in every call.''']
+wrong = [
+  ['''`33`''', '''Only the variable marked `static` keeps its value. `calls` is created again and set to 0 on each call.'''],
+  ['''`11`''', '''The line `static int total = 0;` sets the value only the first time it is reached, not on every call.'''],
+  ['''`13`''', '''This has the two variables the wrong way round. The static one counts all the calls, and it is multiplied by 10.'''],
+]
+
+[[mcq]]
+id = "what-remains"
+topics = ["lifetime", "leaks"]
+lesson = 39
+ask = '''Right after `Build` returns, what is still in memory?'''
+code = '''
+void Build() {
+  auto* list = new std::vector<int>(100);
+  list->push_back(5);
+}
+
+int main() {
+  Build();
+}
+'''
+verify = "leak"
+right = ['''The vector and its elements, but not `list`''', '''`list` is a local variable, so it goes when the stack frame does. What it pointed to is on the free store and stays until a `delete` that can no longer happen.''']
+wrong = [
+  ['''Nothing, since leaving the function frees all three''', '''Leaving a function removes its local variables only. An object made with `new` waits for a `delete`.'''],
+  ['''The elements, but not the vector object itself''', '''The vector object was made with `new`, so it is on the free store too. Its destructor never runs, so the elements stay as well.'''],
+  ['''The vector, its elements, and the pointer `list`''', '''`list` itself is an ordinary local variable on the stack. It is gone, and that is why nothing can free the vector now.'''],
+]
+
+[[mcq]]
+id = "read-asan"
+topics = ["sanitizers", "leaks"]
+lesson = 53
+ask = '''AddressSanitizer prints this report, shortened here. What is the mistake?'''
+lang = "text"
+code = '''
+ERROR: AddressSanitizer: heap-use-after-free
+READ of size 4 at 0x602000000010
+    #0 Sum(Node*) list.cc:22
+freed by thread T0 here:
+    #0 operator delete(void*)
+    #1 RemoveFront(Node*&) list.cc:15
+previously allocated by thread T0 here:
+    #0 operator new(unsigned long)
+    #1 PushFront(Node*&, int) list.cc:8
+'''
+right = ['''Line 22 reads a node that line 15 already deleted''', '''The first part says what went wrong and where: a read at line 22. The other two say where that memory was freed and where it was allocated.''']
+wrong = [
+  ['''Line 15 deletes a node that line 22 already deleted''', '''Deleting twice is reported as `attempting double-free`. Here line 22 is a read.'''],
+  ['''Line 8 allocates a node that nothing ever deletes''', '''That would be a leak, reported at the end of the program. This memory was deleted, at line 15.'''],
+  ['''Line 22 reads past the end of the block from line 8''', '''Reading past the end is reported as `heap-buffer-overflow`. This block had been freed before the read.'''],
+]
+
+[[mcq]]
+id = "lost-list"
+topics = ["valgrind", "lists"]
+lesson = 54
+ask = '''A program builds a linked list of 5 nodes, 16 bytes each. Valgrind reports this at exit. What most likely happened?'''
+lang = "text"
+code = '''
+definitely lost: 16 bytes in 1 blocks
+indirectly lost: 64 bytes in 4 blocks
+'''
+right = ['''The pointer to the first node was lost''', '''Nothing points to the first node, so it is definitely lost. The other four can be reached only through it, so they are indirectly lost. Free the whole list to fix both.''']
+wrong = [
+  ['''The first node was freed and the others were not''', '''Then the second node would be the one with nothing pointing to it, with 3 more after it. The report counts all 5 nodes.'''],
+  ['''One node was deleted twice by the destructor''', '''Deleting twice is reported as an invalid free. These lines list memory that was never freed.'''],
+  ['''The last node points past the end of the list''', '''A bad `next` pointer shows up as an invalid read when it is followed. It does not make a block lost.'''],
+]
+
+[[mcq]]
+id = "uninitialized"
+topics = ["sanitizers"]
+lesson = 54
+ask = '''Which build of this program is made to report the mistake in it?'''
+code = '''
+int main() {
+  int* limit = new int;
+  if (*limit > 10) {
+    std::cout << "high";
+  }
+  delete limit;
+}
+'''
+verify = "compiles"
+right = ['''`clang++ -g -fsanitize=memory main.cc`''', '''`new int` leaves the value unset, and the `if` depends on it. MemorySanitizer tracks which bits have been given a value. Valgrind can find this too.''']
+wrong = [
+  ['''`clang++ -g -fsanitize=address main.cc`''', '''AddressSanitizer checks whether an address may be used. This address is valid. It is the value stored there that was never set.'''],
+  ['''`clang++ -g -fsanitize=undefined main.cc`''', '''This looks for things such as signed overflow and bad shifts. It does not track values that were never set.'''],
+  ['''`clang++ -g -fsanitize=leak main.cc`''', '''The memory is deleted, so nothing leaks. The mistake is reading it before writing to it.'''],
+]
+
+[[mcq]]
+id = "stack-array"
+topics = ["sanitizers", "valgrind"]
+lesson = 53
+ask = '''Which tool is the best choice for finding the bad write in this program?'''
+code = '''
+int main() {
+  int scores[4] = {};
+  for (int i = 0; i <= 4; ++i) {
+    scores[i] = i * 10;
+  }
+  std::cout << scores[0];
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "index 4 out of bounds"
+right = ['''AddressSanitizer, since it guards arrays on the stack''', '''The compiler puts guard zones around local arrays and checks each access, so it reports the write to `scores[4]`.''']
+wrong = [
+  ['''Valgrind, since it guards arrays on the stack''', '''Valgrind works on the finished program and does not know where a local array ends. It usually misses this one. Its strength is the free store.'''],
+  ['''MemorySanitizer, since the array is never set''', '''The array is set to zeros by `{}`. The trouble is the position of the write, which MemorySanitizer does not check.'''],
+  ['''LeakSanitizer, since the array is never freed''', '''A local array is not freed with `delete`. It disappears with the stack frame, so there is no leak to find.'''],
+]
+
+[[mcq]]
+id = "const-call"
+topics = ["classes"]
+lesson = 31
+ask = '''Which line does the compiler reject?'''
+code = '''
+class Tank {
+ public:
+  void Fill(double liters) { level_ += liters; }
+  double Level() const { return level_; }
+  double Percent() { return level_ / 50 * 100; }
+
+ private:
+  double level_ = 0;
+};
+
+void Report(const Tank& tank) {
+  std::cout << tank.Level();
+  std::cout << tank.Percent();
+}
+'''
+verify = "error"
+error_line = 13
+right = ['''Line 13, because `Percent` is not marked `const`''', '''`tank` is a reference to `const`, so only `const` member functions can be called on it. `Percent` changes nothing, but it does not promise that.''']
+wrong = [
+  ['''Line 12, because `level_` is private''', '''`Level` is public, and a member function can read private data. `Report` never touches `level_` itself.'''],
+  ['''Line 5, because `Percent` divides by an `int`''', '''`level_` is a `double`, so 50 is converted and the division keeps its fraction.'''],
+  ['''Line 3, because `Fill` returns nothing''', '''`Fill` is declared `void`, so there is nothing to return.'''],
+]
+
+[[mcq]]
+id = "scope-order"
+topics = ["lifetime", "trace"]
+lesson = 55
+ask = '''What does this print?'''
+code = '''
+struct Tag {
+  explicit Tag(char c) : name(c) { std::cout << name; }
+  ~Tag() { std::cout << name; }
+  char name;
+};
+
+int main() {
+  Tag a('a');
+  { Tag b('b'); }
+  Tag c('c');
+}
+'''
+verify = "output"
+right = ['''`abbcca`''', '''`b` is destroyed at the end of its own block, before `c` is made. At the end of `main` the rest go in reverse order: `c`, then `a`.''']
+wrong = [
+  ['''`abbcac`''', '''Local objects are destroyed in the reverse of the order they were made, so `c` goes before `a`.'''],
+  ['''`abccba`''', '''The inner braces end the life of `b` early. It does not wait for the end of `main`.'''],
+  ['''`abc`''', '''Destructors of local objects run on their own when the scope ends, and here they print.'''],
+]
+
+[[mcq]]
+id = "stream-operator"
+topics = ["classes"]
+lesson = 33
+ask = '''Which first line makes this print `7:05 ok`?'''
+code = '''
+struct Time {
+  int h;
+  int m;
+};
+
+____ {
+  return os << t.h << (t.m < 10 ? ":0" : ":") << t.m;
+}
+
+int main() {
+  std::cout << Time{7, 5} << " ok";
+}
+'''
+verify = "fill"
+prints = "7:05 ok"
+right = ['''`std::ostream& operator<<(std::ostream& os, const Time& t)`''', '''The stream is the left operand, so it comes first. Returning it by reference is what lets the next `<<` continue the chain.''']
+wrong = [
+  ['''`std::ostream& operator<<(const Time& t, std::ostream& os)`''', '''The order of the parameters is the order of the operands. This would be for `Time{7, 5} << std::cout`.'''],
+  ['''`std::ostream operator<<(std::ostream& os, const Time& t)`''', '''This returns the stream by value, and streams cannot be copied.'''],
+  ['''`void operator<<(std::ostream& os, const Time& t)`''', '''A `void` function cannot return the stream, and there would be nothing for `<< " ok"` to work on.'''],
+]
+
+[[mcq]]
+id = "leaky-getter"
+topics = ["classes"]
+lesson = 32
+ask = '''The class promises that `sum_` is always the total of `scores_`. Which change protects that promise?'''
+code = '''
+class Card {
+ public:
+  void Add(int s) {
+    scores_.push_back(s);
+    sum_ += s;
+  }
+  std::vector<int>& Scores() { return scores_; }
+  int Sum() const { return sum_; }
+
+ private:
+  std::vector<int> scores_;
+  int sum_ = 0;
+};
+'''
+verify = "compiles"
+right = ['''Make `Scores` return `const std::vector<int>&`''', '''A plain reference lets any caller run `card.Scores().clear()` without `sum_` changing. A `const` reference lets them look but not change it.''']
+wrong = [
+  ['''Make `Sum` return `const int&` in place of `int`''', '''`Sum` returns a copy, so callers cannot reach `sum_` through it. The opening is the vector.'''],
+  ['''Make `scores_` protected in place of private''', '''This lets derived classes change the vector as well, which gives more ways to break the promise.'''],
+  ['''Mark `Scores` as a `const` member function only''', '''With the return type left as it is, that does not compile: a `const` function cannot hand out a reference that allows changes.'''],
+]
+
+[[mcq]]
+id = "passed-by-value"
+topics = ["rules", "leaks"]
+lesson = 47
+ask = '''Run with AddressSanitizer, this program stops with an error. What is it?'''
+code = '''
+class Row {
+ public:
+  explicit Row(int n) : data_(new int[n]()) {}
+  ~Row() { delete[] data_; }
+  int First() const { return data_[0]; }
+
+ private:
+  int* data_;
+};
+
+void Show(Row r) { std::cout << r.First(); }
+
+int main() {
+  Row row(3);
+  Show(row);
+  std::cout << row.First();
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''`row.First()` reads an array that was already freed''', '''`Show` gets a shallow copy that holds the same pointer. Its destructor frees the array when `Show` returns, and `row` is left with a dangling pointer.''']
+wrong = [
+  ['''`r.First()` reads an array that was not copied yet''', '''Inside `Show` the pointer is still good, because both objects share one live array. The trouble starts when `r` is destroyed.'''],
+  ['''`Row row(3)` leaves its three elements unset''', '''The `()` in `new int[n]()` sets every element to 0.'''],
+  ['''`Show(row)` leaks the array that it allocated''', '''The compiler's copy constructor allocates nothing. It copies the pointer, so there are too many deletes and not too few.'''],
+]
+
+[[mcq]]
+id = "copy-or-assign"
+topics = ["rules", "trace"]
+lesson = 47
+ask = '''What does this print?'''
+code = '''
+struct Box {
+  Box() { std::cout << "D"; }
+  Box(const Box&) { std::cout << "C"; }
+  Box& operator=(const Box&) {
+    std::cout << "A";
+    return *this;
+  }
+};
+
+int main() {
+  Box a;
+  Box b = a;
+  Box c;
+  c = b;
+}
+'''
+verify = "output"
+right = ['''`DCDA`''', '''`Box b = a;` creates a new object, so it uses the copy constructor in spite of the `=`. In `c = b;` the object `c` already exists, so that is an assignment.''']
+wrong = [
+  ['''`DADA`''', '''An `=` in a declaration is not an assignment. `b` does not exist yet, so it is built by the copy constructor.'''],
+  ['''`DDADA`''', '''`b` is not first made with the default constructor and then assigned. It is copy-constructed in one step.'''],
+  ['''`DCDC`''', '''`c` was already made on the line before. Giving a new value to an existing object calls `operator=`.'''],
+]
+
+[[mcq]]
+id = "wrong-delete"
+topics = ["leaks"]
+lesson = 41
+ask = '''Which correction does this program need?'''
+code = '''
+int main() {
+  int* row = new int[5];
+  int* cell = new int(5);
+  row[4] = *cell;
+  delete row;
+  delete cell;
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "alloc-dealloc-mismatch"
+right = ['''`delete[] row;` for the array''', '''`new int[5]` makes an array, so it needs `delete[]`. Using the wrong form is undefined behavior.''']
+wrong = [
+  ['''`delete[] cell;` for the number''', '''`new int(5)` makes one `int` with the value 5, not five of them. Plain `delete` is right for it.'''],
+  ['''`row[3]` for the last element''', '''Five elements have the indices 0 to 4, so `row[4]` is the last one and is fine.'''],
+  ['''`delete cell;` before `delete row;`''', '''The two blocks have nothing to do with each other, so they can be freed in either order.'''],
+]
+
+[[mcq]]
+id = "struct-padding"
+topics = ["types"]
+lesson = 9
+ask = '''On a system where an `int` takes 4 bytes and must start at a multiple of 4, what does this print?'''
+code = '''
+struct Entry {
+  char kind;
+  int count;
+  char grade;
+};
+
+int main() {
+  std::cout << sizeof(Entry);
+}
+'''
+verify = "output"
+right = ['''`12`''', '''Three unused bytes follow `kind` so that `count` starts at 4. Three more follow `grade` so that the next `Entry` in an array would also start at a multiple of 4.''']
+wrong = [
+  ['''`6`''', '''This adds up the members. The compiler also inserts padding so that each member sits at a suitable address.'''],
+  ['''`9`''', '''This counts the gap after `kind` but forgets the end. The size of a struct is a multiple of its strictest alignment.'''],
+  ['''`8`''', '''The two `char` members are not packed together. Members stay in the order you declared them, with `count` in between.'''],
+]
+
+[[mcq]]
+id = "overflow-first"
+topics = ["types"]
+lesson = 3
+ask = '''What is wrong with this code, where an `int` has 32 bits?'''
+code = '''
+int side = 100000;
+long long area = side * side;
+std::cout << area;
+'''
+verify = "sanitizer"
+sanitizer_has = "signed integer overflow"
+right = ['''The product overflows `int` before it is widened''', '''Both operands are `int`, so the multiplication is done in `int`, and 10,000,000,000 does not fit. Convert one operand first: `static_cast<long long>(side) * side`.''']
+wrong = [
+  ['''The product is too large for a `long long`''', '''A `long long` holds values up to about 9 quintillion. The result would fit if the multiplication were done in that type.'''],
+  ['''Nothing, since `area` is wide enough for it''', '''The type of the variable plays no part in the multiplication. The conversion happens afterwards, when the damage is done.'''],
+  ['''An `int` cannot be converted to a `long long`''', '''That conversion is automatic and always safe. It just comes too late here.'''],
+]
+
+[[frq]]
+id = "polynomial"
+topics = ["classes", "solve"]
+lesson = 34
+title = "A polynomial class"
+kind = "function"
+prompt = '''
+Write a class `Polynomial`. It is built from a `std::vector<int>` where the element at index `i` is the coefficient of x to the power `i`. For example, `{5, 0, 2}` is 5 + 2x².
+
+- **Invariant:** the last stored coefficient is never 0, except that the zero polynomial is stored as `{0}`. An empty vector also gives the zero polynomial.
+- `Degree()` returns the highest power, and 0 for the zero polynomial.
+- `p(x)` returns the value at `x`, through `operator()`.
+- `p += q` adds `q` to `p` and can be chained.
+- `p + q`, `p == q` and `os << p` are **non-member** functions. `<<` prints the coefficients from index 0 up, separated by single spaces, with none at the end.
+
+Every member function that does not change the object must be `const`, and the data must be private. The tests start to compile once every member above exists.
+'''
+starter = '''
+class Polynomial {
+ public:
+  explicit Polynomial(std::vector<int> coefficients) {}
+
+ private:
+};
+'''
+starter_broken = true
+solution = '''
+class Polynomial {
+ public:
+  explicit Polynomial(std::vector<int> coefficients)
+      : coefficients_(std::move(coefficients)) {
+    Trim();
+  }
+
+  int Degree() const { return static_cast<int>(coefficients_.size()) - 1; }
+  const std::vector<int>& Coefficients() const { return coefficients_; }
+
+  int operator()(int x) const {
+    int value = 0;
+    for (int i = Degree(); i >= 0; --i) {
+      value = value * x + coefficients_.at(i);
+    }
+    return value;
+  }
+
+  Polynomial& operator+=(const Polynomial& other) {
+    if (other.coefficients_.size() > coefficients_.size()) {
+      coefficients_.resize(other.coefficients_.size(), 0);
+    }
+    for (std::size_t i = 0; i < other.coefficients_.size(); ++i) {
+      coefficients_.at(i) += other.coefficients_.at(i);
+    }
+    Trim();
+    return *this;
+  }
+
+ private:
+  void Trim() {
+    while (!coefficients_.empty() && coefficients_.back() == 0) {
+      coefficients_.pop_back();
+    }
+    if (coefficients_.empty()) {
+      coefficients_.push_back(0);
+    }
+  }
+
+  std::vector<int> coefficients_;
+};
+
+Polynomial operator+(Polynomial lhs, const Polynomial& rhs) {
+  lhs += rhs;
+  return lhs;
+}
+
+bool operator==(const Polynomial& lhs, const Polynomial& rhs) {
+  return lhs.Coefficients() == rhs.Coefficients();
+}
+
+std::ostream& operator<<(std::ostream& os, const Polynomial& p) {
+  const std::vector<int>& c = p.Coefficients();
+  for (std::size_t i = 0; i < c.size(); ++i) {
+    os << (i == 0 ? "" : " ") << c.at(i);
+  }
+  return os;
+}
+'''
+hint = '''Write one private function that restores the invariant, and call it from the constructor and from `+=`. Then `+` can take its left side by value, use `+=` on it, and return it.'''
+takeaway = '''Put the invariant in one private function, call it after every change, and build `+` out of `+=`.'''
+rubric = [
+  "The data is private, and the invariant is restored in the constructor and after `+=`.",
+  "`operator()` and `Degree` are right and are marked `const`.",
+  "`+=` works for different lengths and returns `*this` by reference.",
+  "`+`, `==` and `<<` are non-members, and `<<` returns the stream.",
+]
+[[frq.tests]]
+run = '''const Polynomial p({5, 0, 2});
+std::cout << p << " | " << p.Degree() << " | " << p(3) << " " << p(-1);'''
+expect = "5 0 2 | 2 | 23 7"
+[[frq.tests]]
+run = '''const Polynomial a({1, 2, 3});
+const Polynomial b({4, 0, -3});
+std::cout << a + b << " | " << (a + b).Degree() << " | " << a;'''
+expect = "5 2 | 1 | 1 2 3"
+[[frq.tests]]
+run = '''Polynomial zero({});
+std::cout << zero << " " << zero.Degree() << " " << (zero == Polynomial({0, 0, 0}));'''
+expect = "0 0 1"
+[[frq.tests]]
+run = '''Polynomial p({1});
+p += Polynomial({0, 1});
+(p += Polynomial({0, 0, 4})) += Polynomial({1});
+std::cout << p << " " << (p == Polynomial({2, 1, 4, 0}));'''
+expect = "2 1 4 1"
+
+[[frq]]
+id = "int-vector"
+topics = ["vectors", "rules", "leaks"]
+lesson = 42
+title = "Build a vector from a raw array"
+kind = "function"
+leaks = true
+prompt = '''
+Finish `IntVector`, a growing array that owns memory on the free store. Do not use `std::vector` or smart pointers.
+
+- `PushBack` adds at the end. When the array is full, the capacity doubles, or becomes 1 if it was 0.
+- `Insert(index, value)` puts `value` at `index` and moves the later elements one place to the right. `index` may equal `Size()`. A larger index throws `std::out_of_range` and changes nothing.
+- `At(index)` returns a reference, and throws `std::out_of_range` if there is no such element.
+- The destructor, copy constructor and copy assignment follow the **rule of three**. Copies are deep, and assigning a vector to itself is safe.
+'''
+given = '''
+class IntVector {
+ public:
+  IntVector() = default;
+  ~IntVector();
+  IntVector(const IntVector& other);
+  IntVector& operator=(const IntVector& other);
+
+  void PushBack(int value);
+  void Insert(std::size_t index, int value);
+  int& At(std::size_t index);
+  std::size_t Size() const { return size_; }
+  std::size_t Capacity() const { return capacity_; }
+
+ private:
+  int* data_ = nullptr;
+  std::size_t size_ = 0;
+  std::size_t capacity_ = 0;
+};
+'''
+starter = '''
+IntVector::~IntVector() {}
+
+IntVector::IntVector(const IntVector& other) {}
+
+IntVector& IntVector::operator=(const IntVector& other) { return *this; }
+
+void IntVector::PushBack(int value) {}
+
+void IntVector::Insert(std::size_t index, int value) {}
+
+int& IntVector::At(std::size_t index) { throw std::out_of_range("not written yet"); }
+'''
+solution = '''
+IntVector::~IntVector() { delete[] data_; }
+
+IntVector::IntVector(const IntVector& other)
+    : data_(other.capacity_ == 0 ? nullptr : new int[other.capacity_]),
+      size_(other.size_),
+      capacity_(other.capacity_) {
+  for (std::size_t i = 0; i < size_; ++i) {
+    data_[i] = other.data_[i];
+  }
+}
+
+IntVector& IntVector::operator=(const IntVector& other) {
+  if (this != &other) {
+    int* copy = other.capacity_ == 0 ? nullptr : new int[other.capacity_];
+    for (std::size_t i = 0; i < other.size_; ++i) {
+      copy[i] = other.data_[i];
+    }
+    delete[] data_;
+    data_ = copy;
+    size_ = other.size_;
+    capacity_ = other.capacity_;
+  }
+  return *this;
+}
+
+void IntVector::PushBack(int value) { Insert(size_, value); }
+
+void IntVector::Insert(std::size_t index, int value) {
+  if (index > size_) {
+    throw std::out_of_range("Insert: bad index");
+  }
+  if (size_ == capacity_) {
+    std::size_t bigger = capacity_ == 0 ? 1 : capacity_ * 2;
+    int* grown = new int[bigger];
+    for (std::size_t i = 0; i < size_; ++i) {
+      grown[i] = data_[i];
+    }
+    delete[] data_;
+    data_ = grown;
+    capacity_ = bigger;
+  }
+  for (std::size_t i = size_; i > index; --i) {
+    data_[i] = data_[i - 1];
+  }
+  data_[index] = value;
+  ++size_;
+}
+
+int& IntVector::At(std::size_t index) {
+  if (index >= size_) {
+    throw std::out_of_range("At: bad index");
+  }
+  return data_[index];
+}
+'''
+hint = '''Write `Insert` first: check the index, grow if full, then shift from the back towards `index`. `PushBack` is `Insert` at `size_`. In the assignment, make the copy before you delete the old array.'''
+takeaway = '''A class that owns a raw array needs all three: a destructor, a copy constructor, and a copy assignment that survives `v = v`.'''
+rubric = [
+  "Growing allocates, copies, frees the old array, and then updates the pointer and the capacity.",
+  "`Insert` shifts from the back, and a bad index throws before anything changes.",
+  "The destructor uses `delete[]`, and the copy constructor makes its own array.",
+  "Copy assignment frees the old array and handles assigning to itself.",
+]
+[[frq.tests]]
+run = '''IntVector v;
+for (int i = 1; i <= 5; ++i) v.PushBack(i * 10);
+for (std::size_t i = 0; i < v.Size(); ++i) std::cout << v.At(i) << " ";
+std::cout << "| " << v.Size() << " " << v.Capacity();'''
+expect = "10 20 30 40 50 | 5 8"
+[[frq.tests]]
+run = '''IntVector v;
+v.Insert(0, 3);
+v.Insert(0, 1);
+v.Insert(1, 2);
+v.Insert(3, 4);
+for (std::size_t i = 0; i < v.Size(); ++i) std::cout << v.At(i) << " ";
+try { v.Insert(9, 0); } catch (const std::out_of_range&) { std::cout << "threw " << v.Size(); }'''
+expect = "1 2 3 4 threw 4"
+[[frq.tests]]
+run = '''IntVector a;
+a.PushBack(1);
+a.PushBack(2);
+IntVector b = a;
+b.At(0) = 99;
+b.PushBack(3);
+std::cout << a.At(0) << " " << a.Size() << " " << b.At(0) << " " << b.Size();'''
+expect = "1 2 99 3"
+[[frq.tests]]
+run = '''IntVector a;
+a.PushBack(7);
+IntVector b;
+b.PushBack(1);
+b.PushBack(2);
+b = a;
+IntVector& same = b;
+b = same;
+std::cout << b.Size() << " " << b.At(0) << " ";
+a = IntVector();
+std::cout << a.Size();
+try { a.At(0); } catch (const std::out_of_range&) { std::cout << " threw"; }'''
+expect = "1 7 0 threw"
+
+[[frq]]
+id = "bug-hunt"
+topics = ["leaks", "rules", "sanitizers", "valgrind"]
+lesson = 54
+title = "Find four memory bugs"
+kind = "written"
+prompt = '''
+This class compiles, but it has four separate memory mistakes. `Longest` is only called on a `Roster` that has at least one name.
+
+**For each mistake:** give the line, say what goes wrong when the program runs, name the kind of report you would expect from AddressSanitizer or Valgrind, and write the corrected code.
+'''
+code = '''
+class Roster {
+ public:
+  explicit Roster(int n) : names_(new std::string[n]), size_(n) {}
+  ~Roster() { delete names_; }
+  Roster(const Roster& other) : names_(other.names_), size_(other.size_) {}
+  Roster& operator=(const Roster& other) {
+    if (this == &other) { return *this; }
+    names_ = new std::string[other.size_];
+    size_ = other.size_;
+    for (int i = 0; i < size_; ++i) { names_[i] = other.names_[i]; }
+    return *this;
+  }
+  const std::string& Longest() const {
+    int best = 0;
+    for (int i = 1; i <= size_; ++i) {
+      if (names_[i].size() > names_[best].size()) { best = i; }
+    }
+    return names_[best];
+  }
+
+ private:
+  std::string* names_;
+  int size_;
+};
+'''
+answer = '''
+**Line 4: the wrong form of delete.** The array came from `new[]`, so `delete names_` is undefined behavior, and it does not destroy every string. AddressSanitizer reports `alloc-dealloc-mismatch` or a bad free. Valgrind reports a mismatched or invalid free.
+
+```cpp
+~Roster() { delete[] names_; }
+```
+
+**Line 5: a shallow copy.** Both objects hold the same pointer. When the first is destroyed, the other has a dangling pointer, and the second destructor frees the array again. The report is `heap-use-after-free` or `attempting double-free`, or an invalid read or free in Valgrind.
+
+```cpp
+Roster(const Roster& other)
+    : names_(new std::string[other.size_]), size_(other.size_) {
+  for (int i = 0; i < size_; ++i) { names_[i] = other.names_[i]; }
+}
+```
+
+**Line 8: a leak in the assignment.** The old array is never freed, and the only pointer to it is overwritten. LeakSanitizer or Valgrind reports the block as lost (`definitely lost`). Allocate first, then free, so that a failed `new` leaves the object unchanged.
+
+```cpp
+std::string* copy = new std::string[other.size_];
+for (int i = 0; i < other.size_; ++i) { copy[i] = other.names_[i]; }
+delete[] names_;
+names_ = copy;
+size_ = other.size_;
+```
+
+**Line 15: one step past the end.** With `i <= size_`, the last pass reads `names_[size_]`, which does not exist. AddressSanitizer reports `heap-buffer-overflow`, and Valgrind an invalid read.
+
+```cpp
+for (int i = 1; i < size_; ++i) {
+```
+'''
+rubric = [
+  "`delete` in place of `delete[]` (line 4), with the report and the fix.",
+  "The shallow copy constructor (line 5), with the double free or dangling pointer it causes and a deep copy as the fix.",
+  "The leak in the assignment (line 8), with the old array freed in the fix.",
+  "The loop that goes one past the end (line 15), reported as a heap buffer overflow or an invalid read.",
+]

@@ -34,14 +34,15 @@ The course publishes a topic list but no study materials. Here is that list, wit
 | Smart pointers | [unique_ptr, shared_ptr and weak_ptr](lesson:79) |
 | Design patterns | [Strategy, factory, observer, mediator](lesson:80), [iterators](lesson:58) |
 
-**Not covered here:** SQLite, binary file streams and MemorySanitizer. All three are on the Spring 2023 list. The [HKN student guide](https://wiki.hkn.illinois.edu/proficiency%20exams/CS128), written in July 2023, says the course has stopped covering SQLite.
+**Not covered in the lessons:** SQLite, binary file streams and MemorySanitizer. All three are on the Spring 2023 list, so the [practice tests](practice-tests.html) ask about them and explain the answers. The [HKN student guide](https://wiki.hkn.illinois.edu/proficiency%20exams/CS128), written in July 2023, says the course has stopped covering SQLite.
 
 ## How to prepare
 
 1. **Find your gaps first.** Go to the drill at the end of each lesson and answer it before you read. If you get everything right, move on. If not, read the lesson.
 2. **Write code every day.** The HKN guide says programming questions make up most of the score. Do the four problems at the end of each lesson in VS Code, since the exam uses it too.
 3. **Rebuild the data structures from memory.** Write a linked list, a vector and a binary search tree, each with a destructor and copy operations. Run them with AddressSanitizer until it reports nothing.
-4. **Come back to what you missed.** The [review page](review.html) brings your missed questions back until you know them.
+4. **Take the seven practice tests.** [They](practice-tests.html) cover every topic on the list between them, and the last one is a full three-hour mock exam. Each has 16 multiple-choice questions and 3 longer ones.
+5. **Come back to what you missed.** The [review page](review.html) brings your missed questions back until you know them.
 
 ## Practice questions
 
@@ -49,7 +50,7 @@ These six are from the lessons. Decide on an answer before you open it.
 
 @@SAMPLES@@
 
-There are over a thousand more in [the lessons](index.html).
+There are over a thousand more in [the lessons](index.html), and 112 new ones in the [practice tests](practice-tests.html).
 
 ## Common questions
 

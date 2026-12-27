@@ -6,6 +6,7 @@ import json
 import re
 
 import build as B
+import exams
 import quiz
 
 ROOT = B.ROOT
@@ -55,6 +56,19 @@ def js(obj):
 
 # ------------------------------------------------------------ question data
 
+def exercise_data(q):
+    """The JSON the page needs for one coding exercise."""
+    lang = "cpp" if q["kind"] != "files" else ("make" if q["save_as"].lower().startswith("makefile") else "sh")
+    return {
+        "title": q["title"], "kind": q["kind"], "lang": lang, "prompt": md(q["prompt"]),
+        "given": code_lines(q["given"], lang, False) if q.get("given") else "",
+        "starter": q["starter"].strip("\n") + "\n", "solution": q["solution"].strip("\n") + "\n",
+        "hint": md(q["hint"]), "takeaway": inline(q["takeaway"]), "saveAs": q.get("save_as", ""),
+        "tests": [{"run": t.get("run", "").strip("\n"), "stdin": t.get("stdin", ""),
+                   "args": t.get("args", []), "expect": t["expect"].strip("\n")} for t in q["tests"]],
+    }
+
+
 def bank_for(n, data, sec_ids):
     """The JSON the page needs for one lesson's questions and exercises."""
     items = {}
@@ -81,17 +95,7 @@ def bank_for(n, data, sec_ids):
                 it["why"] = inline(q["why"])
                 it["free"] = q.get("verify") == "output"
             items[q["id"]] = it
-    code = {}
-    for q in data["code"]:
-        lang = "cpp" if q["kind"] != "files" else ("make" if q["save_as"].lower().startswith("makefile") else "sh")
-        code[q["id"]] = {
-            "title": q["title"], "kind": q["kind"], "lang": lang, "prompt": md(q["prompt"]),
-            "given": code_lines(q["given"], lang, False) if q.get("given") else "",
-            "starter": q["starter"].strip("\n") + "\n", "solution": q["solution"].strip("\n") + "\n",
-            "hint": md(q["hint"]), "takeaway": inline(q["takeaway"]), "saveAs": q.get("save_as", ""),
-            "tests": [{"run": t.get("run", "").strip("\n"), "stdin": t.get("stdin", ""),
-                       "args": t.get("args", []), "expect": t["expect"].strip("\n")} for t in q["tests"]],
-        }
+    code = {q["id"]: exercise_data(q) for q in data["code"]}
     return {"n": n, "title": B.TITLES[n], "slug": B.slug(n), "items": items, "code": code}
 
 
@@ -147,6 +151,7 @@ def topbar(base, here):
     {link("review.html", "Review", "review", '<span class="badge" data-due hidden></span>')}
     {link("playground.html", "Playground", "playground")}
     {link("proficiency-exam.html", "Prof exam", "exam")}
+    {link("practice-tests.html", "Tests", "tests")}
   </nav>
   <div class="tools">
     <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
@@ -512,7 +517,7 @@ def build_exam():
 
 
 def build_sitemap(built):
-    paths = ["", "proficiency-exam.html"] + [f"lessons/{B.slug(n)}.html" for n in built]
+    paths = ["", "proficiency-exam.html", "practice-tests.html"] + [f"practice-test-{n}.html" for n in exams.numbers()] + [f"lessons/{B.slug(n)}.html" for n in built]
     urls = "".join(f"<url><loc>{SITE}{p}</loc></url>\n" for p in paths)
     (ROOT / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n'
                                       f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n')
@@ -532,7 +537,7 @@ def build_index(info):
 {topbar("", "index")}
 <main class="wide">
   <h1 class="site-title">CS 128 study guide</h1>
-  <p class="intro">Free, unofficial C++ lessons and practice questions for CS 128 at the University of Illinois (UIUC). Taking the prof exam? <a href="proficiency-exam.html">Read the exam guide</a> first.</p>
+  <p class="intro">Free, unofficial C++ lessons and practice questions for CS 128 at the University of Illinois (UIUC). Taking the prof exam? <a href="proficiency-exam.html">Read the exam guide</a> first, then take the <a href="practice-tests.html">seven practice tests</a>.</p>
   <section class="today" data-today></section>
   <nav class="jump" aria-label="Jump to week"><span>Week</span>{jump}</nav>
   {weeks}
@@ -577,6 +582,7 @@ def build_all():
         problems.update(problem_data(probs))
         for q in data["code"]:
             exercises[f"{n:02d}.{q['id']}"] = {k: q[k] for k in ("kind", "given", "tests", "leaks", "save_as") if k in q}
+    exercises.update(exams.exercises())
     keep = {f"{B.slug(n)}.html" for n in built}
     for f in OUT.glob("*.html"):
         if f.name not in keep:
@@ -590,5 +596,6 @@ def build_all():
     build_review()
     build_playground()
     build_exam()
+    exams.build_all()
     build_sitemap(built)
     return built

@@ -1,0 +1,516 @@
+title = "Tools, types and tracing"
+focus = "The command line, compiling, make, git and GDB, plus how types are stored and how to trace code by hand."
+minutes = 90
+
+[[mcq]]
+id = "redirect-twice"
+topics = ["shell"]
+lesson = 14
+ask = '''A folder holds `main.cc`, `area.cc` and `area.hpp`. You run these two commands. What is in `files.txt` afterwards?'''
+lang = "sh"
+code = '''
+ls *.cc > files.txt
+ls *.hpp > files.txt
+'''
+right = ['''Only `area.hpp`''', '''`>` empties the file before writing, so the second command throws away what the first one saved.''']
+wrong = [
+  ['''All three file names''', '''That is what `>>` would give. `>>` appends to the end of the file, while `>` starts the file again.'''],
+  ['''Only `area.cc` and `main.cc`''', '''The shell does not protect an existing file. The second `>` empties it and writes the new output.'''],
+  ['''Nothing, because the file already exists''', '''Redirecting to a file that exists is not an error by default. The shell simply overwrites it.'''],
+]
+
+[[mcq]]
+id = "count-sources"
+topics = ["shell"]
+lesson = 14
+ask = '''Which command prints how many `.cc` files are in the current folder?'''
+right = ['''`ls *.cc | wc -l`''', '''`ls` prints one name per line when its output goes to a pipe, and `wc -l` counts the lines it receives.''']
+wrong = [
+  ['''`wc -l *.cc`''', '''This opens the files and counts the lines of code inside them, not the files themselves.'''],
+  ['''`ls *.cc > wc -l`''', '''`>` sends output to a file, so this creates a file named `wc`. Connecting two programs takes a pipe, `|`.'''],
+  ['''`cat *.cc | wc -l`''', '''`cat` prints the contents of the files, so this counts the lines of code in all of them together.'''],
+]
+
+[[mcq]]
+id = "relative-copy"
+topics = ["shell"]
+lesson = 14
+ask = '''You are in `/home/ana/cs128/mp1/src`. Every folder in this command exists. Where does the copy end up?'''
+lang = "sh"
+code = '''
+cp ../includes/list.hpp ../../mp2
+'''
+right = ['''`/home/ana/cs128/mp2/list.hpp`''', '''`..` is `mp1` and `../..` is `cs128`, so the target is `cs128/mp2`. That is a folder, so the file keeps its name inside it.''']
+wrong = [
+  ['''`/home/ana/cs128/mp1/mp2/list.hpp`''', '''This goes up only one level. `../..` climbs twice from `src`: first to `mp1`, then to `cs128`.'''],
+  ['''`/home/ana/mp2/list.hpp`''', '''This goes up three levels. Two steps up from `src` is `cs128`, not `ana`.'''],
+  ['''`/home/ana/cs128/mp2/includes/list.hpp`''', '''`cp` copies the file and not the path that led to it, so no `includes` folder is involved in the target.'''],
+]
+
+[[mcq]]
+id = "undefined-symbol"
+topics = ["clang"]
+lesson = 20
+ask = '''`main.cc` includes `area.hpp`, which declares `Area`. The function is defined in `area.cc`. Which step of this build fails?'''
+lang = "sh"
+code = '''
+clang++ -std=c++20 main.cc -o app
+'''
+right = ['''Linking the object code into `app`''', '''The declaration is enough to compile `main.cc`. The linker then looks for the body of `Area`, and `area.cc` was never given to it.''']
+wrong = [
+  ['''Preprocessing the `#include` line''', '''The header exists, so its text is pasted in without trouble. The preprocessor never checks whether functions have bodies.'''],
+  ['''Compiling the call to `Area`''', '''The compiler needs only the declaration to check the call. It trusts that the body is in some other file.'''],
+  ['''Running the finished program''', '''There is no program to run. A missing function body is found while building, when the linker resolves names.'''],
+]
+
+[[mcq]]
+id = "stale-objects"
+topics = ["make"]
+lesson = 21
+ask = '''The project is fully built. You change `queue.hpp` and run `make`. Which files does `make` rebuild?'''
+lang = "make"
+code = '''
+app: main.o queue.o log.o
+	clang++ main.o queue.o log.o -o app
+main.o: main.cc queue.hpp
+	clang++ -c main.cc
+queue.o: queue.cc queue.hpp
+	clang++ -c queue.cc
+log.o: log.cc log.hpp
+	clang++ -c log.cc
+'''
+right = ['''`main.o`, `queue.o` and `app`''', '''Both objects list `queue.hpp`, so they are older than something they depend on. `app` depends on those objects, so it is linked again.''']
+wrong = [
+  ['''`queue.o` and `app`''', '''`main.o` also lists `queue.hpp` as a dependency, so it is out of date too.'''],
+  ['''`main.o` and `queue.o`''', '''The default goal is `app`. Once two of its objects are newer than it is, `app` has to be linked again.'''],
+  ['''`main.o`, `queue.o`, `log.o` and `app`''', '''Nothing `log.o` depends on has changed, so `make` leaves it alone. Skipping that work is what `make` is for.'''],
+]
+
+[[mcq]]
+id = "phony-clean"
+topics = ["make"]
+lesson = 21
+ask = '''Someone adds a file named `clean` to the project. Now `make clean` says `'clean' is up to date` and deletes nothing. Which line fixes the Makefile?'''
+lang = "make"
+code = '''
+clean:
+	rm -f *.o app
+'''
+right = ['''`.PHONY: clean`''', '''A phony target is not a file, so `make` stops comparing it with the file on disk and always runs its commands.''']
+wrong = [
+  ['''`clean: *.o app`''', '''Now `clean` is rebuilt only when one of those files is newer than the file `clean`. It still depends on file times.'''],
+  ['''`all: clean`''', '''This makes `all` depend on `clean`. The target `clean` itself is still treated as a file that is up to date.'''],
+  ['''`clean: clean`''', '''A target that depends on itself is a circular dependency. `make` drops it and still sees an up-to-date file.'''],
+]
+
+[[mcq]]
+id = "staged-then-edited"
+topics = ["git"]
+lesson = 22
+ask = '''`score.cc` is already tracked. After these steps, what does the new commit contain?'''
+lang = "text"
+code = '''
+1. Fix a bug in score.cc
+2. git add score.cc
+3. Rename a variable in score.cc
+4. git commit -m "Fix scoring"
+'''
+right = ['''The bug fix but not the rename''', '''`git add` stages the file as it is at that moment. The rename came later, so it is still an unstaged change after the commit.''']
+wrong = [
+  ['''Both the bug fix and the rename''', '''A commit saves what is staged, not what is on disk. You would need a second `git add` to include the rename.'''],
+  ['''The rename but not the bug fix''', '''The bug fix was staged in step 2 and nothing removed it. The rename is the change that was never staged.'''],
+  ['''Neither, because the staged copy is out of date''', '''Editing a file after staging it does not cancel the staged version. Git keeps that version and commits it.'''],
+]
+
+[[mcq]]
+id = "merge-conflict"
+topics = ["git"]
+lesson = 22
+ask = '''On `main` and on `feature`, the same line of `list.cc` was changed in different ways. You are on `main` and run `git merge feature`. What happens?'''
+right = ['''Git marks both versions in the file and waits for you''', '''This is a merge conflict. You edit the file to the version you want, `git add` it, and commit to finish the merge.''']
+wrong = [
+  ['''Git keeps the version from the newer commit''', '''Git never picks a side by date. If both branches changed the same line, a person has to decide.'''],
+  ['''Git keeps the version on `main`, the current branch''', '''Being on a branch does not make its version win. Git reports a conflict and leaves both versions in the file.'''],
+  ['''Git deletes the line and commits the merge''', '''Git does not commit while there is a conflict. Both versions stay in the file between conflict markers.'''],
+]
+
+[[mcq]]
+id = "fetch-not-pull"
+topics = ["git"]
+lesson = 22
+ask = '''You want to see what a teammate pushed before any of your files change. Which command do you run first?'''
+right = ['''`git fetch`''', '''It downloads the new commits and updates `origin/main`, but your branch and files stay as they are. You can then compare and merge.''']
+wrong = [
+  ['''`git pull`''', '''`git pull` fetches and then merges in one step, so your files change before you have looked at anything.'''],
+  ['''`git status`''', '''This compares your files with commits you already have. It does not contact the server.'''],
+  ['''`git checkout main`''', '''This switches to your own copy of `main`. It downloads nothing, so your teammate's commits are still missing.'''],
+]
+
+[[mcq]]
+id = "step-into"
+topics = ["gdb"]
+lesson = 18
+ask = '''GDB is stopped at this line. You suspect a bug inside `Average`. Which command stops on the first line of its body?'''
+lang = "text"
+code = '''
+12        double mean = Average(scores);
+(gdb)
+'''
+right = ['''`step`''', '''`step` runs to the next source line, and it follows a call into the function when that function has debug information.''']
+wrong = [
+  ['''`next`''', '''`next` also moves one line, but it treats the whole call as part of that line. It stops at line 13.'''],
+  ['''`continue`''', '''`continue` runs until a breakpoint or the end of the program. Without a breakpoint in `Average`, it goes straight past.'''],
+  ['''`finish`''', '''`finish` runs until the current function returns. It takes you out of a function, not into one.'''],
+]
+
+[[mcq]]
+id = "backtrace-caller"
+topics = ["gdb"]
+lesson = 18
+ask = '''A program crashes in GDB and you type `bt`. Where should you look for the code that passed the bad pointer?'''
+lang = "text"
+code = '''
+Program received signal SIGSEGV
+#0  Length (head=0x0) at list.cc:14
+#1  Report (list=0x7ffe) at report.cc:31
+#2  main () at main.cc:9
+'''
+right = ['''`report.cc`, line 31''', '''Frame 0 is where the program crashed, with `head` null. Frame 1 is its caller, so the null pointer was passed at line 31 of `report.cc`.''']
+wrong = [
+  ['''`list.cc`, line 14''', '''This is where the null pointer was used, not where it came from. The argument was already null when `Length` began.'''],
+  ['''`main.cc`, line 9''', '''`main` called `Report`, and that call passed a pointer that is not null. The null appears one level further down.'''],
+  ['''The line after `main.cc`, line 9''', '''A backtrace lists calls that are still running. Nothing after line 9 has run yet.'''],
+]
+
+[[mcq]]
+id = "empty-size"
+topics = ["types", "trace"]
+lesson = 2
+ask = '''What does this print?'''
+code = '''
+std::vector<int> v;
+if (v.size() - 1 > 0) {
+  std::cout << "big";
+} else {
+  std::cout << "small";
+}
+'''
+verify = "output"
+right = ['''`big`''', '''`size()` is unsigned, and an unsigned `0 - 1` wraps around to the largest value of its type. That is far above 0.''']
+wrong = [
+  ['''`small`''', '''This would be right if the result were -1. An unsigned type has no negative values, so the subtraction wraps around instead.'''],
+  ['''`bigsmall`''', '''Only one branch of an `if`/`else` runs, whatever the condition turns out to be.'''],
+  ['''`0`''', '''Nothing prints the size. The value is only used in the condition.'''],
+]
+
+[[mcq]]
+id = "binary-fractions"
+topics = ["types"]
+lesson = 2
+ask = '''What does this print?'''
+code = '''
+bool a = 0.1 + 0.2 == 0.3;
+bool b = 0.25 + 0.5 == 0.75;
+std::cout << a << " " << b;
+'''
+verify = "output"
+right = ['''`0 1`''', '''0.1, 0.2 and 0.3 have no exact binary form, so the rounded sum misses. 0.25, 0.5 and 0.75 are sums of powers of two and are stored exactly.''']
+wrong = [
+  ['''`1 1`''', '''This is true on paper. A `double` stores the nearest binary fraction to 0.1 and 0.2, and those small errors show up in the sum.'''],
+  ['''`0 0`''', '''Not every `double` is approximate. Halves and quarters are powers of two, so they are exact.'''],
+  ['''`1 0`''', '''This has them the wrong way round. The tenths are the ones that binary cannot store exactly.'''],
+]
+
+[[mcq]]
+id = "three-conversions"
+topics = ["types"]
+lesson = 3
+ask = '''What does this print?'''
+code = '''
+double half = 7 / 2;
+int whole = static_cast<int>(-3.9);
+char letter = 'A' + 2;
+std::cout << half << " " << whole << " " << letter;
+'''
+verify = "output"
+right = ['''`3 -3 C`''', '''`7 / 2` is integer division, done before the result becomes a `double`. The cast drops the fraction, towards zero. `'A' + 2` is the code for `C`.''']
+wrong = [
+  ['''`3.5 -3 C`''', '''The type of the variable does not change how the division is done. Both operands are `int`, so the fraction is already gone.'''],
+  ['''`3 -4 C`''', '''Converting to `int` removes the fraction, which moves -3.9 towards zero. It does not round, and it does not go down.'''],
+  ['''`3 -3 67`''', '''The sum is an `int`, 67, but it is stored in a `char`. Printing a `char` shows the character.'''],
+]
+
+[[mcq]]
+id = "eight-bits"
+topics = ["types"]
+lesson = 3
+ask = '''A `std::int8_t` has 8 bits and uses two's complement. What does this print in C++20?'''
+code = '''
+int big = 200;
+auto small = static_cast<std::int8_t>(big);
+std::cout << static_cast<int>(small);
+'''
+verify = "output"
+right = ['''`-56`''', '''The low 8 bits of 200 are kept. The top one has the weight -128, so the value is 200 - 256 = -56.''']
+wrong = [
+  ['''`200`''', '''The largest `std::int8_t` is 127. The value cannot survive the trip through 8 bits.'''],
+  ['''`127`''', '''The conversion does not stop at the largest value. It keeps the low bits and reads them as a signed number.'''],
+  ['''`72`''', '''This is 200 - 128, which ignores the sign bit. In two's complement that bit counts as -128, not 0.'''],
+]
+
+[[mcq]]
+id = "print-after-call"
+topics = ["trace"]
+lesson = 37
+ask = '''What does this print?'''
+code = '''
+void Show(int n) {
+  if (n == 0) {
+    return;
+  }
+  Show(n / 2);
+  std::cout << n % 2;
+}
+
+int main() { Show(6); }
+'''
+verify = "output"
+right = ['''`110`''', '''The calls are 6, 3, 1, 0. Each prints after the deeper call returns, so the order is 1 % 2, 3 % 2, 6 % 2.''']
+wrong = [
+  ['''`011`''', '''This is the order if each call printed before calling itself. Here the print comes after, so the deepest call prints first.'''],
+  ['''`0110`''', '''The call with 0 returns before it reaches the print, so it adds no digit.'''],
+  ['''`0`''', '''The recursive call does not end the function. When it returns, each earlier call continues with its own print.'''],
+]
+
+[[frq]]
+id = "makefile"
+topics = ["make", "clang"]
+lesson = 21
+title = "Write the whole Makefile"
+kind = "files"
+save_as = "Makefile"
+prompt = '''
+A project has these files. The folders `obj` and `bin` already exist.
+
+- `src/main.cc`, which includes `stats.hpp`
+- `src/stats.cc`, which includes `stats.hpp`
+- `includes/stats.hpp`
+
+Write a Makefile so that:
+
+1. `make` builds the program `bin/stats` from `obj/main.o` and `obj/stats.o`, with `clang++` and C++20.
+2. Each object is compiled in its own rule. The compiler finds the header through `-I includes`.
+3. After an edit, only what depends on the edited file is rebuilt. A change to the header rebuilds both objects.
+4. `make clean` deletes the program and the objects, even if the project has a file named `clean`.
+
+Press Tab in the editor for a real tab.
+'''
+starter = '''
+bin/stats:
+	echo "your commands here"
+'''
+solution = '''
+CXX = clang++
+CXXFLAGS = -std=c++20 -Wall -g -I includes
+
+bin/stats: obj/main.o obj/stats.o
+	$(CXX) obj/main.o obj/stats.o -o bin/stats
+
+obj/main.o: src/main.cc includes/stats.hpp
+	$(CXX) $(CXXFLAGS) -c src/main.cc -o obj/main.o
+
+obj/stats.o: src/stats.cc includes/stats.hpp
+	$(CXX) $(CXXFLAGS) -c src/stats.cc -o obj/stats.o
+
+.PHONY: clean
+clean:
+	rm -f bin/stats bin/stats.exe obj/main.o obj/stats.o
+'''
+hint = '''You need four rules: the program, two objects, and `clean`. The first rule in the file is the one that plain `make` builds.'''
+takeaway = '''List every file a target is made from, headers included, and mark targets that are not files as phony.'''
+rubric = [
+  "The program's rule comes first, depends on both objects, and links them.",
+  "Each object has its own rule that compiles one source file with `-c`.",
+  "Both object rules list the header as a dependency.",
+  "`clean` is declared `.PHONY` and removes the program and the objects.",
+]
+[[frq.tests]]
+run = '''mkdir -p src includes obj bin
+echo 'int Total(int a, int b);' > includes/stats.hpp
+printf '#include "stats.hpp"\nint Total(int a, int b) { return a + b; }\n' > src/stats.cc
+printf '#include <iostream>\n#include "stats.hpp"\nint main() { std::cout << Total(30, 12) << "\\n"; }\n' > src/main.cc
+make > log.txt 2>&1 || cat log.txt
+./bin/stats'''
+expect = "42"
+[[frq.tests]]
+run = '''mkdir -p src includes obj bin
+touch -t 202601010000 src/main.cc src/stats.cc includes/stats.hpp
+touch -t 202601020000 obj/main.o obj/stats.o
+touch -t 202601030000 bin/stats
+touch src/stats.cc            # edit one source file
+make -n 2>&1 | grep -c 'src/' # how many files are compiled?
+touch includes/stats.hpp      # edit the header
+make -n 2>&1 | grep -c "src/"'''
+expect = '''1
+2'''
+[[frq.tests]]
+run = '''mkdir -p src includes obj bin
+touch clean bin/stats obj/main.o obj/stats.o
+make clean > /dev/null 2>&1
+ls bin obj | grep -c stats'''
+expect = "0"
+
+[[frq]]
+id = "argument-tool"
+topics = ["solve", "shell", "text-io"]
+lesson = 16
+title = "A small command-line tool"
+kind = "program"
+prompt = '''
+Write a program that takes one command-line argument, reads integers from standard input until there are no more, and prints one line.
+
+| Argument | Prints |
+| --- | --- |
+| `count` | how many integers were read |
+| `sum` | their total |
+| `max` | the largest one, or `none` if there were no integers |
+
+If the argument is missing, if there is more than one, or if it is not one of these three words, print `usage: count|sum|max` and read nothing.
+
+The numbers can all be negative. The total fits in a `long long` but may not fit in an `int`.
+'''
+starter = '''
+#include <iostream>
+#include <string>
+
+int main(int argc, char* argv[]) {
+  // your code here
+}
+'''
+solution = '''
+#include <iostream>
+#include <string>
+
+int main(int argc, char* argv[]) {
+  const std::string kUsage = "usage: count|sum|max";
+  if (argc != 2) {
+    std::cout << kUsage << "\n";
+    return 0;
+  }
+  std::string mode = argv[1];
+  if (mode != "count" && mode != "sum" && mode != "max") {
+    std::cout << kUsage << "\n";
+    return 0;
+  }
+  int count = 0;
+  long long sum = 0;
+  int max = 0;
+  int value = 0;
+  while (std::cin >> value) {
+    if (count == 0 || value > max) {
+      max = value;
+    }
+    ++count;
+    sum += value;
+  }
+  if (mode == "count") {
+    std::cout << count << "\n";
+  } else if (mode == "sum") {
+    std::cout << sum << "\n";
+  } else if (count == 0) {
+    std::cout << "none\n";
+  } else {
+    std::cout << max << "\n";
+  }
+}
+'''
+hint = '''`argv[0]` is the program's own name, so one argument means `argc == 2`. Copy `argv[1]` into a `std::string` before comparing it.'''
+takeaway = '''Check `argc` before touching `argv[1]`, and start a maximum from the first value, never from 0.'''
+rubric = [
+  "`argc` is checked before `argv[1]` is used, and a wrong word prints the usage line.",
+  "The loop stops when a read fails, so no value is counted twice.",
+  "The maximum starts from the first value, so all-negative input works.",
+  "The total uses a type wider than `int`.",
+]
+[[frq.tests]]
+args = ["sum"]
+stdin = "2000000000 2000000000 -5"
+expect = "3999999995"
+[[frq.tests]]
+args = ["max"]
+stdin = "-8 -3 -20"
+expect = "-3"
+[[frq.tests]]
+args = ["max"]
+stdin = ""
+expect = "none"
+[[frq.tests]]
+args = ["count"]
+stdin = "4 4 4 4"
+expect = "4"
+[[frq.tests]]
+stdin = "1 2"
+expect = "usage: count|sum|max"
+[[frq.tests]]
+args = ["average"]
+stdin = "1 2"
+expect = "usage: count|sum|max"
+
+[[frq]]
+id = "number-bases"
+topics = ["types", "trace", "solve"]
+lesson = 37
+title = "Numbers as digits and bits"
+kind = "function"
+prompt = '''
+Write two functions.
+
+**`ToBase(n, base)`** returns `n` written in a base from 2 to 16, using the digits `0` to `9` and then `a` to `f`. Write it **recursively**, with no loop. `ToBase(0, 2)` is `"0"`.
+
+**`Bits(value)`** returns the 8 bits that store a signed 8-bit integer in two's complement, with the most significant bit first. `Bits(5)` is `"00000101"` and `Bits(-1)` is `"11111111"`.
+'''
+starter = '''
+std::string ToBase(unsigned int n, unsigned int base) {
+  return "";
+}
+
+std::string Bits(std::int8_t value) {
+  return "";
+}
+'''
+solution = '''
+std::string ToBase(unsigned int n, unsigned int base) {
+  const std::string kDigits = "0123456789abcdef";
+  std::string last(1, kDigits.at(n % base));
+  if (n < base) {
+    return last;
+  }
+  return ToBase(n / base, base) + last;
+}
+
+std::string Bits(std::int8_t value) {
+  auto raw = static_cast<std::uint8_t>(value);
+  std::string bits = ToBase(raw, 2);
+  return std::string(8 - bits.size(), '0') + bits;
+}
+'''
+hint = '''The last digit is `n % base`, and the digits before it are the same problem for `n / base`. For `Bits`, convert to `std::uint8_t` first: the bits stay the same but the value is no longer negative.'''
+takeaway = '''A signed and an unsigned type of the same size hold the same bits; only the meaning of the top bit differs.'''
+rubric = [
+  "`ToBase` has a base case for a single digit, which also handles 0.",
+  "The recursive call uses `n / base`, and the last digit is added after it.",
+  "Digits above 9 become letters.",
+  "`Bits` pads to 8 digits and is right for negative values.",
+]
+[[frq.tests]]
+run = '''std::cout << ToBase(10, 2) << " " << ToBase(255, 16) << " " << ToBase(8, 8);'''
+expect = "1010 ff 10"
+[[frq.tests]]
+run = '''std::cout << ToBase(0, 2) << " " << ToBase(4294967295u, 16);'''
+expect = "0 ffffffff"
+[[frq.tests]]
+run = '''std::cout << Bits(5) << " " << Bits(0) << " " << Bits(127);'''
+expect = "00000101 00000000 01111111"
+[[frq.tests]]
+run = '''std::cout << Bits(-1) << " " << Bits(-128) << " " << Bits(-56);'''
+expect = "11111111 10000000 11001000"

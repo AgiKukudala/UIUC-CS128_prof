@@ -1,0 +1,798 @@
+title = "Templates, lists, moves and iterators"
+focus = "Function and class templates, linked lists, the rules of zero, three and five, and writing iterators."
+minutes = 90
+
+[[mcq]]
+id = "two-types"
+topics = ["templates"]
+lesson = 49
+ask = '''Why does the call on line 7 not compile?'''
+code = '''
+template <typename T>
+T Larger(T a, T b) {
+  return a > b ? a : b;
+}
+
+int main() {
+  std::cout << Larger(3, 4.5);
+}
+'''
+verify = "error"
+error_line = 7
+right = ['''`T` would have to be `int` and `double` at once''', '''Each argument suggests a type for `T`, and the two disagree. `Larger<double>(3, 4.5)` settles it, and the 3 is then converted.''']
+wrong = [
+  ['''An `int` cannot be compared with a `double`''', '''`3 > 4.5` is fine on its own. The compiler never gets that far, because it cannot decide what `T` is.'''],
+  ['''A template must always be called with `<...>`''', '''`Larger(3, 4)` works without it, since both arguments agree that `T` is `int`.'''],
+  ['''The return type cannot be found from the call''', '''The return type is `T` as well. It would be known if the arguments agreed.'''],
+]
+
+[[mcq]]
+id = "template-in-source"
+topics = ["templates", "clang"]
+lesson = 51
+ask = '''`Stack<T>` is declared in `stack.hpp`, and its member functions are defined in `stack.cc`. `main.cc` includes the header and uses `Stack<int>`. Both files are compiled and linked. What happens?'''
+right = ['''The linker cannot find the `Stack<int>` functions''', '''The compiler writes the code for `Stack<int>` where it is used, and there it sees no bodies. In `stack.cc` it sees bodies but nobody asks for `int`. Put the bodies in the header.''']
+wrong = [
+  ['''It works, as it does for an ordinary class''', '''An ordinary class has one set of functions to compile. A template has none until some file uses it with a real type.'''],
+  ['''The compiler rejects `Stack<int>` in `main.cc`''', '''The declarations in the header are enough to compile `main.cc`. The missing bodies are noticed later, when linking.'''],
+  ['''The compiler rejects the definitions in `stack.cc`''', '''Those definitions are correct C++. They are just in a place where `main.cc` cannot see them.'''],
+]
+
+[[mcq]]
+id = "missing-equality"
+topics = ["templates"]
+lesson = 50
+ask = '''Which line causes the build to fail?'''
+code = '''
+struct Point {
+  int x;
+  int y;
+};
+
+template <typename T>
+bool Has(const std::vector<T>& items, const T& wanted) {
+  for (const T& item : items) {
+    if (item == wanted) { return true; }
+  }
+  return false;
+}
+
+int main() {
+  std::cout << Has<double>({1.5, 2.5}, 2);
+  std::cout << Has<Point>({{1, 2}}, {1, 2});
+}
+'''
+verify = "error"
+error_line = 9
+right = ['''Line 9, once it is compiled for `Point`''', '''`Has<Point>` needs `==` for two `Point` objects, and nobody wrote one. The template is fine until it is used with a type that lacks an operation.''']
+wrong = [
+  ['''Line 9, whatever type the template is used with''', '''For `double` the same line compiles. A template is checked again for each type it is used with.'''],
+  ['''Line 15, since 2 is an `int` and not a `double`''', '''`T` is given as `double`, so the 2 is converted. Only deduced types have to match exactly.'''],
+  ['''Line 7, since `T` needs a list of allowed types''', '''`typename T` accepts any type. What the body does with it decides which types work.'''],
+]
+
+[[mcq]]
+id = "array-length"
+topics = ["templates"]
+lesson = 50
+ask = '''What does this print?'''
+code = '''
+template <typename T, std::size_t N>
+std::size_t Length(const T (&)[N]) {
+  return N;
+}
+
+int main() {
+  double prices[7] = {1.5, 2.5};
+  std::cout << Length(prices) << " " << Length("cat");
+}
+'''
+verify = "output"
+right = ['''`7 4`''', '''`N` is a template parameter that is a value, and the compiler takes it from the array's type. `prices` has 7 elements, and `"cat"` has 4 characters with the null at its end.''']
+wrong = [
+  ['''`2 3`''', '''`N` comes from the declared size, not from how many values were listed. The literal also stores a null character.'''],
+  ['''`7 3`''', '''The array part is right. A string literal is an array of `char` with one extra element, the null character.'''],
+  ['''`56 4`''', '''56 is `sizeof(prices)`, the number of bytes. `N` counts elements.'''],
+]
+
+[[mcq]]
+id = "relink"
+topics = ["lists", "trace"]
+lesson = 44
+ask = '''What does this print?'''
+code = '''
+struct Node {
+  int value;
+  Node* next;
+};
+
+int main() {
+  Node c{3, nullptr};
+  Node b{2, &c};
+  Node a{1, &b};
+  a.next = b.next;
+  b.next = &a;
+  for (Node* p = &b; p != nullptr; p = p->next) {
+    std::cout << p->value << " ";
+  }
+}
+'''
+verify = "output"
+right = ['''`2 1 3`''', '''`a.next` becomes the address of `c`, and then `b.next` becomes the address of `a`. Starting at `b`, the chain is b, a, c.''']
+wrong = [
+  ['''`2 3`''', '''This misses the last assignment. After it, `b` leads to `a` and not to `c`.'''],
+  ['''`1 2 3`''', '''This is the list before the two assignments. The loop also starts at `b`, not at `a`.'''],
+  ['''`2 1 2 1`''', '''There is no cycle. `a.next` was changed first, so `a` no longer leads back to `b`.'''],
+]
+
+[[mcq]]
+id = "no-tail"
+topics = ["lists"]
+lesson = 44
+ask = '''A singly linked list stores only a `head` pointer. `PushBack` walks to the last node each time. How does the work of building a list with `n` calls to `PushBack` grow?'''
+right = ['''With the square of `n`''', '''The calls walk past 0, 1, 2, and so on up to n - 1 nodes, which adds up to about n²/2 steps. A `tail` pointer makes each call a fixed amount of work.''']
+wrong = [
+  ['''In proportion to `n`''', '''This would need every call to take the same time. Without a `tail` pointer, each call walks the whole list so far.'''],
+  ['''With the logarithm of `n`''', '''Nothing here halves the work. A list can only be walked one node at a time.'''],
+  ['''Not at all, since nodes are never moved''', '''It is true that no nodes are moved, but finding the end still means visiting all of them.'''],
+]
+
+[[mcq]]
+id = "unlink-middle"
+topics = ["lists"]
+lesson = 46
+ask = '''Which statement completes the removal of `node` from the middle of a doubly linked list?'''
+code = '''
+struct Node {
+  int value;
+  Node* prev = nullptr;
+  Node* next = nullptr;
+};
+
+int main() {
+  Node a{1}, b{2}, c{3};
+  a.next = &b; b.prev = &a;
+  b.next = &c; c.prev = &b;
+  Node* node = &b;
+  node->prev->next = node->next;
+  ____
+  std::cout << a.next->value << c.prev->value;
+}
+'''
+verify = "fill"
+prints = "31"
+right = ['''`node->next->prev = node->prev;`''', '''Two pointers lead to `node`: its neighbor's `next` and its other neighbor's `prev`. The line before fixed the first, and this fixes the second.''']
+wrong = [
+  ['''`node->prev->prev = node->next;`''', '''This changes a pointer in the node before, which has nothing to do with `node`. The node after still points back to it.'''],
+  ['''`node->next = node->prev;`''', '''This changes the node that is leaving. The list is defined by the pointers in the nodes that stay.'''],
+  ['''`node->prev = nullptr;`''', '''This also changes only the node that is leaving. The node after it still has a `prev` that leads to it.'''],
+]
+
+[[mcq]]
+id = "teardown-order"
+topics = ["lists", "leaks"]
+lesson = 45
+ask = '''What does AddressSanitizer report for this loop?'''
+code = '''
+struct Node {
+  int value;
+  Node* next;
+};
+
+int main() {
+  Node* head = new Node{1, new Node{2, nullptr}};
+  while (head != nullptr) {
+    delete head;
+    head = head->next;
+  }
+}
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''A read of `next` from a node that was just deleted''', '''After `delete head`, the node is gone, but the next line still looks inside it. Save `head->next` in a variable before deleting.''']
+wrong = [
+  ['''A second delete of the node that holds 2''', '''The program stops at the first mistake, which is a read. No node is deleted twice before that.'''],
+  ['''A read through `head` after it became null''', '''The loop condition stops when `head` is null, so it is never followed then.'''],
+  ['''A leak of the node that holds 2''', '''The loop does try to reach the second node. The trouble is that it reads the link from freed memory.'''],
+]
+
+[[mcq]]
+id = "const-move"
+topics = ["rules", "trace"]
+lesson = 78
+ask = '''What does this print?'''
+code = '''
+const std::vector<int> a = {1, 2, 3};
+std::vector<int> b = std::move(a);
+b.push_back(4);
+std::cout << a.size() << " " << b.size();
+'''
+verify = "output"
+right = ['''`3 4`''', '''Moving takes the contents of the source, which would change it. `a` is `const`, so the move constructor cannot be used, and the copy constructor quietly runs instead.''']
+wrong = [
+  ['''`0 4`''', '''This is what usually happens when `a` is not `const`. A `const` vector cannot give up its elements.'''],
+  ['''`4 4`''', '''The two vectors share nothing. `b` has its own elements, whether they were copied or moved.'''],
+  ['''`0 1`''', '''`b` does receive the three elements before the 4 is added.'''],
+]
+
+[[mcq]]
+id = "rule-of-zero"
+topics = ["rules"]
+lesson = 48
+ask = '''Which class needs no destructor, copy or move functions of its own?'''
+right = ['''One with a `std::string` and a `std::vector<double>`''', '''Both members already copy, move and clean up after themselves, so the functions the compiler writes are right. This is the rule of zero.''']
+wrong = [
+  ['''One with an `int*` that it creates with `new int[n]`''', '''The compiler would copy only the pointer and never delete the array. A class that owns a raw pointer needs all of them.'''],
+  ['''One with a `Node*` to the first node of its own list''', '''Destroying a pointer does not delete what it points to, so the nodes would leak, and copies would share them.'''],
+  ['''One with a `FILE*` that it opens in its constructor''', '''Something has to call `fclose`, and two copies must not both do it. A raw handle needs the same care as raw memory.'''],
+]
+
+[[mcq]]
+id = "growth-copies"
+topics = ["vectors"]
+lesson = 42
+ask = '''A growing array starts with room for 1 element and doubles its room whenever it is full. While 9 elements are added one at a time, how many old elements are copied in total?'''
+right = ['''`15`''', '''It grows when it holds 1, 2, 4 and 8 elements, and each time it copies all of them: 1 + 2 + 4 + 8 = 15. That is less than two copies for each element added.''']
+wrong = [
+  ['''`8`''', '''This counts only the last time it grew. The earlier three also copied everything they held.'''],
+  ['''`36`''', '''This is 1 + 2 + ... + 8, which is the cost of growing by one place every time. Doubling avoids most of that.'''],
+  ['''`7`''', '''This stops at 1 + 2 + 4. With 8 elements in 8 places, the ninth makes it grow once more.'''],
+]
+
+[[mcq]]
+id = "stale-reference"
+topics = ["vectors", "leaks"]
+lesson = 42
+ask = '''Under AddressSanitizer, the last line is an error. Why?'''
+code = '''
+std::vector<int> v = {1, 2, 3};
+v.shrink_to_fit();
+int& first = v[0];
+v.push_back(4);
+std::cout << first;
+'''
+verify = "sanitizer"
+sanitizer_has = "heap-use-after-free"
+right = ['''`push_back` moved the elements and freed the old array''', '''The array was full, so the vector made a larger one and deleted the old one. `first` still refers to the old memory. Iterators and pointers go bad in the same way.''']
+wrong = [
+  ['''`first` is a copy, and `push_back` destroyed it''', '''A reference is not a copy. It is another name for the element, which is why losing the element matters.'''],
+  ['''`push_back` put the 4 at the front, over `first`''', '''`push_back` adds at the end. The order of the elements does not change.'''],
+  ['''`shrink_to_fit` removed the elements from `v`''', '''It gives back unused room and keeps all three elements. It does leave the vector full, so the next `push_back` has to grow it.'''],
+]
+
+[[mcq]]
+id = "range-for-needs"
+topics = ["iterator"]
+lesson = 66
+ask = '''This does not compile. Which member does `Iter` still need?'''
+code = '''
+struct Iter {
+  int n;
+  int operator*() const { return n; }
+  bool operator!=(const Iter& other) const { return n != other.n; }
+};
+
+struct Range {
+  int last;
+  Iter begin() const { return {1}; }
+  Iter end() const { return {last + 1}; }
+};
+
+int main() {
+  for (int n : Range{4}) { std::cout << n; }
+}
+'''
+verify = "error"
+right = ['''`operator++`, to go to the next value''', '''A range-based `for` uses three things: `!=` to test for the end, `*` to get the value, and prefix `++` to move on.''']
+wrong = [
+  ['''`operator==`, to test for the end''', '''The loop compares with `!=`, and that is already there.'''],
+  ['''`operator->`, to reach the value''', '''`->` is used to reach a member of the element. The loop gets each value with `*`.'''],
+  ['''`operator--`, to go back a value''', '''Going backward is for bidirectional iterators. A range-based `for` only goes forward.'''],
+]
+
+[[mcq]]
+id = "erase-and-skip"
+topics = ["iterator", "trace"]
+lesson = 66
+ask = '''The loop is meant to remove every even number. What does this print?'''
+code = '''
+std::vector<int> v = {2, 4, 5};
+for (auto it = v.begin(); it != v.end(); ++it) {
+  if (*it % 2 == 0) {
+    it = v.erase(it);
+  }
+}
+for (int n : v) {
+  std::cout << n << " ";
+}
+'''
+verify = "output"
+right = ['''`4 5`''', '''`erase` returns an iterator to the element after the removed one, which is 4. Then `++it` steps past it without testing it. Move forward only when nothing was erased.''']
+wrong = [
+  ['''`5`''', '''This is what the loop was meant to do. The `++it` after an erase jumps over the element that moved into the gap.'''],
+  ['''`2 4 5`''', '''`erase` really does remove the element from the vector. The 2 is gone.'''],
+  ['''`2 5`''', '''The first element is tested, found even, and removed. It is the one after it that escapes.'''],
+]
+
+[[mcq]]
+id = "list-iterator"
+topics = ["iterator", "lists"]
+lesson = 61
+ask = '''Which line does not compile?'''
+code = '''
+std::list<int> nums = {1, 2, 3, 4};
+auto it = nums.begin();
+++it;
+--it;
+it = it + 2;
+std::cout << *it;
+'''
+verify = "error"
+error_line = 5
+right = ['''`it = it + 2;`''', '''A `std::list` has bidirectional iterators. The nodes are not next to each other, so jumping needs a walk, which `std::advance(it, 2)` or `std::next(it, 2)` does.''']
+wrong = [
+  ['''`--it;`''', '''`std::list` is doubly linked, so its iterators can go back. A `std::forward_list` could not.'''],
+  ['''`++it;`''', '''Every kind of iterator can go forward one element at a time.'''],
+  ['''`std::cout << *it;`''', '''Following an iterator to read its element works with every kind of iterator that is used for reading.'''],
+]
+
+[[mcq]]
+id = "pointer-by-value"
+topics = ["lists", "trace"]
+lesson = 27
+ask = '''What does this print?'''
+code = '''
+struct Node {
+  int value;
+  Node* next;
+};
+
+void PushFront(Node* head, int value) {
+  head = new Node{value, head};
+}
+
+int main() {
+  Node* list = nullptr;
+  PushFront(list, 1);
+  PushFront(list, 2);
+  std::cout << (list == nullptr ? "empty" : "not empty");
+}
+'''
+verify = "output"
+right = ['''`empty`''', '''`head` is a copy of the pointer `list`. Changing the copy leaves `list` null, and both nodes leak. The parameter should be `Node*& head`.''']
+wrong = [
+  ['''`not empty`''', '''A pointer parameter lets the function change the object it points to, but not the caller's pointer. That needs a reference to the pointer.'''],
+  ['''`empty empty`''', '''The text is printed once, in `main`, after both calls.'''],
+  ['''`1`''', '''The program prints one of two words, never a value from a node.'''],
+]
+
+[[frq]]
+id = "linked-list"
+topics = ["lists", "templates", "rules", "leaks"]
+lesson = 44
+title = "A linked list template that manages its memory"
+kind = "function"
+leaks = true
+prompt = '''
+Write the class template `LinkedList<T>`, a singly linked list that owns its nodes. Use `new` and `delete` yourself, without standard containers or smart pointers.
+
+| Member | What it does |
+| --- | --- |
+| `PushFront(value)`, `PushBack(value)` | add at an end; both take a fixed amount of time |
+| `Remove(value)` | removes the first equal element and returns `true`, or returns `false` if there is none |
+| `Size()` | how many elements there are |
+| `Print(os)` | writes each element followed by one space |
+
+Add the destructor, copy constructor, copy assignment and move constructor. Copies are deep. After a move the source is empty and can still be used.
+'''
+starter = '''
+template <typename T>
+class LinkedList {
+ public:
+  LinkedList() = default;
+  void PushFront(const T& value) {}
+  void PushBack(const T& value) {}
+  bool Remove(const T& value) { return false; }
+  std::size_t Size() const { return 0; }
+  void Print(std::ostream& os) const {}
+
+ private:
+  struct Node {
+    T value;
+    Node* next;
+  };
+};
+'''
+solution = '''
+template <typename T>
+class LinkedList {
+ public:
+  LinkedList() = default;
+
+  ~LinkedList() {
+    while (head_ != nullptr) {
+      Node* next = head_->next;
+      delete head_;
+      head_ = next;
+    }
+  }
+
+  LinkedList(const LinkedList& other) {
+    for (Node* n = other.head_; n != nullptr; n = n->next) {
+      PushBack(n->value);
+    }
+  }
+
+  LinkedList(LinkedList&& other) noexcept { Swap(other); }
+
+  LinkedList& operator=(LinkedList other) {
+    Swap(other);
+    return *this;
+  }
+
+  void PushFront(const T& value) {
+    head_ = new Node{value, head_};
+    if (tail_ == nullptr) {
+      tail_ = head_;
+    }
+    ++size_;
+  }
+
+  void PushBack(const T& value) {
+    Node* node = new Node{value, nullptr};
+    if (tail_ == nullptr) {
+      head_ = node;
+    } else {
+      tail_->next = node;
+    }
+    tail_ = node;
+    ++size_;
+  }
+
+  bool Remove(const T& value) {
+    Node* before = nullptr;
+    Node* node = head_;
+    while (node != nullptr && !(node->value == value)) {
+      before = node;
+      node = node->next;
+    }
+    if (node == nullptr) {
+      return false;
+    }
+    if (before == nullptr) {
+      head_ = node->next;
+    } else {
+      before->next = node->next;
+    }
+    if (node == tail_) {
+      tail_ = before;
+    }
+    delete node;
+    --size_;
+    return true;
+  }
+
+  std::size_t Size() const { return size_; }
+
+  void Print(std::ostream& os) const {
+    for (Node* n = head_; n != nullptr; n = n->next) {
+      os << n->value << " ";
+    }
+  }
+
+ private:
+  struct Node {
+    T value;
+    Node* next;
+  };
+
+  void Swap(LinkedList& other) noexcept {
+    std::swap(head_, other.head_);
+    std::swap(tail_, other.tail_);
+    std::swap(size_, other.size_);
+  }
+
+  Node* head_ = nullptr;
+  Node* tail_ = nullptr;
+  std::size_t size_ = 0;
+};
+'''
+hint = '''Keep a `tail_` pointer, and ask of every function what it does to `tail_` when the list is empty or the last node goes. If `operator=` takes its parameter by value, the copy is already made and you only have to swap.'''
+takeaway = '''Test each list function on an empty list, on one element, and on the last element: that is where the pointers go wrong.'''
+rubric = [
+  "`PushFront` and `PushBack` handle an empty list and keep `tail_` right.",
+  "`Remove` handles the first node, the last node, and a value that is missing.",
+  "The destructor frees every node and never reads one after deleting it.",
+  "Copies are deep, assignment frees the old nodes and survives `a = a`, and a moved-from list is empty.",
+]
+[[frq.tests]]
+run = '''LinkedList<int> list;
+list.PushBack(2);
+list.PushFront(1);
+list.PushBack(3);
+list.Print(std::cout);
+std::cout << "| " << list.Size();'''
+expect = "1 2 3 | 3"
+[[frq.tests]]
+run = '''LinkedList<std::string> list;
+for (const char* s : {"a", "b", "c", "b"}) list.PushBack(s);
+std::cout << list.Remove("b") << list.Remove("z") << list.Remove("a") << list.Remove("b") << " ";
+list.PushBack("d");
+list.Print(std::cout);
+std::cout << "| " << list.Size();'''
+expect = "1011 c d | 2"
+[[frq.tests]]
+run = '''LinkedList<int> a;
+a.PushBack(1);
+a.PushBack(2);
+LinkedList<int> b = a;
+b.Remove(1);
+b.PushBack(9);
+LinkedList<int> c;
+c.PushBack(7);
+c = a;
+LinkedList<int>& same = a;
+a = same;
+a.Print(std::cout);
+std::cout << "| ";
+b.Print(std::cout);
+std::cout << "| ";
+c.Print(std::cout);'''
+expect = "1 2 | 2 9 | 1 2"
+[[frq.tests]]
+run = '''LinkedList<int> a;
+a.PushBack(5);
+a.PushBack(6);
+LinkedList<int> b = std::move(a);
+std::cout << a.Size() << " ";
+a.PushBack(1);
+a.Print(std::cout);
+b.Print(std::cout);'''
+expect = "0 1 5 6"
+[[frq.tests]]
+run = '''LinkedList<int> list;
+list.PushFront(4);
+list.Remove(4);
+std::cout << list.Size() << " ";
+list.PushBack(8);
+list.PushFront(7);
+list.Print(std::cout);'''
+expect = "0 7 8"
+
+[[frq]]
+id = "ring-iterator"
+topics = ["iterator", "lists"]
+lesson = 61
+title = "Give a doubly linked list its iterator"
+kind = "function"
+leaks = true
+prompt = '''
+`Playlist` is a doubly linked list that is already able to add songs and clean up. Write two parts **outside the class**.
+
+**The iterator's operators:**
+
+- `*it` gives a reference to the song's title.
+- `++it` and `--it` move one step and return the iterator by reference. `it++` moves too, but returns the old position.
+- `==` compares positions. C++20 then provides `!=` by itself.
+- `--` on `end()` goes to the last song. That is why the iterator also stores the list.
+
+**`Playlist::Erase(it)`** removes the song at `it`, frees its node, and returns an iterator to the song after it, which may be `end()`. If `it` is `end()`, it changes nothing and returns `end()`.
+'''
+given = '''
+class Playlist {
+  struct Node {
+    std::string title;
+    Node* prev;
+    Node* next;
+  };
+
+ public:
+  class Iterator {
+   public:
+    Iterator(const Playlist* list, Node* node) : list_(list), node_(node) {}
+    std::string& operator*() const;
+    Iterator& operator++();
+    Iterator operator++(int);
+    Iterator& operator--();
+    bool operator==(const Iterator& other) const;
+
+   private:
+    friend class Playlist;
+    const Playlist* list_;
+    Node* node_;  // nullptr means end()
+  };
+
+  Playlist() = default;
+  Playlist(const Playlist&) = delete;
+  Playlist& operator=(const Playlist&) = delete;
+  ~Playlist() {
+    while (head_ != nullptr) {
+      Node* next = head_->next;
+      delete head_;
+      head_ = next;
+    }
+  }
+
+  void Add(const std::string& title) {
+    Node* node = new Node{title, tail_, nullptr};
+    (tail_ == nullptr ? head_ : tail_->next) = node;
+    tail_ = node;
+  }
+  Iterator begin() const { return Iterator(this, head_); }
+  Iterator end() const { return Iterator(this, nullptr); }
+  Iterator Erase(Iterator it);
+
+ private:
+  Node* head_ = nullptr;
+  Node* tail_ = nullptr;
+};
+'''
+starter = '''
+std::string& Playlist::Iterator::operator*() const { return node_->title; }
+
+Playlist::Iterator& Playlist::Iterator::operator++() { return *this; }
+
+Playlist::Iterator Playlist::Iterator::operator++(int) { return *this; }
+
+Playlist::Iterator& Playlist::Iterator::operator--() { return *this; }
+
+bool Playlist::Iterator::operator==(const Iterator& other) const { return true; }
+
+Playlist::Iterator Playlist::Erase(Iterator it) { return end(); }
+'''
+solution = '''
+std::string& Playlist::Iterator::operator*() const { return node_->title; }
+
+Playlist::Iterator& Playlist::Iterator::operator++() {
+  node_ = node_->next;
+  return *this;
+}
+
+Playlist::Iterator Playlist::Iterator::operator++(int) {
+  Iterator old = *this;
+  ++*this;
+  return old;
+}
+
+Playlist::Iterator& Playlist::Iterator::operator--() {
+  node_ = node_ == nullptr ? list_->tail_ : node_->prev;
+  return *this;
+}
+
+bool Playlist::Iterator::operator==(const Iterator& other) const {
+  return node_ == other.node_;
+}
+
+Playlist::Iterator Playlist::Erase(Iterator it) {
+  Node* node = it.node_;
+  if (node == nullptr) {
+    return end();
+  }
+  Node* after = node->next;
+  (node->prev == nullptr ? head_ : node->prev->next) = after;
+  (after == nullptr ? tail_ : after->prev) = node->prev;
+  delete node;
+  return Iterator(this, after);
+}
+'''
+hint = '''For `Erase`, two pointers lead to the node: one from before it (or `head_`) and one from after it (or `tail_`). Redirect both, and save the next node before you delete.'''
+takeaway = '''An iterator is a small object that remembers a position. Erasing returns the next position because the old one is no longer valid.'''
+rubric = [
+  "Prefix `++` returns a reference, and postfix `++` returns the old position.",
+  "`--` on `end()` reaches the last song.",
+  "`Erase` relinks both neighbors and updates `head_` and `tail_` at the ends.",
+  "`Erase` saves the next node before deleting and returns an iterator to it.",
+]
+[[frq.tests]]
+run = '''Playlist p;
+for (const char* s : {"Intro", "Echo", "Outro"}) p.Add(s);
+for (const std::string& s : p) std::cout << s << " ";
+auto it = p.begin();
+std::cout << *it++ << " " << *it;'''
+expect = "Intro Echo Outro Intro Echo"
+[[frq.tests]]
+run = '''Playlist p;
+for (const char* s : {"a", "b", "c"}) p.Add(s);
+for (auto it = p.end(); it != p.begin();) std::cout << *--it << " ";'''
+expect = "c b a"
+[[frq.tests]]
+run = '''Playlist p;
+for (const char* s : {"x", "keep", "x", "last", "x"}) p.Add(s);
+for (auto it = p.begin(); it != p.end();) {
+  if (*it == "x") it = p.Erase(it);
+  else ++it;
+}
+p.Add("new");
+for (auto it = p.end(); it != p.begin();) std::cout << *--it << " ";'''
+expect = "new last keep"
+[[frq.tests]]
+run = '''Playlist p;
+p.Add("only");
+std::cout << (p.Erase(p.begin()) == p.end()) << (p.begin() == p.end()) << (p.Erase(p.end()) == p.end());
+p.Add("again");
+std::cout << " " << *p.begin();'''
+expect = "111 again"
+
+[[frq]]
+id = "rules-explained"
+topics = ["rules", "leaks"]
+lesson = 78
+title = "From one function to five, and to none"
+kind = "written"
+prompt = '''
+`Image` was written with a destructor and nothing else.
+
+**(a)** Describe what goes wrong when the marked line runs and when `main` ends. Name both problems.
+
+**(b)** Write a move constructor and a move assignment operator for `Image`. Explain why the source has to be changed, and why both should be `noexcept`.
+
+**(c)** State the rule of three, the rule of five and the rule of zero, one sentence each.
+
+**(d)** Show how the rule of zero could be used for this class.
+'''
+code = '''
+class Image {
+ public:
+  explicit Image(int n) : size_(n), pixels_(new int[n]()) {}
+  ~Image() { delete[] pixels_; }
+
+ private:
+  int size_;
+  int* pixels_;
+};
+
+int main() {
+  Image a(100);
+  Image b(200);
+  b = a;  // <-- this line
+}
+'''
+answer = '''
+**(a)** The compiler's assignment copies the members one by one, so `b.pixels_` now equals `a.pixels_`. First, the array of 200 that `b` owned has **leaked**, because its only pointer was overwritten. Second, both destructors free the same array when `main` ends, which is a **double free** and undefined behavior.
+
+**(b)**
+
+```cpp
+Image(Image&& other) noexcept : size_(other.size_), pixels_(other.pixels_) {
+  other.size_ = 0;
+  other.pixels_ = nullptr;
+}
+
+Image& operator=(Image&& other) noexcept {
+  if (this != &other) {
+    delete[] pixels_;
+    size_ = other.size_;
+    pixels_ = other.pixels_;
+    other.size_ = 0;
+    other.pixels_ = nullptr;
+  }
+  return *this;
+}
+```
+
+The source is still destroyed later. If it kept its pointer, its destructor would free the array that now belongs to the new object. `delete[]` on a null pointer does nothing, so null is safe. `noexcept` matters because `std::vector` moves its elements when it grows only if the move cannot throw. Otherwise it copies them.
+
+**(c)**
+
+- **Three:** a class that needs its own destructor, copy constructor or copy assignment almost always needs all three.
+- **Five:** if it should also move cheaply, add the move constructor and the move assignment.
+- **Zero:** a class whose members all manage themselves should write none of the five.
+
+**(d)** Let a vector own the pixels. It also knows its size, so both members go away:
+
+```cpp
+class Image {
+ public:
+  explicit Image(int n) : pixels_(n) {}
+
+ private:
+  std::vector<int> pixels_;
+};
+```
+'''
+rubric = [
+  "(a) names both the leak of the old array and the double free.",
+  "(b) has a move constructor that takes the pointer and sets the source to null.",
+  "(b) has a move assignment that also frees its own array first, and explains `noexcept`.",
+  "(c) states all three rules, and (d) replaces the raw array with a member that manages itself.",
+]
