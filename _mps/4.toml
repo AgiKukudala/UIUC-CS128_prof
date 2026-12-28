@@ -1,0 +1,375 @@
+slug = "raw-spreadsheet"
+title = "Raw Spreadsheet"
+summary = "Build a small spreadsheet that manages every byte of its own memory."
+trains = "Arrays of pointers on the free store, growing an array, and deep copies with the rule of three"
+lessons = [39, 41, 42, 47, 48]
+about = '''
+A spreadsheet has many cells, and most of them are empty. This one stores only the cells that hold text: every row is an array of pointers, and an empty cell is a null pointer.
+
+No `std::vector` this time. You allocate everything with `new`, you give everything back with `delete`, and copies must share nothing. The tests count what you allocate, so a leak fails the test even if the output is right.
+'''
+spec = '''
+`grid_` points to an array of rows. A row is an array of `cols_` pointers. Each pointer leads to a `std::string` on the free store, or is null if the cell is empty. The array of rows has room for `capacity_` rows, and the first `rows_` of them are in use.
+
+### Part 1: rows and cells
+
+- `Sheet(cols)` makes a sheet with no rows yet. It throws `std::invalid_argument` if `cols` is less than 1.
+- `AddRow()` adds an empty row at the bottom and returns its number, starting from 0. When the array of rows is full, move to one with twice the capacity (or 1, if it was 0).
+- `Set(row, col, text)` stores the text and replaces what was there. `Clear(row, col)` empties the cell. `Get(row, col)` returns the text, or an empty string for an empty cell.
+- All three throw `std::out_of_range` if there is no such cell.
+- The destructor gives everything back.
+
+### Part 2: change the shape
+
+- `RemoveRow(row)` deletes a row, and the rows below it move up.
+- `InsertColumn(at)` adds an empty column so that it becomes column number `at`. `at` can be anything from 0 to `Cols()`.
+- Both throw `std::out_of_range` for any other number.
+
+### Part 3: copies
+
+- Copying a sheet gives an independent one, and so does assigning. Changing one never changes the other. Assigning a sheet to itself changes nothing.
+
+### Part 4: the workbook
+
+`Workbook` owns sheets that are stored by name, as pointers.
+
+- `Create(name, cols)` adds an empty sheet and returns a reference to it. It throws `std::invalid_argument` if the name is taken or `cols` is invalid. In that case nothing changes.
+- `At(name)` returns the sheet, or throws `std::out_of_range` if there is none. `Drop(name)` deletes a sheet, and returns `false` if there is none.
+- `Size()` is the number of sheets. Workbooks can be copied and assigned, and the copies are independent too.
+'''
+
+[[code]]
+id = "raw-spreadsheet"
+title = "Your program"
+kind = "function"
+leaks = true
+prompt = '''Finish part 1 completely, with its destructor, before you go on. `std::vector`, smart pointers and `std::optional` would defeat the purpose, so leave them out.'''
+starter = '''
+class Sheet {
+ public:
+  explicit Sheet(int cols) : cols_(cols) {}
+  Sheet(const Sheet& other) : cols_(other.cols_) {}
+  Sheet& operator=(const Sheet& other) {
+    cols_ = other.cols_;
+    return *this;
+  }
+  ~Sheet() { delete[] grid_; }
+
+  int Rows() const { return rows_; }
+  int Cols() const { return cols_; }
+
+  // ---- Part 1
+  int AddRow() { return capacity_; }
+  void Set(int row, int col, const std::string& text) {
+    if (row < 0 || col < 0) {
+      throw std::out_of_range("no such cell: " + text);
+    }
+  }
+  void Clear(int row, int col) { Set(row, col, ""); }
+  std::string Get(int row, int col) const { return row == col ? "" : "?"; }
+
+  // ---- Part 2
+  void RemoveRow(int row) { rows_ -= row; }
+  void InsertColumn(int at) { cols_ += at; }
+
+ private:
+  std::string*** grid_ = nullptr;  // an array of rows; a row is an array of pointers to text
+  int rows_ = 0;
+  int capacity_ = 0;
+  int cols_;
+};
+
+// ---- Part 4 (its copy constructor, assignment and destructor belong to it too)
+class Workbook {
+ public:
+  Sheet& Create(const std::string& name, int cols) {
+    sheets_[name] = new Sheet(cols);
+    return *sheets_[name];
+  }
+  Sheet& At(const std::string& name) { return *sheets_.at(name); }
+  bool Drop(const std::string& name) { return sheets_.erase(name) == 1; }
+  int Size() const { return static_cast<int>(sheets_.size()); }
+
+ private:
+  std::map<std::string, Sheet*> sheets_;
+};
+'''
+solution = '''
+class Sheet {
+ public:
+  explicit Sheet(int cols) : cols_(cols) {
+    if (cols < 1) {
+      throw std::invalid_argument("a sheet needs a column");
+    }
+  }
+  Sheet(const Sheet& other) : cols_(other.cols_) {
+    for (int r = 0; r < other.rows_; ++r) {
+      AddRow();
+      for (int c = 0; c < cols_; ++c) {
+        if (other.grid_[r][c] != nullptr) {
+          grid_[r][c] = new std::string(*other.grid_[r][c]);
+        }
+      }
+    }
+  }
+  Sheet& operator=(const Sheet& other) {
+    Sheet copy(other);  // if this throws, nothing has changed yet
+    std::swap(grid_, copy.grid_);
+    std::swap(rows_, copy.rows_);
+    std::swap(capacity_, copy.capacity_);
+    std::swap(cols_, copy.cols_);
+    return *this;  // copy's destructor gives the old cells back
+  }
+  ~Sheet() {
+    for (int r = 0; r < rows_; ++r) {
+      DeleteRow(grid_[r]);
+    }
+    delete[] grid_;
+  }
+
+  int Rows() const { return rows_; }
+  int Cols() const { return cols_; }
+
+  // ---- Part 1
+  int AddRow() {
+    if (rows_ == capacity_) {
+      int capacity = capacity_ == 0 ? 1 : 2 * capacity_;
+      std::string*** bigger = new std::string**[capacity];
+      for (int r = 0; r < rows_; ++r) {
+        bigger[r] = grid_[r];
+      }
+      delete[] grid_;
+      grid_ = bigger;
+      capacity_ = capacity;
+    }
+    grid_[rows_] = new std::string*[cols_]{};  // {} makes every pointer null
+    return rows_++;
+  }
+  void Set(int row, int col, const std::string& text) {
+    CheckCell(row, col);
+    std::string* fresh = new std::string(text);
+    delete grid_[row][col];
+    grid_[row][col] = fresh;
+  }
+  void Clear(int row, int col) {
+    CheckCell(row, col);
+    delete grid_[row][col];
+    grid_[row][col] = nullptr;
+  }
+  std::string Get(int row, int col) const {
+    CheckCell(row, col);
+    return grid_[row][col] == nullptr ? "" : *grid_[row][col];
+  }
+
+  // ---- Part 2
+  void RemoveRow(int row) {
+    CheckCell(row, 0);
+    DeleteRow(grid_[row]);
+    for (int r = row; r + 1 < rows_; ++r) {
+      grid_[r] = grid_[r + 1];
+    }
+    --rows_;
+  }
+  void InsertColumn(int at) {
+    if (at < 0 || at > cols_) {
+      throw std::out_of_range("no such column");
+    }
+    for (int r = 0; r < rows_; ++r) {
+      std::string** wider = new std::string*[cols_ + 1]{};
+      for (int c = 0; c < cols_; ++c) {
+        wider[c < at ? c : c + 1] = grid_[r][c];
+      }
+      delete[] grid_[r];
+      grid_[r] = wider;
+    }
+    ++cols_;
+  }
+
+ private:
+  void CheckCell(int row, int col) const {
+    if (row < 0 || row >= rows_ || col < 0 || col >= cols_) {
+      throw std::out_of_range("no such cell");
+    }
+  }
+  void DeleteRow(std::string** row) {
+    for (int c = 0; c < cols_; ++c) {
+      delete row[c];
+    }
+    delete[] row;
+  }
+
+  std::string*** grid_ = nullptr;  // an array of rows; a row is an array of pointers to text
+  int rows_ = 0;
+  int capacity_ = 0;
+  int cols_;
+};
+
+// ---- Part 4
+class Workbook {
+ public:
+  Workbook() = default;
+  Workbook(const Workbook& other) {
+    for (const auto& [name, sheet] : other.sheets_) {
+      sheets_[name] = new Sheet(*sheet);
+    }
+  }
+  Workbook& operator=(const Workbook& other) {
+    Workbook copy(other);
+    std::swap(sheets_, copy.sheets_);
+    return *this;
+  }
+  ~Workbook() {
+    for (const auto& [name, sheet] : sheets_) {
+      delete sheet;
+    }
+  }
+
+  Sheet& Create(const std::string& name, int cols) {
+    if (sheets_.count(name) == 1) {
+      throw std::invalid_argument("the name is taken");
+    }
+    Sheet* sheet = new Sheet(cols);
+    sheets_[name] = sheet;
+    return *sheet;
+  }
+  Sheet& At(const std::string& name) { return *sheets_.at(name); }
+  bool Drop(const std::string& name) {
+    auto found = sheets_.find(name);
+    if (found == sheets_.end()) {
+      return false;
+    }
+    delete found->second;
+    sheets_.erase(found);
+    return true;
+  }
+  int Size() const { return static_cast<int>(sheets_.size()); }
+
+ private:
+  std::map<std::string, Sheet*> sheets_;
+};
+'''
+hint = '''
+- **Part 1:** `new std::string*[cols_]{}` gives an array of null pointers. Write a helper that checks a row and column, and one that deletes a whole row. `delete` on a null pointer is harmless.
+- **Part 2:** moving a row or a cell only means copying its pointer. Delete the old arrays, but not the text they pointed to.
+- **Part 3:** write the copy constructor first. For the assignment, make a copy and swap its members with yours. The copy's destructor then cleans up for you, and assigning to itself just works.
+- **Part 4:** the map holds plain pointers, so `Workbook` needs its own destructor, copy constructor and assignment. Make the new sheet **before** you touch the map, in case its constructor throws.
+'''
+takeaway = '''Whoever owns memory needs all three: a destructor, a copy constructor and an assignment. `std::vector` and `std::unique_ptr` do exactly this for you, and now you know what it takes.'''
+[[code.tests]]
+run = '''// Part 1
+Sheet s(2);
+std::cout << s.Rows() << s.Cols() << " " << s.AddRow() << s.AddRow() << " ";
+s.Set(0, 1, "tea");
+s.Set(1, 0, "milk");
+std::cout << "[" << s.Get(0, 0) << "] " << s.Get(0, 1) << " " << s.Get(1, 0) << " " << s.Rows();'''
+expect = "02 01 [] tea milk 2"
+[[code.tests]]
+run = '''// Part 1: replace and clear
+Sheet s(1);
+s.AddRow();
+s.Set(0, 0, "a text that is too long for the small-string buffer");
+s.Set(0, 0, "short");
+std::cout << s.Get(0, 0) << " ";
+s.Clear(0, 0);
+s.Clear(0, 0);
+std::cout << "[" << s.Get(0, 0) << "]";'''
+expect = "short []"
+[[code.tests]]
+run = '''// Part 1: many rows
+Sheet s(3);
+for (int r = 0; r < 100; ++r) {
+  s.AddRow();
+  s.Set(r, r % 3, std::to_string(r));
+}
+std::cout << s.Rows() << " " << s.Get(0, 0) << " " << s.Get(50, 2) << " " << s.Get(99, 0) << " [" << s.Get(99, 1) << "]";'''
+expect = "100 0 50 99 []"
+[[code.tests]]
+run = '''// Part 1: no such cell
+Sheet s(2);
+s.AddRow();
+int thrown = 0;
+try { s.Get(1, 0); } catch (const std::out_of_range&) { ++thrown; }
+try { s.Get(0, 2); } catch (const std::out_of_range&) { ++thrown; }
+try { s.Set(-1, 0, "x"); } catch (const std::out_of_range&) { ++thrown; }
+try { s.Set(0, 5, "x"); } catch (const std::out_of_range&) { ++thrown; }
+try { s.Clear(0, -1); } catch (const std::out_of_range&) { ++thrown; }
+try { Sheet none(0); } catch (const std::invalid_argument&) { ++thrown; }
+std::cout << thrown << " of 6 refused";'''
+expect = "6 of 6 refused"
+[[code.tests]]
+run = '''// Part 2
+Sheet s(2);
+for (std::string name : {"ana", "ben", "cy"}) {
+  int row = s.AddRow();
+  s.Set(row, 0, name);
+  s.Set(row, 1, std::to_string(row));
+}
+s.RemoveRow(1);
+s.InsertColumn(1);
+s.InsertColumn(3);
+s.InsertColumn(0);
+std::cout << s.Rows() << "x" << s.Cols() << " ";
+for (int r = 0; r < s.Rows(); ++r) {
+  for (int c = 0; c < s.Cols(); ++c) {
+    std::cout << "[" << s.Get(r, c) << "]";
+  }
+  std::cout << " ";
+}
+s.RemoveRow(1);
+s.RemoveRow(0);
+std::cout << s.Rows() << " " << s.AddRow();'''
+expect = "2x5 [][ana][][0][] [][cy][][2][] 0 0"
+[[code.tests]]
+run = '''// Part 2: out of range
+Sheet s(1);
+s.AddRow();
+int thrown = 0;
+try { s.RemoveRow(1); } catch (const std::out_of_range&) { ++thrown; }
+try { s.RemoveRow(-1); } catch (const std::out_of_range&) { ++thrown; }
+try { s.InsertColumn(2); } catch (const std::out_of_range&) { ++thrown; }
+try { s.InsertColumn(-1); } catch (const std::out_of_range&) { ++thrown; }
+std::cout << thrown << " " << s.Rows() << s.Cols();'''
+expect = "4 11"
+[[code.tests]]
+run = '''// Part 3
+Sheet a(2);
+a.AddRow();
+a.Set(0, 0, "original");
+Sheet b(a);
+b.Set(0, 0, "changed");
+b.AddRow();
+Sheet c(5);
+c.AddRow();
+c.Set(0, 4, "old");
+c = a;
+a.Clear(0, 0);
+const Sheet& same = c;
+c = same;
+std::cout << "[" << a.Get(0, 0) << "] " << b.Get(0, 0) << " " << c.Get(0, 0) << " " << a.Rows() << b.Rows() << c.Rows() << " " << c.Cols();'''
+expect = "[] changed original 121 2"
+[[code.tests]]
+run = '''// Part 4
+Workbook book;
+Sheet& food = book.Create("food", 2);
+food.AddRow();
+food.Set(0, 1, "rice");
+book.Create("rent", 1);
+int thrown = 0;
+try { book.Create("food", 3); } catch (const std::invalid_argument&) { ++thrown; }
+try { book.Create("fun", 0); } catch (const std::invalid_argument&) { ++thrown; }
+try { book.At("fun"); } catch (const std::out_of_range&) { ++thrown; }
+std::cout << thrown << " " << book.Size() << " " << book.At("food").Get(0, 1) << " " << book.Drop("rent") << book.Drop("rent") << " " << book.Size();'''
+expect = "3 2 rice 10 1"
+[[code.tests]]
+run = '''// Part 4: copies
+Workbook a;
+a.Create("x", 1).AddRow();
+a.At("x").Set(0, 0, "one");
+Workbook b(a);
+b.At("x").Set(0, 0, "two");
+Workbook c;
+c.Create("gone", 4);
+c = a;
+a.Drop("x");
+std::cout << a.Size() << " " << b.At("x").Get(0, 0) << " " << c.At("x").Get(0, 0) << " " << c.Size();'''
+expect = "0 two one 1"

@@ -1,0 +1,321 @@
+slug = "rain-on-the-map"
+title = "Rain on the Map"
+summary = "Turn a grid of heights into a picture, then follow raindrops downhill."
+trains = "Classes that work together, 2D grids, image files, and a greedy path"
+lessons = [11, 32, 35, 29]
+about = '''
+You have the height of every square on a map, row by row. In this problem you draw the map as an image, let rain fall on it, and find the places where the water collects.
+
+The image format is **PPM**, one of the simplest there is: plain text with three numbers for every pixel. Many image viewers can open it.
+'''
+spec = '''
+### Part 1: the terrain
+
+Write the class `Terrain`.
+
+- `Terrain(in, rows, cols)` reads `rows * cols` whole numbers from a stream, row by row. It throws `std::invalid_argument` if a size is not positive, if there are too few or too many numbers, or if something is not a whole number.
+- `Rows()`, `Cols()`, `Lowest()` and `Highest()` return what their names say.
+- `Height(cell)` returns the height of a cell. It throws `std::out_of_range` for a cell outside the map.
+- `Contains(cell)` says whether the cell is on the map.
+
+### Part 2: the picture
+
+Write the class `Image`.
+
+- `Image(rows, cols)` starts out black. `At(cell)` and `Set(cell, color)` read and change one pixel.
+- `Write(out)` prints the image as PPM: a line with `P3`, a line with the width and the height (columns first), a line with `255`, then one line for every row. A row is `red green blue` for each pixel, all separated by single spaces.
+- `Shade(terrain)` returns an image in gray, where the lowest height is 0, the highest is 255, and the others lie in between, rounded to the nearest whole number. If the whole map has the same height, every pixel is 0.
+
+### Part 3: the rain
+
+- `Flow(terrain, start)` returns all the cells that a drop visits, `start` included. From each cell, the drop moves to the lowest of the four neighbors above, right, below and left, but only if that neighbor is **lower** than the cell it is on. If two are equally low, it takes the first in the order above, right, below, left. If none is lower, the drop stays where it is, and the path ends.
+- `CountLakes(terrain)` lets one drop fall on every cell, and returns the number of different cells where the drops end up.
+
+### Part 4: draw it
+
+- `DrawRain(terrain, starts)` returns the gray image with the path of a drop from each start in the color `kWater`. The cells where the drops end have the color `kLake`, even if another drop flows through them.
+'''
+
+[[code]]
+id = "rain-on-the-map"
+title = "Your program"
+kind = "function"
+prompt = '''Every test says which part it belongs to. `Terrain` and `Image` need private data that you choose yourself.'''
+given = '''
+struct Color {
+  int red = 0;
+  int green = 0;
+  int blue = 0;
+  bool operator==(const Color&) const = default;
+};
+
+struct Cell {
+  int row = 0;
+  int col = 0;
+  auto operator<=>(const Cell&) const = default;  // == works, and std::set<Cell> too
+};
+
+inline const Color kWater{40, 110, 220};
+inline const Color kLake{220, 50, 40};
+'''
+starter = '''
+// ---- Part 1
+class Terrain {
+ public:
+  Terrain(std::istream& in, int rows, int cols) : rows_(rows), cols_(cols) { in >> height_; }
+  int Rows() const { return rows_; }
+  int Cols() const { return cols_; }
+  int Lowest() const { return height_; }
+  int Highest() const { return height_; }
+  bool Contains(const Cell& cell) const { return cell.row == 0; }
+  int Height(const Cell& cell) const { return cell.row + height_; }
+
+ private:
+  int rows_;
+  int cols_;
+  int height_ = 0;  // one number is not enough: choose something better
+};
+
+// ---- Part 2
+class Image {
+ public:
+  Image(int rows, int cols) : rows_(rows), cols_(cols) {}
+  Color At(const Cell& cell) const { return {cell.row, cell.col, 0}; }
+  void Set(const Cell& cell, const Color& color) { rows_ += cell.row * color.red; }
+  void Write(std::ostream& out) const { out << cols_ << " " << rows_ << "\n"; }
+
+ private:
+  int rows_;
+  int cols_;
+};
+
+Image Shade(const Terrain& terrain) {
+  return Image(terrain.Rows(), terrain.Cols());
+}
+
+// ---- Part 3
+std::vector<Cell> Flow(const Terrain& terrain, const Cell& start) {
+  return terrain.Contains(start) ? std::vector<Cell>{} : std::vector<Cell>{start};
+}
+
+int CountLakes(const Terrain& terrain) {
+  return terrain.Rows() * terrain.Cols();
+}
+
+// ---- Part 4
+Image DrawRain(const Terrain& terrain, const std::vector<Cell>& starts) {
+  return Image(terrain.Rows(), static_cast<int>(starts.size()));
+}
+'''
+solution = '''
+// ---- Part 1
+class Terrain {
+ public:
+  Terrain(std::istream& in, int rows, int cols) : rows_(rows), cols_(cols) {
+    if (rows <= 0 || cols <= 0) {
+      throw std::invalid_argument("a map needs rows and columns");
+    }
+    int height = 0;
+    while (in >> height) {
+      heights_.push_back(height);
+    }
+    if (!in.eof() || static_cast<int>(heights_.size()) != rows * cols) {
+      throw std::invalid_argument("the heights do not fit the map");
+    }
+  }
+  int Rows() const { return rows_; }
+  int Cols() const { return cols_; }
+  int Lowest() const { return *std::min_element(heights_.begin(), heights_.end()); }
+  int Highest() const { return *std::max_element(heights_.begin(), heights_.end()); }
+  bool Contains(const Cell& cell) const {
+    return cell.row >= 0 && cell.row < rows_ && cell.col >= 0 && cell.col < cols_;
+  }
+  int Height(const Cell& cell) const {
+    if (!Contains(cell)) {
+      throw std::out_of_range("outside the map");
+    }
+    return heights_[cell.row * cols_ + cell.col];
+  }
+
+ private:
+  int rows_;
+  int cols_;
+  std::vector<int> heights_;  // row by row
+};
+
+// ---- Part 2
+class Image {
+ public:
+  Image(int rows, int cols) : pixels_(rows, std::vector<Color>(cols)) {}
+  Color At(const Cell& cell) const { return pixels_.at(cell.row).at(cell.col); }
+  void Set(const Cell& cell, const Color& color) { pixels_.at(cell.row).at(cell.col) = color; }
+  void Write(std::ostream& out) const {
+    out << "P3\n" << pixels_.at(0).size() << " " << pixels_.size() << "\n255\n";
+    for (const std::vector<Color>& row : pixels_) {
+      for (std::size_t c = 0; c < row.size(); ++c) {
+        out << (c == 0 ? "" : " ") << row[c].red << " " << row[c].green << " " << row[c].blue;
+      }
+      out << "\n";
+    }
+  }
+
+ private:
+  std::vector<std::vector<Color>> pixels_;
+};
+
+Image Shade(const Terrain& terrain) {
+  Image image(terrain.Rows(), terrain.Cols());
+  int lowest = terrain.Lowest();
+  double range = terrain.Highest() - lowest;
+  for (int r = 0; r < terrain.Rows(); ++r) {
+    for (int c = 0; c < terrain.Cols(); ++c) {
+      double part = range == 0 ? 0 : (terrain.Height({r, c}) - lowest) / range;
+      int gray = static_cast<int>(std::lround(255 * part));
+      image.Set({r, c}, {gray, gray, gray});
+    }
+  }
+  return image;
+}
+
+// ---- Part 3
+std::vector<Cell> Flow(const Terrain& terrain, const Cell& start) {
+  std::vector<Cell> path = {start};
+  while (true) {
+    Cell here = path.back();
+    Cell next = here;
+    for (Cell to : {Cell{here.row - 1, here.col}, Cell{here.row, here.col + 1},
+                    Cell{here.row + 1, here.col}, Cell{here.row, here.col - 1}}) {
+      if (terrain.Contains(to) && terrain.Height(to) < terrain.Height(next)) {
+        next = to;
+      }
+    }
+    if (next == here) {
+      return path;
+    }
+    path.push_back(next);
+  }
+}
+
+int CountLakes(const Terrain& terrain) {
+  std::set<Cell> lakes;
+  for (int r = 0; r < terrain.Rows(); ++r) {
+    for (int c = 0; c < terrain.Cols(); ++c) {
+      lakes.insert(Flow(terrain, {r, c}).back());
+    }
+  }
+  return static_cast<int>(lakes.size());
+}
+
+// ---- Part 4
+Image DrawRain(const Terrain& terrain, const std::vector<Cell>& starts) {
+  Image image = Shade(terrain);
+  std::vector<Cell> lakes;
+  for (const Cell& start : starts) {
+    std::vector<Cell> path = Flow(terrain, start);
+    for (const Cell& cell : path) {
+      image.Set(cell, kWater);
+    }
+    lakes.push_back(path.back());
+  }
+  for (const Cell& lake : lakes) {
+    image.Set(lake, kLake);
+  }
+  return image;
+}
+'''
+hint = '''
+- **Part 1:** one vector can hold the whole map, with cell (row, col) at `row * cols + col`. When reading stops, `in.eof()` tells you whether the numbers ran out or something else was in the way.
+- **Part 2:** work out the share `(height - lowest) / (highest - lowest)` as a `double`, and beware of dividing by 0. `std::lround` rounds to the nearest whole number.
+- **Part 3:** start with "stay here" as the best choice, and replace it only when a neighbor is **strictly** lower than the best so far. Checking the neighbors in the given order settles ties by itself.
+- **Part 4:** draw all paths first and all lakes after that.
+'''
+takeaway = '''`Flow` knows nothing about colors, and `Image` knows nothing about water. Because each class has one job, `DrawRain` only has to connect them.'''
+[[code.tests]]
+run = '''// Part 1
+std::istringstream in("9 7 6\n8 -5 4\n");
+Terrain t(in, 2, 3);
+std::cout << t.Rows() << " " << t.Cols() << " " << t.Lowest() << " " << t.Highest() << " ";
+std::cout << t.Height({0, 2}) << " " << t.Height({1, 0}) << " " << t.Contains({1, 2}) << t.Contains({2, 0}) << t.Contains({0, -1});'''
+expect = "2 3 -5 9 6 8 100"
+[[code.tests]]
+run = '''// Part 1
+int refused = 0;
+for (std::string bad : {"1 2 3", "1 2 3 4 5", "1 2 x 4", "1 2 3 4 x", ""}) {
+  std::istringstream in(bad);
+  try {
+    Terrain t(in, 2, 2);
+  } catch (const std::invalid_argument&) {
+    ++refused;
+  }
+}
+std::istringstream none("");
+try { Terrain t(none, 0, 3); } catch (const std::invalid_argument&) { ++refused; }
+std::istringstream one("5");
+Terrain t(one, 1, 1);
+try { t.Height({0, 1}); } catch (const std::out_of_range&) { ++refused; }
+std::cout << refused << " of 7 refused";'''
+expect = "7 of 7 refused"
+[[code.tests]]
+run = '''// Part 2
+Image image(2, 3);
+image.Set({1, 0}, {10, 20, 30});
+image.Set({0, 2}, kLake);
+std::cout << (image.At({1, 0}) == Color{10, 20, 30}) << (image.At({0, 0}) == Color{}) << "\n";
+image.Write(std::cout);'''
+expect = '''11
+P3
+3 2
+255
+0 0 0 0 0 0 220 50 40
+10 20 30 0 0 0 0 0 0'''
+[[code.tests]]
+run = '''// Part 2
+std::istringstream in("100 105 110 101");
+Shade(Terrain(in, 1, 4)).Write(std::cout);
+std::istringstream flat("7 7");
+Shade(Terrain(flat, 2, 1)).Write(std::cout);'''
+expect = '''P3
+4 1
+255
+0 0 0 128 128 128 255 255 255 26 26 26
+P3
+1 2
+255
+0 0 0
+0 0 0'''
+[[code.tests]]
+run = '''// Part 3
+std::istringstream in("9 7 6 8 "
+                      "8 5 4 9 "
+                      "9 6 3 2 ");
+for (const Cell& c : Flow(Terrain(in, 3, 4), {0, 0})) {
+  std::cout << "(" << c.row << "," << c.col << ") ";
+}'''
+expect = "(0,0) (0,1) (1,1) (1,2) (2,2) (2,3)"
+[[code.tests]]
+run = '''// Part 3: ties, and flat ground
+std::istringstream in("9 1 9 "
+                      "1 5 1 "
+                      "9 1 9 ");
+std::vector<Cell> path = Flow(Terrain(in, 3, 3), {1, 1});
+std::cout << path.size() << " (" << path.back().row << "," << path.back().col << ") ";
+std::istringstream flat("4 4 4 4");
+std::cout << Flow(Terrain(flat, 2, 2), {0, 0}).size();'''
+expect = "2 (0,1) 1"
+[[code.tests]]
+run = '''// Part 3
+std::istringstream one("9 7 6 8 8 5 4 9 9 6 3 2");
+std::istringstream two("1 5 9 5 2");
+std::istringstream flat("4 4 4 4");
+std::cout << CountLakes(Terrain(one, 3, 4)) << " " << CountLakes(Terrain(two, 1, 5)) << " " << CountLakes(Terrain(flat, 2, 2));'''
+expect = "1 2 4"
+[[code.tests]]
+run = '''// Part 4: the second drop flows through the place where the first one starts
+std::istringstream in("0 5 10 "
+                      "9 9 9 ");
+DrawRain(Terrain(in, 2, 3), {{0, 1}, {0, 2}, {0, 0}}).Write(std::cout);'''
+expect = '''P3
+3 2
+255
+220 50 40 40 110 220 40 110 220
+230 230 230 230 230 230 230 230 230'''

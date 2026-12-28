@@ -1,0 +1,234 @@
+slug = "bird-calls"
+title = "Bird Calls"
+summary = "Read a field guide from a file, then work out which bird was recorded."
+trains = "Streams and parsing, vectors of structs, searching in text, and checking a file for mistakes"
+lessons = [17, 9, 35, 36]
+about = '''
+A microphone in the forest writes down the calls it hears as text, such as `tutuwitcheertutu`. Every kind of bird repeats its calls a typical number of times **in a row**. A field guide lists those numbers. Compare the two, and you know who was singing.
+'''
+spec = '''
+The field guide is a text file with commas. The first line names the calls, and every other line describes a bird:
+
+```text
+bird,tu,wit,cheer
+Robin,4,1,5
+Warbler,2,8,3
+```
+
+A robin's longest run of `tu` is 4, its longest run of `wit` is 1, and its longest run of `cheer` is 5.
+
+### Part 1: take a line apart
+
+- `Split(line, delimiter)` returns the pieces between the delimiters. Empty pieces count: `a,,b` has three pieces, `a,` has two, and an empty line has one empty piece.
+
+### Part 2: listen
+
+- `LongestRun(recording, call)` returns how many times `call` appears back to back in the longest such run. In `tuwittututu` the longest run of `tu` is 3. A run can start anywhere. If the call is empty, return 0.
+
+### Part 3: read the field guide
+
+- `ReadGuide(in)` reads the format above into a `Guide`. Skip empty lines.
+- Throw `std::invalid_argument` if there is no header, if the header names no calls, if a line has too many or too few pieces, or if a count is not a whole number such as `0` or `12`. `-1`, `3x` and an empty piece are all mistakes.
+
+### Part 4: name the bird
+
+- `Identify(guide, recording)` returns the name of the bird whose counts **all** match the recording. Return `unknown` if no bird matches, and `unclear` if several do.
+'''
+
+[[code]]
+id = "bird-calls"
+title = "Your program"
+kind = "function"
+prompt = '''The tests read the guide from a string stream, which works just like a file. Every test says which part it belongs to. You may add functions of your own.'''
+given = '''
+struct Bird {
+  std::string name;
+  std::vector<int> counts;  // in the same order as Guide::calls
+};
+
+struct Guide {
+  std::vector<std::string> calls;
+  std::vector<Bird> birds;
+};
+'''
+starter = '''
+// ---- Part 1
+std::vector<std::string> Split(const std::string& line, char delimiter) {
+  return {line + delimiter};
+}
+
+// ---- Part 2
+int LongestRun(const std::string& recording, const std::string& call) {
+  return recording == call ? 1 : 0;
+}
+
+// ---- Part 3
+Guide ReadGuide(std::istream& in) {
+  Guide guide;
+  std::string line;
+  std::getline(in, line);
+  return guide;
+}
+
+// ---- Part 4
+std::string Identify(const Guide& guide, const std::string& recording) {
+  return guide.birds.empty() ? recording : guide.birds[0].name;
+}
+'''
+solution = '''
+// ---- Part 1
+std::vector<std::string> Split(const std::string& line, char delimiter) {
+  std::vector<std::string> pieces(1);
+  for (char c : line) {
+    if (c == delimiter) {
+      pieces.push_back("");
+    } else {
+      pieces.back() += c;
+    }
+  }
+  return pieces;
+}
+
+// ---- Part 2
+int LongestRun(const std::string& recording, const std::string& call) {
+  if (call.empty()) {
+    return 0;
+  }
+  int longest = 0;
+  for (std::size_t start = 0; start < recording.size(); ++start) {
+    int run = 0;
+    std::size_t at = start;
+    while (recording.compare(at, call.size(), call) == 0) {
+      ++run;
+      at += call.size();
+    }
+    longest = std::max(longest, run);
+  }
+  return longest;
+}
+
+// ---- Part 3
+int ParseCount(const std::string& text) {
+  if (text.empty() || text.size() > 9 || text.find_first_not_of("0123456789") != std::string::npos) {
+    throw std::invalid_argument("not a count: " + text);
+  }
+  return std::stoi(text);
+}
+
+Guide ReadGuide(std::istream& in) {
+  Guide guide;
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty()) {
+      continue;
+    }
+    std::vector<std::string> pieces = Split(line, ',');
+    if (guide.calls.empty()) {
+      guide.calls.assign(pieces.begin() + 1, pieces.end());
+      if (guide.calls.empty()) {
+        throw std::invalid_argument("the header names no calls");
+      }
+      continue;
+    }
+    if (pieces.size() != guide.calls.size() + 1) {
+      throw std::invalid_argument("wrong number of pieces: " + line);
+    }
+    Bird bird{pieces[0], {}};
+    for (std::size_t i = 1; i < pieces.size(); ++i) {
+      bird.counts.push_back(ParseCount(pieces[i]));
+    }
+    guide.birds.push_back(bird);
+  }
+  if (guide.calls.empty()) {
+    throw std::invalid_argument("no header");
+  }
+  return guide;
+}
+
+// ---- Part 4
+std::string Identify(const Guide& guide, const std::string& recording) {
+  std::vector<int> heard;
+  for (const std::string& call : guide.calls) {
+    heard.push_back(LongestRun(recording, call));
+  }
+  std::string found = "unknown";
+  for (const Bird& bird : guide.birds) {
+    if (bird.counts == heard) {
+      if (found != "unknown") {
+        return "unclear";
+      }
+      found = bird.name;
+    }
+  }
+  return found;
+}
+'''
+hint = '''
+- **Part 1:** start with one empty piece. A delimiter starts a new piece, and any other character is added to the last one.
+- **Part 2:** try every starting position. From there, keep stepping forward by the length of the call for as long as it matches.
+- **Part 3:** the first line that is not empty is the header. Check a count by looking at its characters before you convert it, because `std::stoi` accepts `3x` and `-1`.
+- **Part 4:** work out the counts of the recording once. Then every bird is a single comparison of two vectors.
+'''
+takeaway = '''Turn the file into structs once, and check it on the way in. After that, the search never has to think about commas or bad data.'''
+[[code.tests]]
+run = '''// Part 1
+for (std::string line : {"bird,tu,wit", "a,,b", "a,", "", "plain"}) {
+  for (const std::string& piece : Split(line, ',')) {
+    std::cout << "[" << piece << "]";
+  }
+  std::cout << "\n";
+}'''
+expect = '''[bird][tu][wit]
+[a][][b]
+[a][]
+[]
+[plain]'''
+[[code.tests]]
+run = '''// Part 2
+std::cout << LongestRun("tuwittututu", "tu") << LongestRun("tuwittututu", "wit") << LongestRun("tuwittututu", "cheer");
+std::cout << LongestRun("", "tu") << LongestRun("tu", "") << LongestRun("t", "tu");'''
+expect = "310000"
+[[code.tests]]
+run = '''// Part 2: a run can start inside something else
+std::cout << LongestRun("xaabaab", "aab") << " " << LongestRun("aaabaab", "aab") << " " << LongestRun("aaaaa", "aa");'''
+expect = "2 2 2"
+[[code.tests]]
+run = '''// Part 3
+std::istringstream in("bird,tu,wit\nRobin,4,1\n\nWarbler,12,0\n");
+Guide guide = ReadGuide(in);
+std::cout << guide.calls.size() << " " << guide.calls[1] << " " << guide.birds.size() << " ";
+std::cout << guide.birds.at(1).name << " " << guide.birds.at(1).counts.at(0) << " " << guide.birds.at(1).counts.at(1);'''
+expect = "2 wit 2 Warbler 12 0"
+[[code.tests]]
+run = '''// Part 3
+int refused = 0;
+for (std::string bad : {"", "\n\n", "bird\nRobin\n", "bird,tu\nRobin\n", "bird,tu\nRobin,1,2\n",
+                        "bird,tu\nRobin,-1\n", "bird,tu\nRobin,3x\n", "bird,tu\nRobin,\n"}) {
+  std::istringstream in(bad);
+  try {
+    ReadGuide(in);
+  } catch (const std::invalid_argument&) {
+    ++refused;
+  }
+}
+std::cout << refused << " of 8 refused";'''
+expect = "8 of 8 refused"
+[[code.tests]]
+run = '''// Part 4
+Guide guide{{"tu", "wit", "cheer"}, {{"Robin", {4, 1, 5}}, {"Warbler", {2, 1, 1}}, {"Wren", {2, 1, 0}}}};
+std::cout << Identify(guide, "tutuwitcheertu") << " " << Identify(guide, "witxtutu") << " " << Identify(guide, "tutututu");'''
+expect = "Warbler Wren unknown"
+[[code.tests]]
+run = '''// Part 4
+Guide guide{{"tu"}, {{"Finch", {2}}, {"Sparrow", {2}}, {"Owl", {0}}}};
+std::cout << Identify(guide, "tutu") << " " << Identify(guide, "hoo") << " " << Identify(Guide{{"tu"}, {}}, "tu");'''
+expect = "unclear Owl unknown"
+[[code.tests]]
+run = '''// All parts together
+std::istringstream in("bird,tu,wit,cheer\nRobin,4,1,5\nWarbler,2,8,3\n");
+std::string song;
+for (int i = 0; i < 8; ++i) {
+  song += "wit";
+}
+std::cout << Identify(ReadGuide(in), "cheercheercheer" + song + "tututwit");'''
+expect = "Warbler"

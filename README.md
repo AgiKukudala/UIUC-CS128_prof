@@ -17,6 +17,7 @@ Created with the help of multiple CS 128 students.
 | **166 coding exercises** | Compiled and tested right on the page. Nine about the terminal, `make` and Git need the site on your computer |
 | **320 practice problems** | Four per lesson, from easy to hard, to solve on the page, in VS Code or on paper |
 | **7 practice tests** | For the proficiency exam: 112 more multiple-choice and 21 free-response questions, with a timer, rubrics and a score by topic |
+| **6 machine problems** | Larger programs built in parts, from strings to binary search trees, with tests for every part. They are original, not the course's own MPs |
 | **Spaced review** | Missed questions return at the end of the lesson, and the rest come back after 1, 3, 7, 16 and 35 days |
 
 ## Topics
@@ -112,7 +113,7 @@ That copy of the site is only reachable from your computer. Each program is stop
 
 ## Contributing
 
-Fixes and better questions are welcome. Lessons are in `_src/` and questions in `_quiz/`, and each folder has an `AUTHORING.md` that explains the format. The exam guide is `_src/proficiency-exam.md`, and the practice tests are in `_exams/`. You need Python 3.11 or newer:
+Fixes and better questions are welcome. Lessons are in `_src/` and questions in `_quiz/`, and each folder has an `AUTHORING.md` that explains the format. The exam guide is `_src/proficiency-exam.md`, the practice tests are in `_exams/`, and the machine problems in `_mps/`. You need Python 3.11 or newer:
 
 ```bash
 python3 -m venv .venv
@@ -122,6 +123,7 @@ python3 -m venv .venv
 .venv/bin/python quiz.py check 26      # compile and check a lesson's questions
 .venv/bin/python build.py verify 26    # compile and check its code and problems
 .venv/bin/python exams.py check 3      # compile and check a practice test
+.venv/bin/python mps.py check 3        # compile and check a machine problem
 ```
 
 The number is the lesson's folder in `_src/`, which can differ from its position on the site. For example, Arrays is folder 26 and lesson 27.

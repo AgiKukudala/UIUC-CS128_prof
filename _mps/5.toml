@@ -1,0 +1,335 @@
+slug = "train-yard"
+title = "Train Yard"
+summary = "Couple, split, turn and merge trains by changing only the links between the cars."
+trains = "Singly linked lists, moving nodes without copying them, and keeping two pointers correct"
+lessons = [43, 44, 45, 41]
+about = '''
+A freight train is a linked list that you can walk along: every car is attached to the next one. In a rail yard nobody builds a new car to rearrange a train. They uncouple cars and attach them somewhere else.
+
+The same goes for your code. Only `Append` and the constructor may build cars. Everything else changes `next` pointers, and the tests count the cars to make sure.
+'''
+spec = '''
+A car carries one letter of cargo. `front_` points to the first car and `back_` to the last one. Both are null for an empty train. Keep **both** correct in every function, because the tests go on using the train afterwards.
+
+### Part 1: build a train
+
+- `Append(cargo)` attaches a new car at the back, without walking along the train.
+- `Train(cargo)` builds a car for every letter of the string, in order.
+- `Text()` returns all the letters from front to back.
+- The destructor deletes every car. It must work for a train with hundreds of thousands of cars, so use a loop and not recursion.
+
+### Part 2: couple and uncouple
+
+- `Couple(other)` attaches all the cars of `other` to the back of this train, and leaves `other` empty. It does nothing if `other` is this very train.
+- `Uncouple(position, rest)` cuts the train: the first `position` cars stay, and the others move to `rest`. Throw `std::out_of_range` if the position is negative or greater than the number of cars, and `std::invalid_argument` if `rest` is not empty. If it throws, nothing has changed.
+
+### Part 3: rearrange
+
+- `Reverse()` turns the order of the cars around.
+- `BringForward(cargo)` moves all the cars with this cargo to the front. Apart from that, the cars keep their order: bringing `b` forward turns `abcbd` into `bbacd`.
+
+### Part 4: merge
+
+- `Merge(other)` combines two trains whose letters are both in alphabetical order into one that is in order too, and leaves `other` empty. Of equal letters, those of this train come first. It does nothing if `other` is this very train.
+'''
+
+[[code]]
+id = "train-yard"
+title = "Your program"
+kind = "function"
+leaks = true
+prompt = '''Draw the cars and arrows on paper before you write each function in parts 2 to 4. Try each one with no cars, one car and three cars.'''
+given = '''
+struct Car {
+  explicit Car(char c) : cargo(c) { ++built; }
+  Car(const Car&) = delete;
+
+  char cargo;
+  Car* next = nullptr;
+  inline static int built = 0;  // how many cars were ever built
+};
+'''
+starter = '''
+class Train {
+ public:
+  Train() = default;
+  explicit Train(const std::string& cargo) {
+    if (!cargo.empty()) {
+      Append(cargo[0]);
+    }
+  }
+  Train(const Train&) = delete;
+  Train& operator=(const Train&) = delete;
+  ~Train() { delete front_; }
+
+  // ---- Part 1
+  void Append(char cargo) {
+    delete front_;
+    front_ = new Car(cargo);
+    back_ = front_;
+  }
+  std::string Text() const { return front_ == nullptr ? "" : std::string(1, back_->cargo); }
+
+  // ---- Part 2
+  void Couple(Train& other) { std::swap(front_, other.front_); }
+  void Uncouple(int position, Train& rest) {
+    if (position < 0) {
+      rest.front_ = nullptr;
+    }
+  }
+
+  // ---- Part 3
+  void Reverse() {}
+  void BringForward(char cargo) { Append(cargo); }
+
+  // ---- Part 4
+  void Merge(Train& other) { Couple(other); }
+
+ private:
+  Car* front_ = nullptr;
+  Car* back_ = nullptr;
+};
+'''
+solution = '''
+class Train {
+ public:
+  Train() = default;
+  explicit Train(const std::string& cargo) {
+    for (char c : cargo) {
+      Append(c);
+    }
+  }
+  Train(const Train&) = delete;
+  Train& operator=(const Train&) = delete;
+  ~Train() {
+    while (front_ != nullptr) {
+      delete TakeFront();
+    }
+  }
+
+  // ---- Part 1
+  void Append(char cargo) { Attach(new Car(cargo)); }
+  std::string Text() const {
+    std::string text;
+    for (Car* car = front_; car != nullptr; car = car->next) {
+      text += car->cargo;
+    }
+    return text;
+  }
+
+  // ---- Part 2
+  void Couple(Train& other) {
+    if (&other == this || other.front_ == nullptr) {
+      return;
+    }
+    if (front_ == nullptr) {
+      front_ = other.front_;
+    } else {
+      back_->next = other.front_;
+    }
+    back_ = other.back_;
+    other.front_ = nullptr;
+    other.back_ = nullptr;
+  }
+  void Uncouple(int position, Train& rest) {
+    if (rest.front_ != nullptr) {
+      throw std::invalid_argument("the other track is not empty");
+    }
+    if (position < 0) {
+      throw std::out_of_range("no such position");
+    }
+    Car* last = nullptr;  // the last car that stays
+    Car* first = front_;  // the first car that leaves
+    for (int i = 0; i < position; ++i) {
+      if (first == nullptr) {
+        throw std::out_of_range("the train is shorter than that");
+      }
+      last = first;
+      first = first->next;
+    }
+    if (first == nullptr) {
+      return;
+    }
+    rest.front_ = first;
+    rest.back_ = back_;
+    back_ = last;
+    if (last == nullptr) {
+      front_ = nullptr;
+    } else {
+      last->next = nullptr;
+    }
+  }
+
+  // ---- Part 3
+  void Reverse() {
+    Car* done = nullptr;
+    back_ = front_;
+    while (front_ != nullptr) {
+      Car* next = front_->next;
+      front_->next = done;
+      done = front_;
+      front_ = next;
+    }
+    front_ = done;
+  }
+  void BringForward(char cargo) {
+    Train wanted;
+    Train others;
+    while (front_ != nullptr) {
+      Car* car = TakeFront();
+      (car->cargo == cargo ? wanted : others).Attach(car);
+    }
+    Couple(wanted);
+    Couple(others);
+  }
+
+  // ---- Part 4
+  void Merge(Train& other) {
+    if (&other == this) {
+      return;
+    }
+    Train merged;
+    while (front_ != nullptr && other.front_ != nullptr) {
+      bool mine = front_->cargo <= other.front_->cargo;
+      merged.Attach(mine ? TakeFront() : other.TakeFront());
+    }
+    merged.Couple(*this);
+    merged.Couple(other);
+    Couple(merged);
+  }
+
+ private:
+  // Attaches one loose car at the back.
+  void Attach(Car* car) {
+    if (front_ == nullptr) {
+      front_ = car;
+    } else {
+      back_->next = car;
+    }
+    back_ = car;
+  }
+  // Takes the first car off, which must exist.
+  Car* TakeFront() {
+    Car* car = front_;
+    front_ = car->next;
+    if (front_ == nullptr) {
+      back_ = nullptr;
+    }
+    car->next = nullptr;
+    return car;
+  }
+
+  Car* front_ = nullptr;
+  Car* back_ = nullptr;
+};
+'''
+hint = '''
+- **Part 1:** write two private helpers: one attaches a loose car at the back, and one takes the first car off. Almost everything else can use them.
+- **Part 2:** in `Uncouple`, walk with two pointers, one for the last car that stays and one for the first that leaves. Do all the checks before you change a pointer.
+- **Part 3:** to reverse, take cars off the front and put each one before those you already turned. For `BringForward`, sort the cars onto two empty trains, then couple them.
+- **Part 4:** compare the two front cars and attach the smaller one to a new train. When one of the trains runs out, couple what is left of the other.
+'''
+takeaway = '''Two tiny helpers, "attach at the back" and "take off the front", hold almost all of the pointer work. Everything else becomes a plan made of simple moves.'''
+[[code.tests]]
+run = '''// Part 1
+Train t("coal");
+t.Append('s');
+Train empty;
+Train nothing("");
+std::cout << t.Text() << " [" << empty.Text() << nothing.Text() << "] ";
+empty.Append('x');
+empty.Append('y');
+std::cout << empty.Text();'''
+expect = "coals [] xy"
+[[code.tests]]
+run = '''// Part 1: a very long train
+Train t;
+for (int i = 0; i < 300000; ++i) {
+  t.Append('a');
+}
+std::cout << t.Text().size();'''
+expect = "300000"
+[[code.tests]]
+run = '''// Part 2
+Train a("ab");
+Train b("cd");
+Train c;
+int before = Car::built;
+a.Couple(b);
+a.Couple(b);
+c.Couple(a);
+c.Couple(c);
+std::cout << "[" << a.Text() << "][" << b.Text() << "] " << c.Text() << " " << Car::built - before << " ";
+c.Append('e');
+b.Append('z');
+std::cout << c.Text() << " " << b.Text();'''
+expect = "[][] abcd 0 abcde z"
+[[code.tests]]
+run = '''// Part 2
+Train t("abcde");
+Train tail;
+Train all;
+Train none;
+int before = Car::built;
+t.Uncouple(3, tail);
+tail.Uncouple(0, all);
+t.Uncouple(3, none);
+std::cout << t.Text() << " [" << tail.Text() << "] " << all.Text() << " [" << none.Text() << "] " << Car::built - before << " ";
+t.Append('x');
+tail.Append('y');
+all.Append('z');
+std::cout << t.Text() << " " << tail.Text() << " " << all.Text();'''
+expect = "abc [] de [] 0 abcx y dez"
+[[code.tests]]
+run = '''// Part 2: refused, and nothing has changed
+Train t("abc");
+Train rest;
+Train busy("z");
+int thrown = 0;
+try { t.Uncouple(4, rest); } catch (const std::out_of_range&) { ++thrown; }
+try { t.Uncouple(-1, rest); } catch (const std::out_of_range&) { ++thrown; }
+try { t.Uncouple(1, busy); } catch (const std::invalid_argument&) { ++thrown; }
+std::cout << thrown << " " << t.Text() << " [" << rest.Text() << "] " << busy.Text();'''
+expect = "3 abc [] z"
+[[code.tests]]
+run = '''// Part 3
+Train t("abc");
+Train one("x");
+Train none;
+int before = Car::built;
+t.Reverse();
+one.Reverse();
+none.Reverse();
+std::cout << t.Text() << one.Text() << none.Text() << " " << Car::built - before << " ";
+t.Append('!');
+one.Append('!');
+none.Append('!');
+std::cout << t.Text() << " " << one.Text() << " " << none.Text();'''
+expect = "cbax 0 cba! x! !"
+[[code.tests]]
+run = '''// Part 3
+int before = 0;
+for (std::string cargo : {"abcbd", "bbb", "acd", "cab", ""}) {
+  Train t(cargo);
+  before = Car::built;
+  t.BringForward('b');
+  std::cout << t.Text() << (Car::built == before ? "" : " (built a car)");
+  t.Append('.');
+  std::cout << "/" << t.Text() << " ";
+}'''
+expect = "bbacd/bbacd. bbb/bbb. acd/acd. bca/bca. /."
+[[code.tests]]
+run = '''// Part 4
+Train a("adg");
+Train b("bcxyz");
+Train none;
+int before = Car::built;
+a.Merge(b);
+a.Merge(none);
+a.Merge(a);
+none.Merge(a);
+std::cout << none.Text() << " [" << a.Text() << b.Text() << "] " << Car::built - before << " ";
+none.Append('!');
+b.Append('!');
+std::cout << none.Text() << " " << b.Text();'''
+expect = "abcdgxyz [] 0 abcdgxyz! !"

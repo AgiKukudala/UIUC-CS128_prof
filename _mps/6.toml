@@ -1,0 +1,376 @@
+slug = "one-runway"
+title = "One Runway"
+summary = "Schedule landings with a binary search tree that you build yourself."
+trains = "Binary search trees with removal, recursion, deep copies, and one class built on another"
+lessons = [73, 74, 75, 76]
+about = '''
+A small airport has one runway, and two landings must be some minutes apart. Requests arrive all day long, some flights cancel, and others are late. To answer quickly, the controller needs to find the next landing after any given time, which is just what a binary search tree is good at.
+
+First you write the tree, then the runway that uses it.
+'''
+spec = '''
+Times are whole minutes since midnight.
+
+### Part 1: the tree
+
+`Schedule` is a binary search tree of flights, ordered by time. No two flights have the same time.
+
+- `Insert(flight)` adds a flight. It returns `false` and changes nothing if the time is taken.
+- `FirstFrom(time)` returns a pointer to the earliest flight at `time` or later, or `nullptr` if there is none. Do not visit the whole tree: at every node, one side can be ruled out.
+- `All()` returns the flights from earliest to latest.
+- `IsEmpty()` says whether the tree has no flights.
+- The destructor deletes every node.
+
+### Part 2: removal and copies
+
+- `Remove(time)` takes the flight with this time out. It returns `false` if there is none. Think of nodes with no child, one child and two children, and of the root.
+- Copying or assigning a `Schedule` gives an independent tree.
+
+### Part 3: the runway
+
+`Runway(gap)` uses a `Schedule`. Landings must be at least `gap` minutes apart. Flight names are unique.
+
+- `NextFree(time)` returns the first time from `time` on when a landing is possible.
+- `Request(name, time)` books the flight at exactly this time. It returns `false` and changes nothing if that is too close to another landing, or if the name already has a booking.
+- `Cancel(name)` removes a booking. It returns `false` if there is none.
+
+### Part 4: a day at the airport
+
+- `Delay(name, minutes)` moves a flight to the first free time that is at least `minutes` after its old one, and returns the new time. The flight's old booking no longer blocks anything. Return -1 if there is no such flight.
+- `LandUntil(now)` removes all the flights with a time up to and including `now`, and returns their names in order.
+'''
+
+[[code]]
+id = "one-runway"
+title = "Your program"
+kind = "function"
+leaks = true
+prompt = '''Test the tree well before you start on `Runway`. If `Remove` is wrong, the later parts fail in confusing ways.'''
+given = '''
+struct Flight {
+  int time;
+  std::string name;
+};
+
+struct Node {
+  Flight flight;
+  Node* left = nullptr;
+  Node* right = nullptr;
+};
+
+void Show(const std::vector<Flight>& flights) {
+  for (const Flight& f : flights) {
+    std::cout << f.name << "@" << f.time << " ";
+  }
+}
+'''
+starter = '''
+class Schedule {
+ public:
+  Schedule() = default;
+  Schedule(const Schedule& other) : root_(other.IsEmpty() ? nullptr : new Node{other.root_->flight}) {}
+  Schedule& operator=(const Schedule& other) {
+    delete root_;
+    root_ = other.IsEmpty() ? nullptr : new Node{other.root_->flight};
+    return *this;
+  }
+  ~Schedule() { delete root_; }
+
+  // ---- Part 1
+  bool Insert(const Flight& flight) {
+    delete root_;
+    root_ = new Node{flight};
+    return true;
+  }
+  const Flight* FirstFrom(int time) const { return time > 0 && !IsEmpty() ? &root_->flight : nullptr; }
+  std::vector<Flight> All() const { return {}; }
+  bool IsEmpty() const { return root_ == nullptr; }
+
+  // ---- Part 2
+  bool Remove(int time) { return time < 0; }
+
+ private:
+  Node* root_ = nullptr;
+};
+
+class Runway {
+ public:
+  explicit Runway(int gap) : gap_(gap) {}
+
+  // ---- Part 3
+  int NextFree(int time) const { return time + gap_; }
+  bool Request(const std::string& name, int time) { return flights_.Insert({time, name}); }
+  bool Cancel(const std::string& name) { return name.empty(); }
+
+  // ---- Part 4
+  int Delay(const std::string& name, int minutes) { return name.empty() ? -1 : minutes; }
+  std::vector<std::string> LandUntil(int now) { return {std::to_string(now)}; }
+
+ private:
+  int gap_;
+  Schedule flights_;
+};
+'''
+solution = '''
+class Schedule {
+ public:
+  Schedule() = default;
+  Schedule(const Schedule& other) : root_(Copy(other.root_)) {}
+  Schedule& operator=(const Schedule& other) {
+    Schedule copy(other);
+    std::swap(root_, copy.root_);
+    return *this;
+  }
+  ~Schedule() { Delete(root_); }
+
+  // ---- Part 1
+  bool Insert(const Flight& flight) {
+    Node*& spot = Find(flight.time);
+    if (spot != nullptr) {
+      return false;
+    }
+    spot = new Node{flight};
+    return true;
+  }
+  const Flight* FirstFrom(int time) const {
+    const Flight* best = nullptr;
+    const Node* node = root_;
+    while (node != nullptr) {
+      if (node->flight.time >= time) {
+        best = &node->flight;  // good, but there may be an earlier one on the left
+        node = node->left;
+      } else {
+        node = node->right;
+      }
+    }
+    return best;
+  }
+  std::vector<Flight> All() const {
+    std::vector<Flight> flights;
+    Collect(root_, flights);
+    return flights;
+  }
+  bool IsEmpty() const { return root_ == nullptr; }
+
+  // ---- Part 2
+  bool Remove(int time) {
+    Node*& spot = Find(time);
+    if (spot == nullptr) {
+      return false;
+    }
+    if (spot->left != nullptr && spot->right != nullptr) {
+      Node** next = &spot->right;  // the next flight: the leftmost one on the right
+      while ((*next)->left != nullptr) {
+        next = &(*next)->left;
+      }
+      spot->flight = (*next)->flight;
+      Unlink(*next);
+    } else {
+      Unlink(spot);
+    }
+    return true;
+  }
+
+ private:
+  // The pointer that leads to this time, or the null pointer where it would go.
+  Node*& Find(int time) {
+    Node** spot = &root_;
+    while (*spot != nullptr && (*spot)->flight.time != time) {
+      spot = time < (*spot)->flight.time ? &(*spot)->left : &(*spot)->right;
+    }
+    return *spot;
+  }
+  // Deletes a node that has at most one child, which takes its place.
+  static void Unlink(Node*& spot) {
+    Node* old = spot;
+    spot = old->left != nullptr ? old->left : old->right;
+    delete old;
+  }
+  static void Collect(const Node* node, std::vector<Flight>& flights) {
+    if (node != nullptr) {
+      Collect(node->left, flights);
+      flights.push_back(node->flight);
+      Collect(node->right, flights);
+    }
+  }
+  static Node* Copy(const Node* node) {
+    return node == nullptr ? nullptr : new Node{node->flight, Copy(node->left), Copy(node->right)};
+  }
+  static void Delete(Node* node) {
+    if (node != nullptr) {
+      Delete(node->left);
+      Delete(node->right);
+      delete node;
+    }
+  }
+
+  Node* root_ = nullptr;
+};
+
+class Runway {
+ public:
+  explicit Runway(int gap) : gap_(gap) {}
+
+  // ---- Part 3
+  int NextFree(int time) const {
+    while (true) {
+      const Flight* near = flights_.FirstFrom(time - gap_ + 1);
+      if (near == nullptr || near->time >= time + gap_) {
+        return time;
+      }
+      time = near->time + gap_;
+    }
+  }
+  bool Request(const std::string& name, int time) {
+    if (times_.count(name) == 1 || NextFree(time) != time) {
+      return false;
+    }
+    flights_.Insert({time, name});
+    times_[name] = time;
+    return true;
+  }
+  bool Cancel(const std::string& name) {
+    auto found = times_.find(name);
+    if (found == times_.end()) {
+      return false;
+    }
+    flights_.Remove(found->second);
+    times_.erase(found);
+    return true;
+  }
+
+  // ---- Part 4
+  int Delay(const std::string& name, int minutes) {
+    auto found = times_.find(name);
+    if (found == times_.end()) {
+      return -1;
+    }
+    int old_time = found->second;
+    Cancel(name);
+    int new_time = NextFree(old_time + minutes);
+    Request(name, new_time);
+    return new_time;
+  }
+  std::vector<std::string> LandUntil(int now) {
+    std::vector<std::string> landed;
+    for (const Flight& flight : flights_.All()) {
+      if (flight.time > now) {
+        break;
+      }
+      landed.push_back(flight.name);
+      Cancel(flight.name);
+    }
+    return landed;
+  }
+
+ private:
+  int gap_;
+  Schedule flights_;
+  std::map<std::string, int> times_;  // where to find each flight in the tree
+};
+'''
+hint = '''
+- **Part 1:** in `FirstFrom`, remember the best flight so far. If a node is late enough, it is a candidate, and only its left side can hold a better one. Otherwise go right.
+- **Part 2:** a node with two children can take over the flight that comes next in time, which is the leftmost one in its right subtree. Then delete *that* node, which has at most one child.
+- **Part 3:** a landing blocks everything less than `gap` minutes before and after it. Look for the first flight later than `time - gap`. If it is too close, try again `gap` minutes after it. A map from name to time finds a flight in the tree.
+- **Part 4:** `Delay` is a cancellation, a search for a free time, and a new request.
+'''
+takeaway = '''The tree knows nothing about gaps, and the runway knows nothing about nodes. `FirstFrom` is the one good question that connects them.'''
+[[code.tests]]
+run = '''// Part 1
+Schedule s;
+std::cout << s.IsEmpty() << " ";
+for (int time : {50, 20, 80, 10, 30, 70, 90}) {
+  s.Insert({time, "F" + std::to_string(time / 10)});
+}
+std::cout << s.Insert({30, "again"}) << s.IsEmpty() << " ";
+Show(s.All());'''
+expect = "1 00 F1@10 F2@20 F3@30 F5@50 F7@70 F8@80 F9@90"
+[[code.tests]]
+run = '''// Part 1
+Schedule s;
+std::cout << (s.FirstFrom(0) == nullptr) << " ";
+for (int time : {50, 20, 80, 30, 70}) {
+  s.Insert({time, "F"});
+}
+for (int time : {0, 20, 21, 31, 51, 80}) {
+  std::cout << s.FirstFrom(time)->time << " ";
+}
+std::cout << (s.FirstFrom(81) == nullptr);'''
+expect = "1 20 20 30 50 70 80 1"
+[[code.tests]]
+run = '''// Part 2: a leaf, one child, two children, the root
+Schedule s;
+for (int time : {50, 20, 80, 10, 30, 70, 90, 60}) {
+  s.Insert({time, "F"});
+}
+std::cout << s.Remove(10) << s.Remove(70) << s.Remove(20) << s.Remove(50) << s.Remove(50) << " ";
+Show(s.All());
+s.Insert({55, "G"});
+std::cout << "| ";
+Show(s.All());'''
+expect = "11110 F@30 F@60 F@80 F@90 | F@30 G@55 F@60 F@80 F@90"
+[[code.tests]]
+run = '''// Part 2: until nothing is left
+Schedule s;
+int removed = 0;
+for (int i = 0; i < 200; ++i) {
+  s.Insert({i * 37 % 200, "F"});
+}
+for (int i = 0; i < 200; ++i) {
+  removed += s.Remove(i * 73 % 200);
+}
+std::cout << removed << " " << s.IsEmpty() << s.Remove(5) << s.Insert({5, "F"});'''
+expect = "200 101"
+[[code.tests]]
+run = '''// Part 2: copies
+Schedule a;
+a.Insert({50, "A"});
+a.Insert({20, "B"});
+a.Insert({70, "C"});
+Schedule b(a);
+b.Remove(50);
+Schedule c;
+c.Insert({1, "old"});
+c = a;
+a.Remove(20);
+const Schedule& same = c;
+c = same;
+Show(a.All());
+std::cout << "| ";
+Show(b.All());
+std::cout << "| ";
+Show(c.All());'''
+expect = "A@50 C@70 | B@20 C@70 | B@20 A@50 C@70"
+[[code.tests]]
+run = '''// Part 3
+Runway r(5);
+std::cout << r.Request("UA1", 100) << r.Request("DL2", 104) << r.Request("DL2", 105) << r.Request("AA3", 96) << r.Request("AA3", 95) << r.Request("UA1", 300) << " ";
+std::cout << r.NextFree(0) << " " << r.NextFree(91) << " " << r.NextFree(102) << " " << r.NextFree(110) << " ";
+std::cout << r.Cancel("UA1") << r.Cancel("UA1") << " " << r.NextFree(97) << " " << r.Request("UA1", 100);'''
+expect = "101010 0 110 110 110 10 100 1"
+[[code.tests]]
+run = '''// Part 4
+Runway r(10);
+r.Request("A", 100);
+r.Request("B", 120);
+r.Request("C", 130);
+std::cout << r.Delay("A", 5) << " " << r.Delay("A", 1) << " " << r.Delay("B", 3) << " " << r.Delay("Z", 5) << " ";
+std::cout << r.Request("D", 105) << " " << r.NextFree(120);'''
+expect = "105 106 140 -1 0 120"
+[[code.tests]]
+run = '''// Part 4
+Runway r(3);
+r.Request("late", 50);
+r.Request("first", 10);
+r.Request("second", 20);
+r.Request("third", 30);
+for (int now : {5, 20, 49, 50, 60}) {
+  std::cout << now << ":";
+  for (const std::string& name : r.LandUntil(now)) {
+    std::cout << " " << name;
+  }
+  std::cout << "; ";
+}
+std::cout << r.Request("first", 10) << r.Cancel("second");'''
+expect = "5:; 20: first second; 49: third; 50: late; 60:; 10"
