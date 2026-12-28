@@ -3736,5 +3736,765 @@
     "expect": "not found (0,0)(0,1)(0,2)(1,2)(2,2)(2,1)(2,0)(1,0)(1,1)"
    }
   ]
+ },
+ "o1.find-todo": {
+  "kind": "files",
+  "tests": [
+   {
+    "run": "mkdir -p src/net docs\necho '// TODO: retry' > src/net/send.cc\necho 'int main() {}' > src/main.cc\necho '// TODO: rename' > src/app.cc\necho 'TODO list' > docs/notes.txt\nbash answer.sh",
+    "expect": "src/app.cc\nsrc/net/send.cc"
+   },
+   {
+    "run": "mkdir -p src/a/b\nprintf '// TODO one\\n// TODO two\\n' > src/a/b/deep.hpp\necho '// todo in lower case' > src/x.cc\nbash answer.sh",
+    "expect": "src/a/b/deep.hpp"
+   }
+  ],
+  "save_as": "answer.sh"
+ },
+ "o1.rename-module": {
+  "kind": "files",
+  "tests": [
+   {
+    "run": "mkdir -p src includes\nprintf '#pragma once\\n#include <string>\\nstd::string Shout(std::string s);\\n' > includes/utils.hpp\nprintf '#include \"utils.hpp\"\\nstd::string Shout(std::string s) { return s + \"!\"; }\\n' > src/utils.cc\nprintf '#include <iostream>\\n#include \"utils.hpp\"\\nint main() { std::cout << Shout(\"built\") << \"\\\\n\"; }\\n' > src/main.cc\nbash answer.sh\nclang++ -std=c++20 -I includes src/main.cc src/text.cc -o app && ./app",
+    "expect": "built!"
+   },
+   {
+    "run": "mkdir -p src includes\necho '#pragma once' > includes/utils.hpp\necho '#include \"utils.hpp\"' | tee src/utils.cc src/menu.cc src/main.cc > /dev/null\nbash answer.sh\nfind src includes -type f | sort   # which files exist now?\ncat src/*.cc | sort -u",
+    "expect": "includes/text.hpp\nsrc/main.cc\nsrc/menu.cc\nsrc/text.cc\n#include \"text.hpp\""
+   }
+  ],
+  "save_as": "answer.sh"
+ },
+ "o1.test-target": {
+  "kind": "files",
+  "tests": [
+   {
+    "run": "mkdir -p src includes tests obj bin\necho 'int Twice(int x);' > includes/calc.hpp\nprintf '#include \"calc.hpp\"\\nint Twice(int x) { return 2 * x; }\\n' > src/calc.cc\nprintf '#include \"calc.hpp\"\\nint main() { return Twice(0); }\\n' > src/main.cc\nprintf '#include <iostream>\\n#include \"calc.hpp\"\\nint main() { std::cout << (Twice(4) == 8 ? \"tests passed\" : \"tests failed\") << \"\\\\n\"; }\\n' > tests/calc_test.cc\ntouch test clean                       # files with the targets' names\nmake test 2>&1 | tail -n 1\nmake clean > /dev/null 2>&1; ls obj bin   # nothing should be left",
+    "expect": "tests passed\nbin:\n\nobj:"
+   },
+   {
+    "run": "mkdir -p src includes tests obj bin\necho 'int Twice(int x);' > includes/calc.hpp\nprintf '#include \"calc.hpp\"\\nint Twice(int x) { return 2 * x; }\\n' > src/calc.cc\nprintf '#include \"calc.hpp\"\\nint main() { return Twice(0); }\\n' > src/main.cc\necho 'int main() {}' > tests/calc_test.cc\nmake > /dev/null 2>&1; ls bin          # plain make\nmake bin/tests > /dev/null 2>&1; ls bin",
+    "expect": "app\napp\ntests"
+   }
+  ],
+  "save_as": "Makefile"
+ },
+ "o1.start-repo": {
+  "kind": "files",
+  "tests": [
+   {
+    "run": "mkdir -p src bin obj\necho 'int main() {}' > src/main.cc; echo 'bin/app:' > Makefile\ntouch bin/app obj/main.o\nbash answer.sh > /dev/null 2>&1\ngit log --reverse --format=%s\ngit ls-files            # what is tracked?\ngit status --short | grep -v answer.sh   # anything left over?",
+    "expect": "Add build setup\nAdd main program\n.gitignore\nMakefile\nsrc/main.cc"
+   },
+   {
+    "run": "mkdir -p src bin obj\necho 'int main() {}' > src/main.cc; echo 'bin/app:' > Makefile\ntouch bin/app obj/main.o\nbash answer.sh > /dev/null 2>&1\ngit show --name-only --format= HEAD~1   # files in the first commit",
+    "expect": ".gitignore\nMakefile"
+   }
+  ],
+  "save_as": "answer.sh"
+ },
+ "o1.repair-makefile": {
+  "kind": "files",
+  "tests": [
+   {
+    "run": "mkdir -p src includes obj bin\necho 'int Cells();' > includes/board.hpp\nprintf '#include \"board.hpp\"\\nint Cells() { return 64; }\\n' > src/board.cc\nprintf '#include <iostream>\\n#include \"board.hpp\"\\nint main() { std::cout << Cells() << \"\\\\n\"; }\\n' > src/main.cc\nmake > log.txt 2>&1 || tail -n 3 log.txt\n./bin/app",
+    "expect": "64"
+   },
+   {
+    "run": "mkdir -p src includes obj bin\ntouch -t 202601010000 src/main.cc src/board.cc includes/board.hpp\ntouch -t 202601020000 obj/main.o obj/board.o\ntouch -t 202601030000 bin/app\ntouch includes/board.hpp            # edit the header\nmake -n 2>&1 | grep -c -- '-c src/'    # how many files recompile?",
+    "expect": "2"
+   },
+   {
+    "run": "mkdir -p obj bin\ntouch clean obj/main.o bin/app      # a file called clean exists\nmake clean > /dev/null 2>&1\nls obj bin",
+    "expect": "bin:\n\nobj:"
+   }
+  ],
+  "save_as": "Makefile"
+ },
+ "o1.whole-makefile": {
+  "kind": "files",
+  "tests": [
+   {
+    "run": "mkdir -p src includes obj bin\nprintf '#pragma once\\nint DeckSize();\\n' > includes/deck.hpp\nprintf '#pragma once\\n#include \"deck.hpp\"\\nint HandSize();\\n' > includes/hand.hpp\nprintf '#include \"deck.hpp\"\\nint DeckSize() { return 52; }\\n' > src/deck.cc\nprintf '#include \"hand.hpp\"\\nint HandSize() { return DeckSize() / 4; }\\n' > src/hand.cc\nprintf '#include <iostream>\\n#include \"hand.hpp\"\\nint main() { std::cout << HandSize() << \"\\\\n\"; }\\n' > src/main.cc\nmake > log.txt 2>&1 || tail -n 3 log.txt\n./bin/game",
+    "expect": "13"
+   },
+   {
+    "run": "mkdir -p src includes obj bin\nfresh() {\n  touch -t 202601010000 src/main.cc src/hand.cc src/deck.cc includes/hand.hpp includes/deck.hpp\n  touch -t 202601020000 obj/main.o obj/hand.o obj/deck.o\n  touch -t 202601030000 bin/game\n}\nfor file in includes/deck.hpp includes/hand.hpp src/hand.cc; do\n  fresh; touch $file\n  echo \"$file: $(make -n 2>&1 | grep -c '[.]cc')\"   # files recompiled\ndone\nfresh; echo \"no edit: $(make -n 2>&1 | grep -c '[.]cc')\"",
+    "expect": "includes/deck.hpp: 3\nincludes/hand.hpp: 2\nsrc/hand.cc: 1\nno edit: 0"
+   }
+  ],
+  "save_as": "Makefile"
+ },
+ "o2.fix-crash": {
+  "kind": "function",
+  "given": "struct Node {\n  int value;\n  Node* next;\n};",
+  "tests": [
+   {
+    "run": "std::cout << LastValue(nullptr);",
+    "expect": "-1"
+   },
+   {
+    "run": "Node b{20, nullptr};\nNode a{10, &b};\nstd::cout << LastValue(&a) << \" \" << LastValue(&b);",
+    "expect": "20 20"
+   }
+  ]
+ },
+ "o2.fix-remove": {
+  "kind": "function",
+  "given": "void Show(const int* values, int count) {\n  for (int i = 0; i < count; ++i) {\n    std::cout << values[i] << \" \";\n  }\n  std::cout << \"(\" << count << \")\";\n}",
+  "tests": [
+   {
+    "run": "int* ids = new int[4]{11, 22, 33, 44};\nint count = 4;\nRemoveAt(ids, count, 1);\nShow(ids, count);\ndelete[] ids;",
+    "expect": "11 33 44 (3)"
+   },
+   {
+    "run": "int* ids = new int[1]{7};\nint count = 1;\nRemoveAt(ids, count, 0);\nShow(ids, count);\ndelete[] ids;",
+    "expect": "(0)"
+   },
+   {
+    "run": "int* ids = new int[2]{5, 6};\nint count = 2;\nRemoveAt(ids, count, 2);\nRemoveAt(ids, count, -1);\nShow(ids, count);\ndelete[] ids;",
+    "expect": "5 6 (2)"
+   }
+  ]
+ },
+ "o2.fix-leak": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "{\n  TaskList tasks;\n  tasks.Add(1);\n  tasks.Add(2);\n  tasks.Add(3);\n  std::cout << tasks.First();\n}",
+    "expect": "3"
+   },
+   {
+    "run": "{ TaskList empty; }\nstd::cout << \"fine\";",
+    "expect": "fine"
+   }
+  ],
+  "leaks": true
+ },
+ "o2.fix-uninitialized": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "alignas(Meter) unsigned char memory[sizeof(Meter)];\nstd::memset(memory, 0x50, sizeof memory);\nMeter* meter = new (memory) Meter;\nmeter->Add(2.5);\nstd::cout << std::boolalpha << meter->Over(10) << \" \" << meter->Readings();",
+    "expect": "false 1"
+   },
+   {
+    "run": "alignas(Meter) unsigned char memory[sizeof(Meter)];\nstd::memset(memory, 0x50, sizeof memory);\nMeter* meter = new (memory) Meter;\nmeter->Add(8);\nmeter->Add(4);\nstd::cout << std::boolalpha << meter->Over(10) << \" \" << meter->Readings();",
+    "expect": "true 2"
+   }
+  ]
+ },
+ "o2.fix-bag": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "{\n  IntBag bag;\n  for (int i = 1; i <= 5; ++i) {\n    bag.Add(i);\n  }\n  std::cout << bag.Sum();\n}",
+    "expect": "15"
+   },
+   {
+    "run": "{\n  IntBag bag;\n  bag.Add(1);\n  bag.Add(2);\n  bag.Add(3);\n  IntBag copy = bag;\n  copy.Set(0, 100);\n  std::cout << bag.Sum() << \" \" << copy.Sum();\n}",
+    "expect": "6 105"
+   },
+   {
+    "run": "{\n  IntBag a;\n  IntBag b;\n  a.Add(4);\n  b.Add(9);\n  b = a;\n  a.Set(0, 0);\n  IntBag& same = b;\n  b = same;\n  std::cout << a.Sum() << \" \" << b.Sum();\n}",
+    "expect": "0 4"
+   }
+  ],
+  "leaks": true
+ },
+ "o3.pack-bytes": {
+  "kind": "function",
+  "given": "using Byte = unsigned char;\n\nvoid Show(const std::vector<Byte>& bytes) {\n  for (Byte b : bytes) {\n    std::cout << static_cast<int>(b) << \" \";\n  }\n}",
+  "tests": [
+   {
+    "run": "Show(Pack(258));",
+    "expect": "0 0 1 2"
+   },
+   {
+    "run": "Show(Pack(4294967295u));\nShow(Pack(0));",
+    "expect": "255 255 255 255 0 0 0 0"
+   },
+   {
+    "run": "std::cout << Unpack({0, 0, 1, 2}) << \" \" << Unpack({1, 0, 0, 0});",
+    "expect": "258 16777216"
+   },
+   {
+    "run": "std::cout << Unpack(Pack(3141592653u));",
+    "expect": "3141592653"
+   }
+  ]
+ },
+ "o3.parse-request": {
+  "kind": "function",
+  "given": "struct Request {\n  std::string method;\n  std::string path;\n  std::map<std::string, std::string> query;\n};\n\nvoid Show(const std::string& line);",
+  "tests": [
+   {
+    "run": "Show(\"GET /lessons?week=4&view=all HTTP/1.1\");",
+    "expect": "GET /lessons [view=all] [week=4]"
+   },
+   {
+    "run": "Show(\"GET / HTTP/1.1\");\nShow(\"POST /grades HTTP/1.1\");",
+    "expect": "GET /\nPOST /grades"
+   },
+   {
+    "run": "Show(\"GET /search?q=&debug HTTP/1.1\");",
+    "expect": "GET /search [debug=] [q=]"
+   },
+   {
+    "run": "Show(\"GET /lessons\");\nShow(\"\");\nShow(\"GET lessons HTTP/1.1\");\nShow(\"GET /a b HTTP/1.1\");",
+    "expect": "bad request\nbad request\nbad request\nbad request"
+   }
+  ]
+ },
+ "o3.cache-misses": {
+  "kind": "function",
+  "given": "// The addresses touched by visiting every int of a rows x cols grid stored row by row.\nstd::vector<int> Visit(int rows, int cols, bool by_row) {\n  std::vector<int> addresses;\n  for (int i = 0; i < rows * cols; ++i) {\n    int r = by_row ? i / cols : i % rows;\n    int c = by_row ? i % cols : i / rows;\n    addresses.push_back((r * cols + c) * 4);\n  }\n  return addresses;\n}",
+  "tests": [
+   {
+    "run": "std::cout << CountMisses({0, 4, 60, 64, 8}, 64, 2);",
+    "expect": "2"
+   },
+   {
+    "run": "// lines used: 0 1 0 2 1 (room for two)\nstd::cout << CountMisses({0, 64, 0, 128, 64}, 64, 2);",
+    "expect": "4"
+   },
+   {
+    "run": "std::cout << CountMisses({}, 64, 4) << \" \" << CountMisses({5, 5, 5}, 1, 1);",
+    "expect": "0 1"
+   },
+   {
+    "run": "std::cout << \"by row \" << CountMisses(Visit(32, 32, true), 64, 8) << \", \";\nstd::cout << \"by column \" << CountMisses(Visit(32, 32, false), 64, 8);",
+    "expect": "by row 64, by column 1024"
+   }
+  ]
+ },
+ "o3.packets": {
+  "kind": "function",
+  "given": "struct Packet {\n  int number;\n  std::string data;\n  int sum;\n};\n\nint Checksum(const std::string& data) {\n  int sum = 0;\n  for (unsigned char c : data) {\n    sum = (sum * 31 + c) % 65521;\n  }\n  return sum;\n}\n\nPacket Good(int number, const std::string& data) { return {number, data, Checksum(data)}; }\nPacket Damaged(int number, const std::string& data) { return {number, data + \"?\", Checksum(data)}; }\n\nvoid Show(const std::string& message, const std::vector<int>& missing) {\n  std::cout << \"[\" << message << \"]\";\n  for (int n : missing) {\n    std::cout << \" \" << n;\n  }\n}",
+  "tests": [
+   {
+    "run": "std::vector<int> missing;\nstd::string text = Receive({Good(2, \"lo!\"), Good(0, \"H\"), Good(1, \"el\")}, 3, missing);\nShow(text, missing);",
+    "expect": "[Hello!]"
+   },
+   {
+    "run": "std::vector<int> missing;\nstd::string text = Receive({Good(1, \"b\"), Good(0, \"a\"), Good(1, \"b\"), Damaged(1, \"x\")}, 2, missing);\nShow(text, missing);",
+    "expect": "[ab]"
+   },
+   {
+    "run": "std::vector<int> missing = {9};\nstd::string text = Receive({Good(3, \"d\"), Damaged(0, \"a\"), Good(1, \"b\")}, 5, missing);\nShow(text, missing);",
+    "expect": "[] 0 2 4"
+   },
+   {
+    "run": "std::vector<int> missing;\nstd::string text = Receive({Good(0, \"ok\"), Good(-1, \"no\"), Good(1, \"no\")}, 1, missing);\nShow(text, missing);",
+    "expect": "[ok]"
+   }
+  ]
+ },
+ "o4.stock": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "Stock s;\ns.Add(5);\nstd::cout << s.Remove(2) << \" \" << s.Count();",
+    "expect": "1 3"
+   },
+   {
+    "run": "Stock s;\ns.Add(5);\nstd::cout << s.Remove(6) << \" \" << s.Remove(-1) << \" \" << s.Remove(0) << \" \" << s.Count();",
+    "expect": "0 0 0 5"
+   },
+   {
+    "run": "Stock s;\ns.Add(-4);\ns.Add(1);\nconst Stock& view = s;\nstd::cout << view.Count() << \" \" << s.Remove(1) << \" \" << view.Count();",
+    "expect": "1 1 0"
+   },
+   {
+    "run": "// true when code outside the class cannot reach a member called count\nauto reachable = [](auto s) { return requires { s.count = 1; }; };\nstd::cout << !reachable(Stock());",
+    "expect": "1"
+   }
+  ]
+ },
+ "o4.temperature-log": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "TemperatureLog log;\nlog.Add(18);\nlog.Add(24);\nlog.Add(21);\nstd::cout << log.Count() << \" \" << log.Highest() << \" \" << log.Average();",
+    "expect": "3 24 21"
+   },
+   {
+    "run": "TemperatureLog winter;\nwinter.Add(-8);\nwinter.Add(-3);\nconst TemperatureLog& view = winter;\nstd::cout << view.Highest() << \" \" << view.Average();",
+    "expect": "-3 -5.5"
+   },
+   {
+    "run": "const TemperatureLog empty;\nint thrown = 0;\ntry { empty.Highest(); } catch (const std::logic_error&) { ++thrown; }\ntry { empty.Average(); } catch (const std::logic_error&) { ++thrown; }\nstd::cout << empty.Count() << \" \" << thrown;",
+    "expect": "0 2"
+   }
+  ]
+ },
+ "o4.order-total": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "Order order;\norder.Add(\"pen\", 150, 4);\norder.Add(\"pad\", 300, 1);\nstd::cout << order;",
+    "expect": "4 x pen: 600\n1 x pad: 300\ntotal 900"
+   },
+   {
+    "run": "Order order;\norder.Add(\"pen\", 150, 1);\norder.Add(\"pad\", 300, 1);\norder.Add(\"pen\", 999, 2);\nstd::cout << order.Lines().size() << \" \" << order.Total();",
+    "expect": "2 750"
+   },
+   {
+    "run": "Order just_under;\njust_under.Add(\"lamp\", 4999, 1);\nOrder exactly;\nexactly.Add(\"lamp\", 2500, 2);\nstd::cout << just_under.Total() << \" \" << exactly.Total();",
+    "expect": "4999 4500"
+   }
+  ]
+ },
+ "o4.ticket-kinds": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "std::vector<std::unique_ptr<Ticket>> tickets;\ntickets.push_back(std::make_unique<Adult>());\ntickets.push_back(std::make_unique<Child>());\ntickets.push_back(std::make_unique<Child>());\nstd::cout << TotalPrice(tickets);",
+    "expect": "2600"
+   },
+   {
+    "run": "std::cout << Group(9).Price() << \" \" << Group(10).Price() << \" \";\nstd::cout << TotalPrice({}) << \" \" << std::is_abstract_v<Ticket> << std::has_virtual_destructor_v<Ticket>;",
+    "expect": "9000 9000 0 11"
+   },
+   {
+    "run": "struct Student : Ticket {              // a kind you have never seen\n  int Price() const override { return 850; }\n};\nstd::vector<std::unique_ptr<Ticket>> tickets;\ntickets.push_back(std::make_unique<Student>());\ntickets.push_back(std::make_unique<Group>(2));\nstd::cout << TotalPrice(tickets);",
+    "expect": "2850"
+   }
+  ]
+ },
+ "o4.library": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "Library lib;\nlib.AddBook(\"Dune\");\nlib.AddBook(\"Dune\");\nstd::cout << lib.OnShelf(\"Dune\") << lib.Borrow(\"ana\", \"Dune\") << lib.OnShelf(\"Dune\");\nstd::cout << lib.Borrow(\"ana\", \"Dune\") << lib.Borrow(\"ben\", \"Dune\") << lib.Borrow(\"cy\", \"Dune\");",
+    "expect": "211010"
+   },
+   {
+    "run": "Library lib;\nfor (std::string t : {\"D\", \"B\", \"C\", \"A\"}) {\n  lib.AddBook(t);\n  std::cout << lib.Borrow(\"ana\", t);\n}\nfor (const std::string& t : lib.BooksOf(\"ana\")) {\n  std::cout << \" \" << t;\n}\nstd::cout << \" \" << lib.OnShelf(\"A\");",
+    "expect": "1110 B C D 1"
+   },
+   {
+    "run": "Library lib;\nlib.AddBook(\"Emma\");\nlib.Borrow(\"ana\", \"Emma\");\nstd::cout << lib.Return(\"ben\", \"Emma\") << lib.Return(\"ana\", \"Emma\") << lib.Return(\"ana\", \"Emma\");\nstd::cout << lib.OnShelf(\"Emma\") << lib.BooksOf(\"ana\").size();",
+    "expect": "01010"
+   },
+   {
+    "run": "const Library empty;\nstd::cout << empty.OnShelf(\"Dune\") << empty.BooksOf(\"ana\").size();\nLibrary lib;\nstd::cout << lib.Borrow(\"ana\", \"Dune\") << lib.OnShelf(\"Dune\");",
+    "expect": "0000"
+   }
+  ]
+ },
+ "o4.undo-editor": {
+  "kind": "function",
+  "given": "class Edit {\n public:\n  virtual ~Edit() = default;\n  virtual void Apply(std::string& text) = 0;\n  virtual void Revert(std::string& text) = 0;\n};",
+  "tests": [
+   {
+    "run": "Editor e;\ne.Do(std::make_unique<Append>(\"ab\"));\ne.Do(std::make_unique<Append>(\"cd\"));\nstd::cout << e.Text() << \" \" << e.Undo() << \" \" << e.Text();",
+    "expect": "abcd 1 ab"
+   },
+   {
+    "run": "Editor e;\ne.Do(std::make_unique<Append>(\"noon and dawn\"));\ne.Do(std::make_unique<Replace>('o', 'a'));\nstd::cout << e.Text() << \", \";\ne.Undo();\nstd::cout << e.Text();",
+    "expect": "naan and dawn, noon and dawn"
+   },
+   {
+    "run": "struct Clear : Edit {                  // a kind the editor has never seen\n  std::string old;\n  void Apply(std::string& text) override { old = text; text.clear(); }\n  void Revert(std::string& text) override { text = old; }\n};\nEditor e;\ne.Do(std::make_unique<Append>(\"keep\"));\ne.Do(std::make_unique<Clear>());\nstd::cout << \"[\" << e.Text() << \"] \";\ne.Undo();\nstd::cout << e.Text() << \" \" << e.Undo() << e.Undo() << \" [\" << e.Text() << \"]\";",
+    "expect": "[] keep 10 []"
+   }
+  ]
+ },
+ "o5.title-case": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "for (const std::string& w : Words(\"  the  old\\tman \")) {\n  std::cout << \"[\" << w << \"]\";\n}\nstd::cout << Words(\"   \").size();",
+    "expect": "[the][old][man]0"
+   },
+   {
+    "run": "std::cout << Capitalized(\"hELLO\") << \" \" << Capitalized(\"x\") << \" [\" << Capitalized(\"\") << \"]\";",
+    "expect": "Hello X []"
+   },
+   {
+    "run": "std::cout << Join({\"a\", \"b\", \"c\"}, \", \") << \" | \" << Join({\"one\"}, \"-\") << \" | [\" << Join({}, \"-\") << \"]\";",
+    "expect": "a, b, c | one | []"
+   },
+   {
+    "run": "std::cout << \"[\" << TitleCase(\"  tHE old   man AND the sea \") << \"]\";",
+    "expect": "[The Old Man And The Sea]"
+   }
+  ]
+ },
+ "o5.split-report": {
+  "kind": "function",
+  "given": "struct Score {\n  std::string name;\n  int points;\n};\n\nstruct Summary {\n  int count;\n  double average;\n  std::string best;\n};",
+  "tests": [
+   {
+    "run": "std::istringstream in(\"ana 90 ben 72 cy oops dee 100\");\nstd::vector<Score> scores = Parse(in);\nstd::cout << scores.size() << \" \" << scores.back().name << \" \" << scores.back().points;",
+    "expect": "2 ben 72"
+   },
+   {
+    "run": "Summary s = Summarize({{\"ana\", 80}, {\"ben\", 91}, {\"cy\", 91}, {\"dee\", 60}});\nstd::cout << s.count << \" \" << s.average << \" \" << s.best;\nSummary low = Summarize({{\"eli\", -5}, {\"fay\", -2}});\nstd::cout << \", \" << low.average << \" \" << low.best << \", \" << Summarize({}).count;",
+    "expect": "4 80.5 ben, -3.5 fay, 0"
+   },
+   {
+    "run": "std::cout << Format({2, 81.5, \"ana\"}) << \" / \" << Format({0, 0, \"\"});",
+    "expect": "2 scores, average 81.5, best ana / no scores"
+   },
+   {
+    "run": "std::istringstream in(\"ana 90 ben 72\");\nstd::istringstream nothing(\"\");\nReport(in, std::cout);\nReport(nothing, std::cout);",
+    "expect": "2 scores, average 81, best ana\nno scores"
+   }
+  ]
+ },
+ "o5.stats-header": {
+  "kind": "files",
+  "tests": [
+   {
+    "run": "echo '#include \"stats.hpp\"' > alone.cc         # the header by itself\nclang++ -std=c++20 -fsyntax-only alone.cc 2>/dev/null && echo \"stands alone\"\nprintf '#include \"stats.hpp\"\\n#include \"stats.hpp\"\\n' > twice.cc\nclang++ -std=c++20 -fsyntax-only twice.cc 2>/dev/null && echo \"can be included twice\"",
+    "expect": "stands alone\ncan be included twice"
+   },
+   {
+    "run": "cat > stats.cc <<'END'\n#include \"stats.hpp\"\ndouble Mean(const std::vector<double>& values) {\n  double sum = 0;\n  for (double v : values) sum += v;\n  return sum / values.size();\n}\nRange RangeOf(const std::vector<double>& values) {\n  Range range{values.at(0), values.at(0)};\n  for (double v : values) {\n    if (v < range.low) range.low = v;\n    if (v > range.high) range.high = v;\n  }\n  return range;\n}\nEND\ncat > main.cc <<'END'\n#include \"stats.hpp\"\n#include <iostream>\nint main() {\n  Range r = RangeOf({4, 9, 2});\n  std::cout << Mean({4, 9, 2}) << \" \" << r.low << \" \" << r.high << \"\\n\";\n}\nEND\nclang++ -std=c++20 main.cc stats.cc -o app 2>/dev/null && ./app",
+    "expect": "5 2 9"
+   },
+   {
+    "run": "grep -c \"using namespace\" stats.hpp",
+    "expect": "0"
+   }
+  ],
+  "save_as": "stats.hpp"
+ },
+ "o5.fake-clock": {
+  "kind": "function",
+  "given": "class Clock {\n public:\n  virtual ~Clock() = default;\n  virtual int Now() const = 0;  // minutes since some fixed moment\n};\n\nclass FakeClock : public Clock {\n public:\n  int Now() const override { return now_; }\n  void Advance(int minutes) { now_ += minutes; }\n\n private:\n  int now_ = 1000;\n};",
+  "tests": [
+   {
+    "run": "FakeClock clock;\nSession s(clock, 30);\nstd::cout << s.Expired() << \" \" << s.MinutesLeft();\nclock.Advance(29);\nstd::cout << \", \" << s.Expired() << \" \" << s.MinutesLeft();\nclock.Advance(1);\nstd::cout << \", \" << s.Expired() << \" \" << s.MinutesLeft();",
+    "expect": "0 30, 0 1, 1 0"
+   },
+   {
+    "run": "FakeClock clock;\nSession s(clock, 30);\nclock.Advance(20);\ns.Touch();\nclock.Advance(20);\nstd::cout << s.Expired() << \" \" << s.MinutesLeft();",
+    "expect": "0 10"
+   },
+   {
+    "run": "FakeClock clock;\nSession s(clock, 30);\nclock.Advance(500);\ns.Touch();\nstd::cout << s.Expired() << \" \" << s.MinutesLeft();",
+    "expect": "1 0"
+   }
+  ]
+ },
+ "o5.calculator": {
+  "kind": "function",
+  "given": "using Tokens = std::vector<std::string>;\n\nvoid Show(const Tokens& tokens) {\n  for (const std::string& t : tokens) {\n    std::cout << t << \" \";\n  }\n}",
+  "tests": [
+   {
+    "run": "Show(Tokenize(\"12+(3 *45)\"));",
+    "expect": "12 + ( 3 * 45 )"
+   },
+   {
+    "run": "Show(ToPostfix({\"2\", \"+\", \"3\", \"*\", \"4\"}));\nstd::cout << \"| \";\nShow(ToPostfix({\"8\", \"-\", \"3\", \"-\", \"1\"}));\nstd::cout << \"| \";\nShow(ToPostfix({\"(\", \"2\", \"+\", \"3\", \")\", \"*\", \"4\"}));",
+    "expect": "2 3 4 * + | 8 3 - 1 - | 2 3 + 4 *"
+   },
+   {
+    "run": "std::cout << Evaluate({\"8\", \"3\", \"-\", \"2\", \"*\"}) << \" \" << Evaluate({\"7\"}) << \" \";\nstd::cout << Calculate(\"2 * (3 + 4) - 10 / 5\") << \" \" << Calculate(\"100 / 10 / 5\") << \" \" << Calculate(\"((6))\");",
+    "expect": "10 7 12 2 6"
+   },
+   {
+    "run": "int caught = 0;\nfor (std::string bad : {\"2 $ 3\", \"(1 + 2\", \"1 + 2)\", \"4 +\", \"\", \"5 / (3 - 3)\", \"1 2\"}) {\n  try {\n    Calculate(bad);\n  } catch (const std::invalid_argument&) {\n    ++caught;\n  }\n}\nstd::cout << caught << \" of 7 rejected\";",
+    "expect": "7 of 7 rejected"
+   }
+  ]
+ },
+ "o6.second-bid": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "std::cout << PriceToPay({3, 8, 5}) << \" \" << PriceToPay({9, 5, 7});",
+    "expect": "5 7"
+   },
+   {
+    "run": "std::cout << PriceToPay({5, 9, 9}) << \" \" << PriceToPay({4, 4});",
+    "expect": "9 4"
+   },
+   {
+    "run": "std::cout << PriceToPay({}) << \" \" << PriceToPay({6});",
+    "expect": "0 0"
+   }
+  ]
+ },
+ "o6.first-unique": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "std::cout << FirstUnique(\"level up\") << \" \" << FirstUnique(\"x\");",
+    "expect": "2 0"
+   },
+   {
+    "run": "std::cout << FirstUnique(\"aabbcdc\") << \" \" << FirstUnique(\"Aa\");",
+    "expect": "5 0"
+   },
+   {
+    "run": "std::cout << FirstUnique(\"noon\") << \" \" << FirstUnique(\"\");",
+    "expect": "-1 -1"
+   }
+  ]
+ },
+ "o6.first-at-least": {
+  "kind": "function",
+  "given": "class Shelf {\n public:\n  explicit Shelf(const std::vector<int>& sorted) : numbers_(sorted) {}\n  int Size() const { return static_cast<int>(numbers_.size()); }\n  int At(int i) const {\n    ++looks_;\n    return numbers_.at(i);\n  }\n  int Looks() const { return looks_; }\n\n private:\n  std::vector<int> numbers_;\n  mutable int looks_ = 0;\n};",
+  "tests": [
+   {
+    "run": "Shelf s({10, 20, 20, 20, 30});\nstd::cout << FirstAtLeast(s, 20) << \" \" << FirstAtLeast(s, 21) << \" \" << FirstAtLeast(s, 30);",
+    "expect": "1 4 4"
+   },
+   {
+    "run": "Shelf s({10, 20, 30});\nstd::cout << FirstAtLeast(s, 5) << \" \" << FirstAtLeast(s, 31) << \" \" << FirstAtLeast(Shelf({}), 1);",
+    "expect": "0 3 0"
+   },
+   {
+    "run": "std::vector<int> evens(1000000);\nfor (int i = 0; i < 1000000; ++i) {\n  evens[i] = 2 * i;\n}\nShelf s(evens);\nstd::cout << FirstAtLeast(s, 1234567) << \" \" << (s.Looks() <= 21 ? \"few looks\" : \"too many looks\");",
+    "expect": "617284 few looks"
+   }
+  ]
+ },
+ "o6.pair-sum": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "auto [a, b] = FindPair({3, 8, 14, 20, 27}, 34);\nstd::cout << a << \" \" << b;",
+    "expect": "2 3"
+   },
+   {
+    "run": "auto [a, b] = FindPair({5, 9, 30}, 10);   // the same item cannot be bought twice\nauto [c, d] = FindPair({}, 10);\nstd::cout << a << \" \" << b << \", \" << c << \" \" << d;",
+    "expect": "-1 -1, -1 -1"
+   },
+   {
+    "run": "std::vector<int> prices(200000);\nfor (int i = 0; i < 200000; ++i) {\n  prices[i] = 2 * i + 2;\n}\nprices.back() = 400001;\nauto [a, b] = FindPair(prices, 400003);\nauto [c, d] = FindPair(prices, 399);\nstd::cout << a << \" \" << b << \", \" << c << \" \" << d;",
+    "expect": "0 199999, -1 -1"
+   }
+  ]
+ },
+ "o6.merge-bookings": {
+  "kind": "function",
+  "given": "struct Booking {\n  int start;\n  int end;\n};\n\nvoid Show(const std::vector<Booking>& bookings) {\n  for (const Booking& b : bookings) {\n    std::cout << b.start << \"-\" << b.end << \" \";\n  }\n}",
+  "tests": [
+   {
+    "run": "Show(Occupied({{9, 11}, {14, 15}, {10, 12}}));",
+    "expect": "9-12 14-15"
+   },
+   {
+    "run": "Show(Occupied({{8, 18}, {9, 10}, {18, 19}}));",
+    "expect": "8-19"
+   },
+   {
+    "run": "Show(Occupied({{15, 16}, {12, 13}, {9, 10}}));\nstd::cout << \"| \" << Occupied({}).size();",
+    "expect": "9-10 12-13 15-16 | 0"
+   },
+   {
+    "run": "Show(Occupied({{5, 6}, {1, 2}, {2, 5}, {8, 9}}));",
+    "expect": "1-6 8-9"
+   }
+  ]
+ },
+ "o6.count-ways": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "std::cout << CountWays({1, 2, 3}, 3) << \" \" << CountWays({5}, 5);",
+    "expect": "2 1"
+   },
+   {
+    "run": "std::cout << CountWays({4, 6}, 0) << \" \" << CountWays({}, 0) << \" \" << CountWays({}, 7) << \" \" << CountWays({4, 6}, 5);",
+    "expect": "1 1 0 0"
+   },
+   {
+    "run": "std::cout << CountWays({2, 2, 2, 2}, 4) << \" \" << CountWays({1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, 15);",
+    "expect": "6 20"
+   }
+  ]
+ },
+ "o6.maze": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "std::cout << ShortestWay({\"S.#\",\n                          \"..E\"});",
+    "expect": "3"
+   },
+   {
+    "run": "std::cout << ShortestWay({\"S#...\",\n                          \".#.#.\",\n                          \"...#E\"}) << \" \";\nstd::cout << ShortestWay({\"SE\"});",
+    "expect": "10 1"
+   },
+   {
+    "run": "std::cout << ShortestWay({\"S#E\",\n                          \".#.\",\n                          \"##.\"});",
+    "expect": "-1"
+   },
+   {
+    "run": "std::vector<std::string> field(300, std::string(300, '.'));   // wide open\nfield[0][0] = 'S';\nfield[299][299] = 'E';\nstd::cout << ShortestWay(field);",
+    "expect": "598"
+   }
+  ]
+ },
+ "o6.fewest-coins": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "std::cout << FewestCoins({1, 5, 10, 25}, 30) << \" \" << FewestCoins({1, 3, 4}, 6);",
+    "expect": "2 2"
+   },
+   {
+    "run": "std::cout << FewestCoins({5, 10}, 3) << \" \" << FewestCoins({5, 10}, 0) << \" \" << FewestCoins({7}, 21);",
+    "expect": "-1 0 3"
+   },
+   {
+    "run": "std::cout << FewestCoins({5, 8}, 31) << \" \" << FewestCoins({4, 9}, 11);",
+    "expect": "5 -1"
+   },
+   {
+    "run": "std::cout << FewestCoins({186, 419, 83, 408}, 6249);",
+    "expect": "20"
+   }
+  ]
+ },
+ "o6.longest-window": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "std::cout << LongestStretch({1, 2, 1, 3, 2}) << \" \" << LongestStretch({4, 4, 4});",
+    "expect": "3 1"
+   },
+   {
+    "run": "std::cout << LongestStretch({1, 2, 2, 1}) << \" \" << LongestStretch({7, 8, 9, 7, 5, 6});",
+    "expect": "2 5"
+   },
+   {
+    "run": "std::cout << LongestStretch({}) << \" \" << LongestStretch({3});",
+    "expect": "0 1"
+   },
+   {
+    "run": "std::vector<int> songs(200000);\nfor (int i = 0; i < 200000; ++i) {\n  songs[i] = i % 60000;\n}\nstd::cout << LongestStretch(songs);",
+    "expect": "60000"
+   }
+  ]
+ },
+ "o7.duration": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "std::cout << Duration(45) << \", \" << Duration(125) << \", \" << Duration(3607);",
+    "expect": "45s, 2m 05s, 1h 00m 07s"
+   },
+   {
+    "run": "std::cout << Duration(0) << \", \" << Duration(59) << \", \" << Duration(60) << \", \";\nstd::cout << Duration(3599) << \", \" << Duration(3600);",
+    "expect": "0s, 59s, 1m 00s, 59m 59s, 1h 00m 00s"
+   },
+   {
+    "run": "std::cout << Duration(100 * 3600 + 61);\ntry {\n  Duration(-1);\n} catch (const std::invalid_argument&) {\n  std::cout << \", refused\";\n}",
+    "expect": "100h 01m 01s, refused"
+   }
+  ]
+ },
+ "o7.parse-time": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "std::cout << MinutesOf(\"9:05\") << \" \" << MinutesOf(\"09:05\") << \" \" << MinutesOf(\"23:59\") << \" \" << MinutesOf(\"0:00\");",
+    "expect": "545 545 1439 0"
+   },
+   {
+    "run": "std::cout << MinutesOf(\"24:00\") << \" \" << MinutesOf(\"12:60\") << \" \" << MinutesOf(\"7:5\") << \" \" << MinutesOf(\"7:005\");",
+    "expect": "-1 -1 -1 -1"
+   },
+   {
+    "run": "std::cout << MinutesOf(\"\") << \" \" << MinutesOf(\":30\") << \" \" << MinutesOf(\"1230\") << \" \" << MinutesOf(\"12:30pm\") << \" \" << MinutesOf(\"noon\");",
+    "expect": "-1 -1 -1 -1 -1"
+   },
+   {
+    "run": "std::cout << MinutesOf(\" 7:05\") << \" \" << MinutesOf(\"7: 5\") << \" \" << MinutesOf(\"+7:05\") << \" \" << MinutesOf(\"7:-5\") << \" \" << MinutesOf(\"1:2:3\");",
+    "expect": "-1 -1 -1 -1 -1"
+   }
+  ]
+ },
+ "o7.test-shipping": {
+  "kind": "function",
+  "given": "using Cost = std::function<int(int grams)>;",
+  "tests": [
+   {
+    "run": "// correct\nstd::cout << FollowsSpec([](int g) {\n  return g <= 0 ? -1 : g <= 500 ? 400 : g <= 2000 ? 700 : 700 + (g - 2000 + 999) / 1000 * 100;\n});",
+    "expect": "1"
+   },
+   {
+    "run": "// < instead of <=, at 500 and then at 2000\nstd::cout << FollowsSpec([](int g) {\n  return g <= 0 ? -1 : g < 500 ? 400 : g <= 2000 ? 700 : 700 + (g - 2000 + 999) / 1000 * 100;\n}) << FollowsSpec([](int g) {\n  return g <= 0 ? -1 : g <= 500 ? 400 : g < 2000 ? 700 : 800 + (g - 2000) / 1000 * 100;\n});",
+    "expect": "00"
+   },
+   {
+    "run": "// counts only full 1000 g, then forgets that 3000 g is not a new start\nstd::cout << FollowsSpec([](int g) {\n  return g <= 0 ? -1 : g <= 500 ? 400 : g <= 2000 ? 700 : 700 + (g - 2000) / 1000 * 100;\n}) << FollowsSpec([](int g) {\n  return g <= 0 ? -1 : g <= 500 ? 400 : g <= 2000 ? 700 : 800 + (g - 2000) / 1000 * 100;\n});",
+    "expect": "00"
+   },
+   {
+    "run": "// charges for a parcel of 0 g\nstd::cout << FollowsSpec([](int g) {\n  return g < 0 ? -1 : g <= 500 ? 400 : g <= 2000 ? 700 : 700 + (g - 2000 + 999) / 1000 * 100;\n});",
+    "expect": "0"
+   }
+  ]
+ },
+ "o7.vending": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "VendingMachine m;\nm.Stock(\"A1\", 125, 2);\nm.Insert(100);\nm.Insert(25);\nm.Insert(10);\nstd::cout << m.Credit() << \" \" << m.Buy(\"A1\") << \" \" << m.Credit() << \" \" << m.Left(\"A1\");",
+    "expect": "135 10 0 1"
+   },
+   {
+    "run": "VendingMachine m;\nm.Stock(\"A1\", 125, 1);\nm.Insert(100);\nstd::cout << m.Buy(\"A1\") << \" \" << m.Buy(\"Z9\") << \" \" << m.Credit() << \" \" << m.Left(\"A1\") << \" \" << m.Left(\"Z9\");",
+    "expect": "-1 -1 100 1 0"
+   },
+   {
+    "run": "VendingMachine m;\nstd::cout << m.Insert(50) << m.Insert(0) << m.Insert(-5) << m.Insert(5) << \" \" << m.Credit() << \" \";\nstd::cout << m.Cancel() << \" \" << m.Cancel();",
+    "expect": "0001 5 5 0"
+   },
+   {
+    "run": "VendingMachine m;\nm.Stock(\"B2\", 100, 1);\nm.Stock(\"B2\", 25, 1);       // restocked at a new price\nm.Insert(25);\nstd::cout << m.Left(\"B2\") << \" \" << m.Buy(\"B2\") << \" \";\nm.Insert(25);\nstd::cout << m.Buy(\"B2\") << \" \";\nm.Insert(25);\nstd::cout << m.Buy(\"B2\") << \" \" << m.Credit();",
+    "expect": "2 0 0 -1 25"
+   }
+  ]
+ },
+ "o7.run-lengths": {
+  "kind": "function",
+  "tests": [
+   {
+    "run": "std::cout << Encode(\"aaab\") << \" \" << Encode(\"abc\") << \" [\" << Encode(\"\") << \"]\";",
+    "expect": "3a1b 1a1b1c []"
+   },
+   {
+    "run": "std::cout << Encode(\"zzzzzzzzzzzz\") << \" \" << Encode(\"zzzzzzzzz\") << \" \" << Encode(\"1112\");",
+    "expect": "9z3z 9z 3112"
+   },
+   {
+    "run": "int same = 0;\nfor (std::string text : {std::string(100, '7'), std::string(\"  two  spaces\\n\\n\"), std::string(\"0099\"), std::string()}) {\n  same += Decode(Encode(text)) == text;\n}\nstd::cout << same << \" of 4 came back\";",
+    "expect": "4 of 4 came back"
+   },
+   {
+    "run": "std::cout << Decode(\"2a1b3c\");\nfor (std::string bad : {\"3\", \"2a1\", \"0a\", \"xa\", \"-a\"}) {\n  try {\n    Decode(bad);\n    std::cout << \" accepted\";\n  } catch (const std::invalid_argument&) {\n    std::cout << \" refused\";\n  }\n}",
+    "expect": "aabccc refused refused refused refused refused"
+   }
+  ]
+ },
+ "o7.test-queue": {
+  "kind": "function",
+  "given": "class GoodQueue {\n public:\n  void Push(int x) { items_.push_back(x); }\n  int Pop() {\n    if (items_.empty()) {\n      throw std::out_of_range(\"the queue is empty\");\n    }\n    int front = items_.front();\n    items_.pop_front();\n    return front;\n  }\n  int Size() const { return static_cast<int>(items_.size()); }\n\n protected:\n  std::deque<int> items_;\n};",
+  "tests": [
+   {
+    "run": "std::cout << Works<GoodQueue>() << Works<GoodQueue>();",
+    "expect": "11"
+   },
+   {
+    "run": "struct LastInFirstOut : GoodQueue {\n  int Pop() {\n    if (items_.empty()) throw std::out_of_range(\"empty\");\n    int x = items_.back();\n    items_.pop_back();\n    return x;\n  }\n};\nstruct SizeNeverShrinks : GoodQueue {\n  int pushed = 0;\n  void Push(int x) { ++pushed; GoodQueue::Push(x); }\n  int Size() const { return pushed; }\n};\nstd::cout << Works<LastInFirstOut>() << Works<SizeNeverShrinks>();",
+    "expect": "00"
+   },
+   {
+    "run": "struct ReturnsZeroWhenEmpty : GoodQueue {\n  int Pop() { return items_.empty() ? 0 : GoodQueue::Pop(); }\n};\nstruct HoldsOnlyTwenty : GoodQueue {\n  void Push(int x) { if (Size() < 20) GoodQueue::Push(x); }\n};\nstd::cout << Works<ReturnsZeroWhenEmpty>() << Works<HoldsOnlyTwenty>();",
+    "expect": "00"
+   },
+   {
+    "run": "struct ThrowsTheWrongType : GoodQueue {\n  int Pop() {\n    if (items_.empty()) throw std::string(\"empty\");\n    return GoodQueue::Pop();\n  }\n};\nstruct Shared {                       // every queue uses the same numbers\n  static GoodQueue& All() { static GoodQueue q; return q; }\n  void Push(int x) { All().Push(x); }\n  int Pop() { return All().Pop(); }\n  int Size() const { return All().Size(); }\n};\nstd::cout << Works<ThrowsTheWrongType>() << Works<Shared>();",
+    "expect": "00"
+   }
+  ]
  }
 }

@@ -107,6 +107,7 @@
   S.exercise = function (box) {
     var key = box.dataset.exercise, ex = S.bank(key.slice(0, 2)).code[key.slice(3)];
     var rec = Object.assign({tries: 0}, S.get("c", key));
+    var alone = box.hasAttribute("data-alone");          // objectives: it counts only if solved without the solution
     var holder = el("div", {"class": "editor"}), result = el("div", {"aria-live": "polite"});
     var run = el("button", {type: "button", "class": "primary", html: "Run tests" + S.runKeys, on: {click: go}});
     var solve = el("button", {type: "button", "class": "solve", text: "Solution", on: {click: showSolution}});
@@ -122,7 +123,7 @@
         el("p", {"class": "muted"}, "Your text is saved as ", el("code", {text: ex.saveAs}), " in an empty folder, then checked."),
       holder,
       el("div", {"class": "actions"}, offline ? null : run,
-        el("button", {type: "button", text: "Start over", on: {click: function () { ed.set(ex.starter); result.replaceChildren(); ed.setErrors([]); }}}),
+        el("button", {type: "button", text: "Start over", on: {click: restart}}),
         solve),
       result,
       el("details", {"class": "hint"}, el("summary", {text: "Hint"}), el("div", {"class": "prose", html: ex.hint})),
@@ -139,12 +140,23 @@
       saving = setTimeout(function () { rec.code = text === ex.starter ? "" : text; S.put("c", key, rec, true); }, 600);
     }
     function paint() {
-      status.textContent = rec.done ? "Solved" : "";
+      status.textContent = rec.done ? "Solved" : rec.peek ? "Solution opened" : "";
       box.classList.toggle("solved", !!rec.done);
       solve.disabled = (S.live || S.web) && !offline && !failed && !rec.tries && !rec.done;   // without a compiler there is no first try
       solve.title = solve.disabled ? "Opens after your first try" : "";
     }
+    function restart() {
+      ed.set(ex.starter);
+      ed.setErrors([]);
+      result.replaceChildren();
+      if (!rec.peek) return;
+      rec.peek = 0;
+      solution.replaceChildren();
+      S.put("c", key, rec);
+      paint();
+    }
     function showSolution() {
+      if (alone && !rec.done) { rec.peek = 1; S.put("c", key, rec); paint(); }
       solution.replaceChildren(el("div", {"class": "code"}, el("div", {"class": "code-bar"}, el("span", {"class": "code-lang", text: "One solution"}),
         el("button", {"class": "copy", type: "button", text: "Copy"})), el("pre", {}, el("code", {text: ex.solution}))));
       S.scrollTo(solution, "nearest");
@@ -155,12 +167,13 @@
       S.api("/api/check", {id: key, code: ed.get()}).then(function (d) {
         rec.tries++;
         rec.code = ed.get();
-        if (d.passed) rec.done = rec.done || Date.now();
+        if (d.passed && !rec.peek) rec.done = rec.done || Date.now();
         clearTimeout(saving);
         S.put("c", key, rec);
         ed.setErrors(parse(d.log));
         var view = showTests(d, ex.tests);
         if (d.passed) view.appendChild(el("p", {"class": "note ok"}, el("b", {text: "Keep this: "}), el("span", {html: ex.takeaway})));
+        if (d.passed && rec.peek) view.appendChild(el("p", {"class": "note", text: "This works, but you had opened the solution. To finish this problem, press Start over and solve it without looking."}));
         result.replaceChildren(view);
         paint();
       }, function (e) {

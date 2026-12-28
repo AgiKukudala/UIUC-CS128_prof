@@ -1,0 +1,440 @@
+slug = "1-projects-and-tools"
+title = "Projects and Unix tools"
+goal = "Manage, organize, and compile C++ projects of simple complexity using basic Unix-based tools"
+lessons = [14, 15, 20, 21, 22]
+order = ["find-todo", "read-errors", "rename-module", "test-target", "start-repo", "repair-makefile", "whole-makefile"]
+notes = '''
+The lessons cover moving around, compiling, `make` and Git. These problems also use a few search tools:
+
+| Command | What it does |
+| --- | --- |
+| `grep -n word file` | Prints the lines that contain `word`, with line numbers |
+| `grep -rl word folder` | Prints only the names of the files that contain it, looking in subfolders too |
+| `find folder -name '*.cc'` | Lists files by name, in subfolders too |
+| `sort`, `wc -l` | Sorts lines; counts lines |
+| `sed -i.bak 's/old/new/' files` | Replaces text inside files, and keeps each original as `.bak` |
+
+A vertical bar between two commands sends the output of the first into the second.
+'''
+
+[[set]]
+id = "read-errors"
+title = "Which step failed?"
+level = "easy"
+skill = "Tell preprocessor, compiler and linker errors apart"
+intro = '''A project has `src/main.cc`, `src/stats.cc` and `includes/stats.hpp`. Each message below came from a real build.'''
+items = ["error-header", "error-undefined", "error-duplicate"]
+
+[[mcq]]
+id = "error-header"
+ask = '''`clang++ -std=c++20 src/main.cc src/stats.cc -o app` prints this. The file is at `includes/stats.hpp`. What fixes the build?'''
+lang = "text"
+code = '''
+src/main.cc:2:10: fatal error: 'stats.hpp' file not found
+    2 | #include "stats.hpp"
+      |          ^~~~~~~~~~~
+'''
+right = ['''Add `-I includes` to the command''', '''The preprocessor looks for a quoted header next to the source file and then in the folders named with `-I`. Naming `includes` is all it was missing.''']
+wrong = [
+  ['''Add `includes/stats.hpp` to the command''', '''Headers are pulled in by `#include`, not listed as inputs. The search for `"stats.hpp"` would still fail in the same place.'''],
+  ['''Write `#include <stats.hpp>` instead''', '''Angle brackets search fewer places, not more: they skip the source file's own folder and still do not know about `includes`.'''],
+  ['''Compile `stats.cc` before `main.cc`''', '''Each source file is compiled on its own, so their order cannot help one of them find a header.'''],
+]
+
+[[mcq]]
+id = "error-undefined"
+ask = '''Someone runs `clang++ -std=c++20 -I includes src/main.cc -o app` and gets this. What went wrong?'''
+lang = "text"
+code = '''
+Undefined symbols for architecture arm64:
+  "Mean(std::vector<double> const&)", referenced from:
+      _main in main-568ce5.o
+ld: symbol(s) not found for architecture arm64
+'''
+right = ['''The linker never got the code in `stats.cc`''', '''`main.cc` compiled, because the header declares `Mean`. The message comes from `ld`, the linker: it needed the body of `Mean`, and no object file on the command line has it.''']
+wrong = [
+  ['''`main.cc` does not include `stats.hpp`''', '''Without the declaration, compiling `main.cc` would have failed first, with "use of undeclared identifier" and a line number.'''],
+  ['''`Mean` is called with the wrong type''', '''A bad argument is a compile error with a line number. Here compiling succeeded and the linker complained.'''],
+  ['''`stats.hpp` lacks an include guard''', '''A missing guard causes "redefinition" errors while compiling. It never makes a function body disappear.'''],
+]
+
+[[mcq]]
+id = "error-duplicate"
+ask = '''`config.hpp` contains `int limit = 5;` and has an include guard. Both `a.cc` and `main.cc` include it. Why does this happen anyway?'''
+lang = "text"
+code = '''
+duplicate symbol '_limit' in:
+    a-1a7432.o
+    main-efdc21.o
+ld: 1 duplicate symbols
+'''
+right = ['''Each source file defines its own `limit`''', '''A guard stops a header from being read twice within one source file. Two source files are compiled separately, so each object file defines `limit`, and the linker finds two. Define it in one `.cc`, or write `inline` in the header.''']
+wrong = [
+  ['''The guard's macro name is misspelled''', '''A broken guard shows up as a "redefinition" error while compiling one file. This message is from the linker, about two finished object files.'''],
+  ['''`limit` is also a name in the linker''', '''The linker has no such reserved name. It lists the two object files that both define the variable.'''],
+  ['''`a.cc` was given twice on the command line''', '''Then the list would show two objects made from `a.cc`. It names one from `a.cc` and one from `main.cc`.'''],
+]
+
+[[code]]
+id = "find-todo"
+title = "Find the unfinished files"
+level = "easy"
+skill = "Search a project from the command line"
+kind = "files"
+save_as = "answer.sh"
+prompt = '''
+The folder `src` holds a project, with some files in subfolders. Print the path of every file in it that contains `TODO`: one path per line, sorted, each file once.
+'''
+starter = '''
+# your command here
+'''
+solution = '''
+grep -rl TODO src | sort
+'''
+hint = '''`grep` can search a whole folder with one letter, and print only file names with another. The table above has both.'''
+takeaway = '''`grep -rl` answers "which files mention this?", which is the first question in most changes to a project.'''
+[[code.tests]]
+run = '''mkdir -p src/net docs
+echo '// TODO: retry' > src/net/send.cc
+echo 'int main() {}' > src/main.cc
+echo '// TODO: rename' > src/app.cc
+echo 'TODO list' > docs/notes.txt
+bash answer.sh'''
+expect = '''src/app.cc
+src/net/send.cc'''
+[[code.tests]]
+run = '''mkdir -p src/a/b
+printf '// TODO one\n// TODO two\n' > src/a/b/deep.hpp
+echo '// todo in lower case' > src/x.cc
+bash answer.sh'''
+expect = "src/a/b/deep.hpp"
+
+[[code]]
+id = "rename-module"
+title = "Rename a module"
+level = "medium"
+skill = "Reorganize files without breaking the build"
+kind = "files"
+save_as = "answer.sh"
+prompt = '''
+A project has a module called `utils`, which is a poor name. Rename it to `text`:
+
+- `includes/utils.hpp` becomes `includes/text.hpp`, and `src/utils.cc` becomes `src/text.cc`.
+- Every `#include "utils.hpp"` in `src` is updated to match.
+- No other files are left behind, such as backups.
+
+The check builds the project afterwards.
+'''
+starter = '''
+# your commands here
+'''
+solution = '''
+mv includes/utils.hpp includes/text.hpp
+mv src/utils.cc src/text.cc
+sed -i.bak 's/"utils.hpp"/"text.hpp"/' src/*.cc
+rm src/*.bak
+'''
+hint = '''Two `mv` commands, one `sed`, and one `rm` for the backups that `sed -i.bak` makes.'''
+takeaway = '''Renaming a module means renaming its files and every `#include` that mentions them, then building to prove nothing was missed.'''
+[[code.tests]]
+run = '''mkdir -p src includes
+printf '#pragma once\n#include <string>\nstd::string Shout(std::string s);\n' > includes/utils.hpp
+printf '#include "utils.hpp"\nstd::string Shout(std::string s) { return s + "!"; }\n' > src/utils.cc
+printf '#include <iostream>\n#include "utils.hpp"\nint main() { std::cout << Shout("built") << "\\n"; }\n' > src/main.cc
+bash answer.sh
+clang++ -std=c++20 -I includes src/main.cc src/text.cc -o app && ./app'''
+expect = "built!"
+[[code.tests]]
+run = '''mkdir -p src includes
+echo '#pragma once' > includes/utils.hpp
+echo '#include "utils.hpp"' | tee src/utils.cc src/menu.cc src/main.cc > /dev/null
+bash answer.sh
+find src includes -type f | sort   # which files exist now?
+cat src/*.cc | sort -u'''
+expect = '''includes/text.hpp
+src/main.cc
+src/menu.cc
+src/text.cc
+#include "text.hpp"'''
+
+[[code]]
+id = "test-target"
+title = "Give the project a test program"
+level = "medium"
+skill = "Extend a Makefile with a second program and phony targets"
+kind = "files"
+save_as = "Makefile"
+prompt = '''
+This Makefile builds `bin/app`. Extend it:
+
+- `bin/tests` links `obj/calc_test.o` and `obj/calc.o`.
+- `obj/calc_test.o` comes from `tests/calc_test.cc`, which includes `calc.hpp`.
+- `make test` builds `bin/tests` if needed and runs it.
+- `make clean` deletes the object files and both programs.
+- Plain `make` must still build only `bin/app`.
+- `test` and `clean` must work even if files with those names exist.
+'''
+starter = '''
+CXX = clang++
+CXXFLAGS = -std=c++20 -I includes
+
+bin/app: obj/main.o obj/calc.o
+	$(CXX) obj/main.o obj/calc.o -o bin/app
+
+obj/main.o: src/main.cc includes/calc.hpp
+	$(CXX) $(CXXFLAGS) -c src/main.cc -o obj/main.o
+
+obj/calc.o: src/calc.cc includes/calc.hpp
+	$(CXX) $(CXXFLAGS) -c src/calc.cc -o obj/calc.o
+
+# your rules here
+'''
+solution = '''
+CXX = clang++
+CXXFLAGS = -std=c++20 -I includes
+
+bin/app: obj/main.o obj/calc.o
+	$(CXX) obj/main.o obj/calc.o -o bin/app
+
+bin/tests: obj/calc_test.o obj/calc.o
+	$(CXX) obj/calc_test.o obj/calc.o -o bin/tests
+
+obj/main.o: src/main.cc includes/calc.hpp
+	$(CXX) $(CXXFLAGS) -c src/main.cc -o obj/main.o
+
+obj/calc.o: src/calc.cc includes/calc.hpp
+	$(CXX) $(CXXFLAGS) -c src/calc.cc -o obj/calc.o
+
+obj/calc_test.o: tests/calc_test.cc includes/calc.hpp
+	$(CXX) $(CXXFLAGS) -c tests/calc_test.cc -o obj/calc_test.o
+
+.PHONY: test clean
+
+test: bin/tests
+	./bin/tests
+
+clean:
+	rm -f obj/*.o bin/app bin/tests
+'''
+hint = '''`test` depends on `bin/tests` and its recipe runs it. List both command-like targets after `.PHONY:`. The first target in the file is what plain `make` builds.'''
+takeaway = '''The program and its tests share object files, and phony targets give the project short commands that always run.'''
+[[code.tests]]
+run = '''mkdir -p src includes tests obj bin
+echo 'int Twice(int x);' > includes/calc.hpp
+printf '#include "calc.hpp"\nint Twice(int x) { return 2 * x; }\n' > src/calc.cc
+printf '#include "calc.hpp"\nint main() { return Twice(0); }\n' > src/main.cc
+printf '#include <iostream>\n#include "calc.hpp"\nint main() { std::cout << (Twice(4) == 8 ? "tests passed" : "tests failed") << "\\n"; }\n' > tests/calc_test.cc
+touch test clean                       # files with the targets' names
+make test 2>&1 | tail -n 1
+make clean > /dev/null 2>&1; ls obj bin   # nothing should be left'''
+expect = '''tests passed
+bin:
+
+obj:'''
+[[code.tests]]
+run = '''mkdir -p src includes tests obj bin
+echo 'int Twice(int x);' > includes/calc.hpp
+printf '#include "calc.hpp"\nint Twice(int x) { return 2 * x; }\n' > src/calc.cc
+printf '#include "calc.hpp"\nint main() { return Twice(0); }\n' > src/main.cc
+echo 'int main() {}' > tests/calc_test.cc
+make > /dev/null 2>&1; ls bin          # plain make
+make bin/tests > /dev/null 2>&1; ls bin'''
+expect = '''app
+app
+tests'''
+
+[[code]]
+id = "start-repo"
+title = "Put a project under version control"
+level = "medium"
+skill = "Record a project's history with Git"
+kind = "files"
+save_as = "answer.sh"
+prompt = '''
+A project folder has `Makefile`, `src/main.cc`, and build output in `bin` and `obj`. It is not a repository yet. Write the commands that:
+
+1. Create the repository.
+2. Ignore everything in `bin/` and `obj/`.
+3. Commit the ignore file and the `Makefile` together, with the message `Add build setup`.
+4. Commit the source with the message `Add main program`.
+'''
+starter = '''
+# your commands here
+'''
+solution = '''
+git init -q
+printf 'bin/\nobj/\n' > .gitignore
+git add .gitignore Makefile
+git commit -q -m "Add build setup"
+git add src
+git commit -q -m "Add main program"
+'''
+hint = '''Write the ignore patterns into a file called `.gitignore`. Stage only the files that belong in each commit, then commit.'''
+takeaway = '''Each commit holds one idea, and build output never goes in, because anyone can make it again from the source.'''
+[[code.tests]]
+run = '''mkdir -p src bin obj
+echo 'int main() {}' > src/main.cc; echo 'bin/app:' > Makefile
+touch bin/app obj/main.o
+bash answer.sh > /dev/null 2>&1
+git log --reverse --format=%s
+git ls-files            # what is tracked?
+git status --short | grep -v answer.sh   # anything left over?'''
+expect = '''Add build setup
+Add main program
+.gitignore
+Makefile
+src/main.cc'''
+[[code.tests]]
+run = '''mkdir -p src bin obj
+echo 'int main() {}' > src/main.cc; echo 'bin/app:' > Makefile
+touch bin/app obj/main.o
+bash answer.sh > /dev/null 2>&1
+git show --name-only --format= HEAD~1   # files in the first commit'''
+expect = '''.gitignore
+Makefile'''
+
+[[code]]
+id = "repair-makefile"
+title = "Repair the Makefile"
+level = "hard"
+skill = "Diagnose a build that is wrong in several ways"
+kind = "files"
+save_as = "Makefile"
+prompt = '''
+This Makefile has four mistakes. Some stop the build, and some only show up later. `src/main.cc` and `src/board.cc` both include `board.hpp`. When you are done:
+
+- `make` builds a working `bin/app`.
+- Editing `board.hpp` recompiles everything that includes it.
+- `make clean` always deletes the build output.
+'''
+starter = '''
+CXX = clang++
+CXXFLAGS = -std=c++20 -I includes
+
+bin/app: obj/main.o obj/board.o
+	$(CXX) obj/main.o -o bin/app
+
+obj/main.o: src/main.cc
+	$(CXX) $(CXXFLAGS) -c src/main.cc -o obj/main.o
+
+obj/board.o: src/board.cc includes/board.hpp
+	$(CXX) $(CXXFLAGS) src/board.cc -o obj/board.o
+
+clean:
+	rm -f obj/*.o bin/app
+'''
+solution = '''
+CXX = clang++
+CXXFLAGS = -std=c++20 -I includes
+
+bin/app: obj/main.o obj/board.o
+	$(CXX) obj/main.o obj/board.o -o bin/app
+
+obj/main.o: src/main.cc includes/board.hpp
+	$(CXX) $(CXXFLAGS) -c src/main.cc -o obj/main.o
+
+obj/board.o: src/board.cc includes/board.hpp
+	$(CXX) $(CXXFLAGS) -c src/board.cc -o obj/board.o
+
+.PHONY: clean
+
+clean:
+	rm -f obj/*.o bin/app
+'''
+hint = '''Compare the two compile recipes with each other, and each dependency list with what the source includes. Then check what the link command is given, and what happens if a file called `clean` exists.'''
+takeaway = '''A wrong recipe fails loudly. A missing dependency fails quietly, by leaving you with an old object file.'''
+[[code.tests]]
+run = '''mkdir -p src includes obj bin
+echo 'int Cells();' > includes/board.hpp
+printf '#include "board.hpp"\nint Cells() { return 64; }\n' > src/board.cc
+printf '#include <iostream>\n#include "board.hpp"\nint main() { std::cout << Cells() << "\\n"; }\n' > src/main.cc
+make > log.txt 2>&1 || tail -n 3 log.txt
+./bin/app'''
+expect = "64"
+[[code.tests]]
+run = '''mkdir -p src includes obj bin
+touch -t 202601010000 src/main.cc src/board.cc includes/board.hpp
+touch -t 202601020000 obj/main.o obj/board.o
+touch -t 202601030000 bin/app
+touch includes/board.hpp            # edit the header
+make -n 2>&1 | grep -c -- '-c src/'    # how many files recompile?'''
+expect = "2"
+[[code.tests]]
+run = '''mkdir -p obj bin
+touch clean obj/main.o bin/app      # a file called clean exists
+make clean > /dev/null 2>&1
+ls obj bin'''
+expect = '''bin:
+
+obj:'''
+
+[[code]]
+id = "whole-makefile"
+title = "Write the whole Makefile"
+level = "hard"
+skill = "Work out every dependency of a project yourself"
+kind = "files"
+save_as = "Makefile"
+prompt = '''
+Write a Makefile from nothing for this card game. The folders `obj` and `bin` exist.
+
+| File | Includes |
+| --- | --- |
+| `includes/deck.hpp` | nothing from the project |
+| `includes/hand.hpp` | `deck.hpp` |
+| `src/deck.cc` | `deck.hpp` |
+| `src/hand.cc` | `hand.hpp` |
+| `src/main.cc` | `hand.hpp` |
+
+- Plain `make` builds `bin/game` from one object file per source file, compiled as C++20.
+- After any edit, `make` recompiles exactly the files that need it, no more and no fewer.
+'''
+starter = '''
+bin/game:
+	echo "not written yet"
+'''
+solution = '''
+CXX = clang++
+CXXFLAGS = -std=c++20 -I includes
+OBJECTS = obj/main.o obj/hand.o obj/deck.o
+
+bin/game: $(OBJECTS)
+	$(CXX) $(OBJECTS) -o bin/game
+
+obj/main.o: src/main.cc includes/hand.hpp includes/deck.hpp
+	$(CXX) $(CXXFLAGS) -c src/main.cc -o obj/main.o
+
+obj/hand.o: src/hand.cc includes/hand.hpp includes/deck.hpp
+	$(CXX) $(CXXFLAGS) -c src/hand.cc -o obj/hand.o
+
+obj/deck.o: src/deck.cc includes/deck.hpp
+	$(CXX) $(CXXFLAGS) -c src/deck.cc -o obj/deck.o
+'''
+hint = '''`hand.hpp` includes `deck.hpp`, so a file that includes `hand.hpp` depends on both headers.'''
+takeaway = '''An object file depends on every header its source reaches, including the ones that arrive through another header.'''
+[[code.tests]]
+run = '''mkdir -p src includes obj bin
+printf '#pragma once\nint DeckSize();\n' > includes/deck.hpp
+printf '#pragma once\n#include "deck.hpp"\nint HandSize();\n' > includes/hand.hpp
+printf '#include "deck.hpp"\nint DeckSize() { return 52; }\n' > src/deck.cc
+printf '#include "hand.hpp"\nint HandSize() { return DeckSize() / 4; }\n' > src/hand.cc
+printf '#include <iostream>\n#include "hand.hpp"\nint main() { std::cout << HandSize() << "\\n"; }\n' > src/main.cc
+make > log.txt 2>&1 || tail -n 3 log.txt
+./bin/game'''
+expect = "13"
+[[code.tests]]
+run = '''mkdir -p src includes obj bin
+fresh() {
+  touch -t 202601010000 src/main.cc src/hand.cc src/deck.cc includes/hand.hpp includes/deck.hpp
+  touch -t 202601020000 obj/main.o obj/hand.o obj/deck.o
+  touch -t 202601030000 bin/game
+}
+for file in includes/deck.hpp includes/hand.hpp src/hand.cc; do
+  fresh; touch $file
+  echo "$file: $(make -n 2>&1 | grep -c '[.]cc')"   # files recompiled
+done
+fresh; echo "no edit: $(make -n 2>&1 | grep -c '[.]cc')"'''
+expect = '''includes/deck.hpp: 3
+includes/hand.hpp: 2
+src/hand.cc: 1
+no edit: 0'''

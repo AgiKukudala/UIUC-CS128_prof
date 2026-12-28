@@ -15,9 +15,10 @@
   var SETUP = "https://github.com/AgiKukudala/UIUC-CS128_prof#get-started";
   S.mac = /Mac|iPhone|iPad/.test(navigator.platform);
   S.runKeys = " <kbd>" + (S.mac ? "⌘↵" : "Ctrl ↵") + "</kbd>";
-  S.weekName = function (w) { return +w === 16 ? "Extra" : "Week " + w; };
+  S.weekName = function (w) { return w === "objectives" ? "Objectives" : +w === 16 ? "Extra" : "Week " + w; };
+  S.link = function (l) { return S.base + (l.href || "lessons/" + l.slug + ".html"); };
   S.byN = {};
-  S.lessons.forEach(function (l) { S.byN[l.n] = l; });
+  S.lessons.concat(S.objectives || []).forEach(function (l) { S.byN[l.n] = l; });
 
   // ---- small helpers -------------------------------------------------------
   S.el = function (tag, attrs) {
@@ -87,6 +88,18 @@
   system.addEventListener("change", paintLook);
   addEventListener("storage", paintLook);
   addEventListener("pageshow", function (e) { if (e.persisted) paintLook(); });
+
+  // ---- the menu under Tests: close it with Escape, a click elsewhere, or by tabbing out ----
+  document.querySelectorAll("[data-drop]").forEach(function (menu) {
+    document.addEventListener("click", function (e) { if (!menu.contains(e.target)) menu.open = false; });
+    menu.addEventListener("focusout", function (e) { if (e.relatedTarget && !menu.contains(e.relatedTarget)) menu.open = false; });
+    menu.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !menu.open) return;
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    });
+    addEventListener("pageshow", function () { menu.open = false; });
+  });
 
   // ---- progress ------------------------------------------------------------
   // q: questions {r: right, w: wrong, last, box, due, t}   c: exercises {done, tries, code, t}
@@ -178,6 +191,11 @@
     return {right: right, tried: tried, q: l.q.length, code: code, c: l.c.length, probs: probs,
             started: tried + code + probs > 0,
             finished: right === l.q.length && code === l.c.length && probs === 4};
+  };
+
+  // An objective's problem is a coding exercise, or a set of questions that must all be right.
+  S.partDone = function (o, part) {
+    return part.q ? part.q.every(function (id) { return (state.q[o.n + "." + id] || {}).r; }) : !!(state.c[o.n + "." + part.id] || {}).done;
   };
 
   // ---- question data -------------------------------------------------------

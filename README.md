@@ -19,6 +19,7 @@ Created with the help of multiple CS 128 students.
 | **7 practice tests** | For the proficiency exam: 112 more multiple-choice and 21 free-response questions, with a timer, rubrics and a score by topic |
 | **6 machine problems** | Larger programs built in parts, from strings to binary search trees, with tests for every part. They are original, not the course's own MPs |
 | **Quiz practice** | 10 original coding problems from easy to hard, and links to the practice that the course publishes itself |
+| **55 problems by objective** | For each of the course's seven learning objectives, from easy to hard. Seven about the terminal, `make`, Git and headers need the site on your computer |
 | **Spaced review** | Missed questions return at the end of the lesson, and the rest come back after 1, 3, 7, 16 and 35 days |
 
 ## Topics
@@ -114,7 +115,7 @@ That copy of the site is only reachable from your computer. Each program is stop
 
 ## Contributing
 
-Fixes and better questions are welcome. Lessons are in `_src/` and questions in `_quiz/`, and each folder has an `AUTHORING.md` that explains the format. The exam guide is `_src/proficiency-exam.md`, the practice tests are in `_exams/`, the machine problems in `_mps/`, and the quiz practice in `_practice/`. You need Python 3.11 or newer:
+Fixes and better questions are welcome. Lessons are in `_src/` and questions in `_quiz/`, and each folder has an `AUTHORING.md` that explains the format. The exam guide is `_src/proficiency-exam.md`, the practice tests are in `_exams/`, the machine problems in `_mps/`, the quiz practice in `_practice/`, and the problems for the course objectives in `_objectives/`. You need Python 3.11 or newer:
 
 ```bash
 python3 -m venv .venv
@@ -126,6 +127,7 @@ python3 -m venv .venv
 .venv/bin/python exams.py check 3      # compile and check a practice test
 .venv/bin/python mps.py check 3        # compile and check a machine problem
 .venv/bin/python practice.py check     # compile and check the quiz practice
+.venv/bin/python objectives.py check 6 # compile and check an objective's problems
 ```
 
 The number is the lesson's folder in `_src/`, which can differ from its position on the site. For example, Arrays is folder 26 and lesson 27.

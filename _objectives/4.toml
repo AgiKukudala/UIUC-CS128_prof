@@ -1,0 +1,652 @@
+slug = "4-object-oriented-design"
+title = "Object-oriented design"
+goal = "Use object-oriented design to appropriately structure data and couple data and behavior"
+lessons = [31, 32, 33, 62, 64, 65, 80]
+order = ["stock", "design-choices", "temperature-log", "order-total", "ticket-kinds", "library", "undo-editor"]
+
+[[code]]
+id = "stock"
+title = "A count that cannot go wrong"
+level = "easy"
+skill = "Protect an invariant with a class"
+kind = "function"
+prompt = '''
+Write a class `Stock` for the number of items on a shelf. The count must never be negative, whatever a caller does.
+
+- A new `Stock` has 0 items.
+- `Add(n)` adds `n` items, and ignores an `n` that is not positive.
+- `Remove(n)` takes `n` items off and returns `true`. If `n` is not positive or there are not enough items, it changes nothing and returns `false`.
+- `Count()` returns the number of items, and works on a `const Stock`.
+'''
+starter = '''
+class Stock {
+ public:
+  void Add(int n) { count += n; }
+  bool Remove(int n) {
+    count -= n;
+    return true;
+  }
+  int Count() const { return count; }
+
+  int count = 0;
+};
+'''
+solution = '''
+class Stock {
+ public:
+  void Add(int n) {
+    if (n > 0) {
+      count_ += n;
+    }
+  }
+  bool Remove(int n) {
+    if (n <= 0 || n > count_) {
+      return false;
+    }
+    count_ -= n;
+    return true;
+  }
+  int Count() const { return count_; }
+
+ private:
+  int count_ = 0;
+};
+'''
+hint = '''Check first and change second. If the count is private, those two functions are the only places that could ever break the rule.'''
+takeaway = '''Keep the data private and check every way in. Then the rule holds everywhere, because no other code can break it.'''
+[[code.tests]]
+run = '''Stock s;
+s.Add(5);
+std::cout << s.Remove(2) << " " << s.Count();'''
+expect = "1 3"
+[[code.tests]]
+run = '''Stock s;
+s.Add(5);
+std::cout << s.Remove(6) << " " << s.Remove(-1) << " " << s.Remove(0) << " " << s.Count();'''
+expect = "0 0 0 5"
+[[code.tests]]
+run = '''Stock s;
+s.Add(-4);
+s.Add(1);
+const Stock& view = s;
+std::cout << view.Count() << " " << s.Remove(1) << " " << view.Count();'''
+expect = "1 1 0"
+[[code.tests]]
+run = '''// true when code outside the class cannot reach a member called count
+auto reachable = [](auto s) { return requires { s.count = 1; }; };
+std::cout << !reachable(Stock());'''
+expect = "1"
+
+[[set]]
+id = "design-choices"
+title = "Where does it belong?"
+level = "easy"
+skill = "Choose between members, free functions, parts and base classes"
+intro = '''Every one of these compiles either way. Pick the design that will still be good after the next change.'''
+items = ["is-or-has", "private-why", "member-or-free"]
+
+[[mcq]]
+id = "is-or-has"
+ask = '''A `Car` needs an `Engine`, and later the engine should be replaceable. Which design fits?'''
+right = ['''`Car` has an `Engine` as a member''', '''A car is not a kind of engine; it uses one. As a member, the engine can be swapped, and `Car` decides which of its functions to offer.''']
+wrong = [
+  ['''`Car` inherits from `Engine`''', '''Inheritance says that a car **is** an engine. Any code that wants an `Engine` would accept a car, and the engine could never be replaced.'''],
+  ['''`Engine` inherits from `Car`''', '''That says every engine is a car, with doors and wheels. Needing something is not the same as being a kind of it.'''],
+  ['''Both inherit from `Machine`''', '''A shared base says what they have in common. It still does not give the car an engine.'''],
+]
+
+[[mcq]]
+id = "private-why"
+ask = '''`Circle` stores `radius_` and a ready-made `area_`. Both are private, and `SetRadius` updates both. What would go wrong first if they were public?'''
+right = ['''Someone sets only one of them''', '''The two must always agree, and only the class knows that. With public members, any line in the program could leave a circle whose area does not match its radius.''']
+wrong = [
+  ['''Reading them would take longer''', '''Access rules are checked while compiling and cost nothing when the program runs.'''],
+  ['''The class could not be copied''', '''Copying works the same way for public and private members.'''],
+  ['''Two circles would share an area''', '''Every object has its own members, whatever their access. Only `static` members are shared.'''],
+]
+
+[[mcq]]
+id = "member-or-free"
+ask = '''`Date` has `Year()`, `Month()` and `Day()`, and keeps its data private. You need `IsLeapDay(date)`, which is true on February 29. What is the best place for it?'''
+right = ['''A free function using the public functions''', '''It needs nothing private, so it should not get access to anything private. The fewer functions that can touch the data, the fewer places there are to look when something breaks.''']
+wrong = [
+  ['''A `friend`, so that it can read the private members''', '''Friendship gives away access that the job does not need. If the storage changed, this function would have to change too.'''],
+  ['''A new class derived from `Date`''', '''A date that happens to be February 29 is not a new kind of date. The answer depends only on the value.'''],
+  ['''A public member variable, `is_leap_day`''', '''That stores something you can compute, and it could disagree with the actual date.'''],
+]
+
+[[code]]
+id = "temperature-log"
+title = "Turn loose functions into a class"
+level = "medium"
+skill = "Bring data and the code that uses it together"
+kind = "function"
+starter_broken = true
+prompt = '''
+This code keeps readings in a struct that anyone can change, and three loose functions that must be used correctly. Replace it all with a class `TemperatureLog`:
+
+- `Add(double degrees)` records a reading.
+- `Count()` returns how many there are.
+- `Highest()` and `Average()` throw `std::logic_error` when there are no readings.
+
+`Add` is the only way to change the stored values, which must be private, and the last three functions must work on a `const TemperatureLog`. The tests use only the class, so the starting code does not compile with them yet.
+'''
+starter = '''
+struct Log {
+  std::vector<double> readings;
+  double highest = 0;
+};
+
+void AddReading(Log& log, double degrees) {
+  log.readings.push_back(degrees);
+  if (degrees > log.highest) {
+    log.highest = degrees;
+  }
+}
+
+double HighestReading(const Log& log) { return log.highest; }
+
+double AverageReading(const Log& log) {
+  double sum = 0;
+  for (double r : log.readings) {
+    sum += r;
+  }
+  return sum / log.readings.size();
+}
+'''
+solution = '''
+class TemperatureLog {
+ public:
+  void Add(double degrees) { readings_.push_back(degrees); }
+  int Count() const { return static_cast<int>(readings_.size()); }
+  double Highest() const {
+    RequireReadings();
+    return *std::max_element(readings_.begin(), readings_.end());
+  }
+  double Average() const {
+    RequireReadings();
+    double sum = 0;
+    for (double r : readings_) {
+      sum += r;
+    }
+    return sum / readings_.size();
+  }
+
+ private:
+  void RequireReadings() const {
+    if (readings_.empty()) {
+      throw std::logic_error("no readings yet");
+    }
+  }
+  std::vector<double> readings_;
+};
+'''
+hint = '''Each function's `Log&` parameter becomes the object itself. Look closely at `highest = 0`: what does it report on a day when every reading is below zero?'''
+takeaway = '''When functions keep passing the same struct around, they want to be a class. Moving them in also gives you one place for the "no readings" rule.'''
+[[code.tests]]
+run = '''TemperatureLog log;
+log.Add(18);
+log.Add(24);
+log.Add(21);
+std::cout << log.Count() << " " << log.Highest() << " " << log.Average();'''
+expect = "3 24 21"
+[[code.tests]]
+run = '''TemperatureLog winter;
+winter.Add(-8);
+winter.Add(-3);
+const TemperatureLog& view = winter;
+std::cout << view.Highest() << " " << view.Average();'''
+expect = "-3 -5.5"
+[[code.tests]]
+run = '''const TemperatureLog empty;
+int thrown = 0;
+try { empty.Highest(); } catch (const std::logic_error&) { ++thrown; }
+try { empty.Average(); } catch (const std::logic_error&) { ++thrown; }
+std::cout << empty.Count() << " " << thrown;'''
+expect = "0 2"
+
+[[code]]
+id = "order-total"
+title = "Objects made of objects"
+level = "medium"
+skill = "Divide the work between classes that contain each other"
+kind = "function"
+prompt = '''
+`LineItem` is one line of an order. Finish it, and write `Order`, which has many lines.
+
+- `LineItem::Total()` returns price times quantity, in cents.
+- `Order::Add(name, cents, quantity)` adds a line. If a line with that name exists, it only raises that line's quantity and keeps the old price.
+- `Order::Total()` adds up the lines. From 5000 cents on, 10% is taken off.
+- `<<` prints an order as in the first test: one line per item, then the total.
+
+`Order` should ask each line for its total and never do that sum itself.
+'''
+starter = '''
+class LineItem {
+ public:
+  LineItem(const std::string& name, int cents, int quantity)
+      : name_(name), cents_(cents), quantity_(quantity) {}
+  const std::string& Name() const { return name_; }
+  int Quantity() const { return quantity_; }
+  void AddQuantity(int more) { quantity_ += more; }
+  int Total() const { return 0; }
+
+ private:
+  std::string name_;
+  int cents_;
+  int quantity_;
+};
+
+class Order {
+ public:
+  void Add(const std::string& name, int cents, int quantity) {
+    lines_.push_back(LineItem(name, cents, quantity));
+  }
+  int Total() const { return 0; }
+  const std::vector<LineItem>& Lines() const { return lines_; }
+
+ private:
+  std::vector<LineItem> lines_;
+};
+
+std::ostream& operator<<(std::ostream& out, const Order& order) {
+  return out << "total " << order.Total() << "\n";
+}
+'''
+solution = '''
+class LineItem {
+ public:
+  LineItem(const std::string& name, int cents, int quantity)
+      : name_(name), cents_(cents), quantity_(quantity) {}
+  const std::string& Name() const { return name_; }
+  int Quantity() const { return quantity_; }
+  void AddQuantity(int more) { quantity_ += more; }
+  int Total() const { return cents_ * quantity_; }
+
+ private:
+  std::string name_;
+  int cents_;
+  int quantity_;
+};
+
+class Order {
+ public:
+  void Add(const std::string& name, int cents, int quantity) {
+    for (LineItem& line : lines_) {
+      if (line.Name() == name) {
+        line.AddQuantity(quantity);
+        return;
+      }
+    }
+    lines_.push_back(LineItem(name, cents, quantity));
+  }
+  int Total() const {
+    int total = 0;
+    for (const LineItem& line : lines_) {
+      total += line.Total();
+    }
+    return total >= 5000 ? total - total / 10 : total;
+  }
+  const std::vector<LineItem>& Lines() const { return lines_; }
+
+ private:
+  std::vector<LineItem> lines_;
+};
+
+std::ostream& operator<<(std::ostream& out, const Order& order) {
+  for (const LineItem& line : order.Lines()) {
+    out << line.Quantity() << " x " << line.Name() << ": " << line.Total() << "\n";
+  }
+  return out << "total " << order.Total() << "\n";
+}
+'''
+hint = '''In `Add`, look through the lines by reference (`LineItem&`), so that raising the quantity changes the stored line and not a copy.'''
+takeaway = '''Each class answers for its own data: a line knows its total, and an order knows its lines and its discount.'''
+[[code.tests]]
+run = '''Order order;
+order.Add("pen", 150, 4);
+order.Add("pad", 300, 1);
+std::cout << order;'''
+expect = '''4 x pen: 600
+1 x pad: 300
+total 900'''
+[[code.tests]]
+run = '''Order order;
+order.Add("pen", 150, 1);
+order.Add("pad", 300, 1);
+order.Add("pen", 999, 2);
+std::cout << order.Lines().size() << " " << order.Total();'''
+expect = "2 750"
+[[code.tests]]
+run = '''Order just_under;
+just_under.Add("lamp", 4999, 1);
+Order exactly;
+exactly.Add("lamp", 2500, 2);
+std::cout << just_under.Total() << " " << exactly.Total();'''
+expect = "4999 4500"
+
+[[code]]
+id = "ticket-kinds"
+title = "Replace the type code"
+level = "medium"
+skill = "Use polymorphism so that new kinds need no edits"
+kind = "function"
+starter_broken = true
+prompt = '''
+`PriceOf` must be edited every time the theater invents a new kind of ticket. Redesign it:
+
+- `Ticket` is an abstract base class with `virtual int Price() const = 0;` and a virtual destructor.
+- `Adult` costs 1200 and `Child` costs 700.
+- `Group(people)` costs 1000 per person, and 900 per person from 10 people on.
+- `int TotalPrice(const std::vector<std::unique_ptr<Ticket>>& tickets)` adds up the prices without knowing any of the kinds.
+
+The last test adds a kind of its own, and your `TotalPrice` has to handle it.
+'''
+starter = '''
+struct Ticket {
+  std::string kind;
+  int people = 1;
+};
+
+int PriceOf(const Ticket& t) {
+  if (t.kind == "adult") {
+    return 1200;
+  } else if (t.kind == "child") {
+    return 700;
+  } else if (t.kind == "group") {
+    return t.people * (t.people >= 10 ? 900 : 1000);
+  }
+  return 0;
+}
+'''
+solution = '''
+class Ticket {
+ public:
+  virtual ~Ticket() = default;
+  virtual int Price() const = 0;
+};
+
+class Adult : public Ticket {
+ public:
+  int Price() const override { return 1200; }
+};
+
+class Child : public Ticket {
+ public:
+  int Price() const override { return 700; }
+};
+
+class Group : public Ticket {
+ public:
+  explicit Group(int people) : people_(people) {}
+  int Price() const override { return people_ * (people_ >= 10 ? 900 : 1000); }
+
+ private:
+  int people_;
+};
+
+int TotalPrice(const std::vector<std::unique_ptr<Ticket>>& tickets) {
+  int total = 0;
+  for (const auto& ticket : tickets) {
+    total += ticket->Price();
+  }
+  return total;
+}
+'''
+hint = '''Each branch of the `if` becomes a class with its own `Price()`. Only `Group` has data, so only `Group` needs a constructor.'''
+takeaway = '''A chain of `if`s on a kind is a sign that each kind should be a class. New kinds are then added without touching old code.'''
+[[code.tests]]
+run = '''std::vector<std::unique_ptr<Ticket>> tickets;
+tickets.push_back(std::make_unique<Adult>());
+tickets.push_back(std::make_unique<Child>());
+tickets.push_back(std::make_unique<Child>());
+std::cout << TotalPrice(tickets);'''
+expect = "2600"
+[[code.tests]]
+run = '''std::cout << Group(9).Price() << " " << Group(10).Price() << " ";
+std::cout << TotalPrice({}) << " " << std::is_abstract_v<Ticket> << std::has_virtual_destructor_v<Ticket>;'''
+expect = "9000 9000 0 11"
+[[code.tests]]
+run = '''struct Student : Ticket {              // a kind you have never seen
+  int Price() const override { return 850; }
+};
+std::vector<std::unique_ptr<Ticket>> tickets;
+tickets.push_back(std::make_unique<Student>());
+tickets.push_back(std::make_unique<Group>(2));
+std::cout << TotalPrice(tickets);'''
+expect = "2850"
+
+[[code]]
+id = "library"
+title = "Design a lending library"
+level = "hard"
+skill = "Design a class from requirements, choosing the data yourself"
+kind = "function"
+prompt = '''
+Write the class `Library`. The functions are fixed, but what to store is up to you. Books and members are identified by strings.
+
+- `AddBook(title)` adds one copy. A library can own several copies of a title.
+- `Borrow(member, title)` returns `true` and lends a copy if one is on the shelf, the member does not already have that title, and the member has fewer than 3 books. If not, it returns `false` and changes nothing.
+- `Return(member, title)` returns `true` if the member had that title, and puts it back. If not, it returns `false`.
+- `OnShelf(title)` is the number of copies that can be borrowed now, and 0 for an unknown title.
+- `BooksOf(member)` returns the member's titles in alphabetical order.
+
+The last two must be `const`.
+'''
+starter = '''
+class Library {
+ public:
+  void AddBook(const std::string& title) { last_ = title; }
+  bool Borrow(const std::string& member, const std::string& title) { return member == title; }
+  bool Return(const std::string& member, const std::string& title) { return member == title; }
+  int OnShelf(const std::string& title) const { return title == last_ ? 1 : 0; }
+  std::vector<std::string> BooksOf(const std::string& member) const { return {member}; }
+
+ private:
+  std::string last_;
+};
+'''
+solution = '''
+class Library {
+ public:
+  void AddBook(const std::string& title) { ++shelf_[title]; }
+  bool Borrow(const std::string& member, const std::string& title) {
+    std::set<std::string>& books = borrowed_[member];
+    if (OnShelf(title) == 0 || books.count(title) == 1 || books.size() >= kMaxBooks) {
+      return false;
+    }
+    --shelf_[title];
+    books.insert(title);
+    return true;
+  }
+  bool Return(const std::string& member, const std::string& title) {
+    auto found = borrowed_.find(member);
+    if (found == borrowed_.end() || found->second.erase(title) == 0) {
+      return false;
+    }
+    ++shelf_[title];
+    return true;
+  }
+  int OnShelf(const std::string& title) const {
+    auto found = shelf_.find(title);
+    return found == shelf_.end() ? 0 : found->second;
+  }
+  std::vector<std::string> BooksOf(const std::string& member) const {
+    auto found = borrowed_.find(member);
+    if (found == borrowed_.end()) {
+      return {};
+    }
+    return {found->second.begin(), found->second.end()};
+  }
+
+ private:
+  static constexpr std::size_t kMaxBooks = 3;
+  std::map<std::string, int> shelf_;
+  std::map<std::string, std::set<std::string>> borrowed_;
+};
+'''
+hint = '''Ask which questions the functions must answer quickly. "How many copies of this title?" is a map from title to count. "What does this member have?" is a map from member to a set of titles, which is sorted and has no repeats.'''
+takeaway = '''Start a design from the questions its functions must answer. The right data then makes most of those functions a few lines long.'''
+[[code.tests]]
+run = '''Library lib;
+lib.AddBook("Dune");
+lib.AddBook("Dune");
+std::cout << lib.OnShelf("Dune") << lib.Borrow("ana", "Dune") << lib.OnShelf("Dune");
+std::cout << lib.Borrow("ana", "Dune") << lib.Borrow("ben", "Dune") << lib.Borrow("cy", "Dune");'''
+expect = "211010"
+[[code.tests]]
+run = '''Library lib;
+for (std::string t : {"D", "B", "C", "A"}) {
+  lib.AddBook(t);
+  std::cout << lib.Borrow("ana", t);
+}
+for (const std::string& t : lib.BooksOf("ana")) {
+  std::cout << " " << t;
+}
+std::cout << " " << lib.OnShelf("A");'''
+expect = "1110 B C D 1"
+[[code.tests]]
+run = '''Library lib;
+lib.AddBook("Emma");
+lib.Borrow("ana", "Emma");
+std::cout << lib.Return("ben", "Emma") << lib.Return("ana", "Emma") << lib.Return("ana", "Emma");
+std::cout << lib.OnShelf("Emma") << lib.BooksOf("ana").size();'''
+expect = "01010"
+[[code.tests]]
+run = '''const Library empty;
+std::cout << empty.OnShelf("Dune") << empty.BooksOf("ana").size();
+Library lib;
+std::cout << lib.Borrow("ana", "Dune") << lib.OnShelf("Dune");'''
+expect = "0000"
+
+[[code]]
+id = "undo-editor"
+title = "An editor that can undo anything"
+level = "hard"
+skill = "Combine an interface, ownership and encapsulation"
+kind = "function"
+prompt = '''
+Give an editor an undo that works for every kind of edit, including kinds that do not exist yet. `Edit` is given. Write:
+
+- `Append(text)`: an `Edit` that adds `text` to the end, and takes it off again.
+- `Replace(from, to)`: an `Edit` that changes every character `from` into `to`. Undoing must bring back the exact old text, even if it already contained `to`.
+- `Editor`: `Do(edit)` applies an edit and keeps it. `Undo()` reverses the latest edit that is still in effect and returns `true`, or returns `false` if there is none. `Text()` returns the text.
+
+`Editor` must not know which kinds of edits exist.
+'''
+given = '''
+class Edit {
+ public:
+  virtual ~Edit() = default;
+  virtual void Apply(std::string& text) = 0;
+  virtual void Revert(std::string& text) = 0;
+};
+'''
+starter = '''
+class Append : public Edit {
+ public:
+  explicit Append(const std::string& added) : added_(added) {}
+  void Apply(std::string& text) override { text += added_; }
+  void Revert(std::string& text) override { text = ""; }
+
+ private:
+  std::string added_;
+};
+
+class Replace : public Edit {
+ public:
+  Replace(char from, char to) : from_(from), to_(to) {}
+  void Apply(std::string& text) override { std::replace(text.begin(), text.end(), from_, to_); }
+  void Revert(std::string& text) override { std::replace(text.begin(), text.end(), to_, from_); }
+
+ private:
+  char from_;
+  char to_;
+};
+
+class Editor {
+ public:
+  void Do(std::unique_ptr<Edit> edit) { edit->Apply(text_); }
+  bool Undo() { return false; }
+  const std::string& Text() const { return text_; }
+
+ private:
+  std::string text_;
+};
+'''
+solution = '''
+class Append : public Edit {
+ public:
+  explicit Append(const std::string& added) : added_(added) {}
+  void Apply(std::string& text) override { text += added_; }
+  void Revert(std::string& text) override { text.resize(text.size() - added_.size()); }
+
+ private:
+  std::string added_;
+};
+
+class Replace : public Edit {
+ public:
+  Replace(char from, char to) : from_(from), to_(to) {}
+  void Apply(std::string& text) override {
+    before_ = text;
+    std::replace(text.begin(), text.end(), from_, to_);
+  }
+  void Revert(std::string& text) override { text = before_; }
+
+ private:
+  char from_;
+  char to_;
+  std::string before_;
+};
+
+class Editor {
+ public:
+  void Do(std::unique_ptr<Edit> edit) {
+    edit->Apply(text_);
+    done_.push_back(std::move(edit));
+  }
+  bool Undo() {
+    if (done_.empty()) {
+      return false;
+    }
+    done_.back()->Revert(text_);
+    done_.pop_back();
+    return true;
+  }
+  const std::string& Text() const { return text_; }
+
+ private:
+  std::string text_;
+  std::vector<std::unique_ptr<Edit>> done_;
+};
+'''
+hint = '''Each edit remembers what it needs in order to undo itself. `Replace` cannot work backwards from the new text, so it has to save something in `Apply`. `Editor` keeps a stack of `std::unique_ptr<Edit>`.'''
+takeaway = '''Every edit carries both its action and the data to reverse it, so the editor needs only two calls and never a list of kinds.'''
+[[code.tests]]
+run = '''Editor e;
+e.Do(std::make_unique<Append>("ab"));
+e.Do(std::make_unique<Append>("cd"));
+std::cout << e.Text() << " " << e.Undo() << " " << e.Text();'''
+expect = "abcd 1 ab"
+[[code.tests]]
+run = '''Editor e;
+e.Do(std::make_unique<Append>("noon and dawn"));
+e.Do(std::make_unique<Replace>('o', 'a'));
+std::cout << e.Text() << ", ";
+e.Undo();
+std::cout << e.Text();'''
+expect = "naan and dawn, noon and dawn"
+[[code.tests]]
+run = '''struct Clear : Edit {                  // a kind the editor has never seen
+  std::string old;
+  void Apply(std::string& text) override { old = text; text.clear(); }
+  void Revert(std::string& text) override { text = old; }
+};
+Editor e;
+e.Do(std::make_unique<Append>("keep"));
+e.Do(std::make_unique<Clear>());
+std::cout << "[" << e.Text() << "] ";
+e.Undo();
+std::cout << e.Text() << " " << e.Undo() << e.Undo() << " [" << e.Text() << "]";'''
+expect = "[] keep 10 []"

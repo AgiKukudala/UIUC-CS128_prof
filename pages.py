@@ -9,6 +9,7 @@ import build as B
 import exams
 import mps
 import practice
+import objectives
 import quiz
 
 ROOT = B.ROOT
@@ -60,7 +61,8 @@ def js(obj):
 
 def exercise_data(q):
     """The JSON the page needs for one coding exercise."""
-    lang = "cpp" if q["kind"] != "files" else ("make" if q["save_as"].lower().startswith("makefile") else "sh")
+    file = q["save_as"].lower() if q["kind"] == "files" else "main.cpp"
+    lang = "cpp" if re.search(r"\.(cpp|cc|hpp|h)$", file) else "make" if file.startswith("makefile") else "sh"
     return {
         "title": q["title"], "kind": q["kind"], "lang": lang, "prompt": md(q["prompt"]),
         "given": code_lines(q["given"], lang, False) if q.get("given") else "",
@@ -71,8 +73,8 @@ def exercise_data(q):
     }
 
 
-def bank_for(n, data, sec_ids):
-    """The JSON the page needs for one lesson's questions and exercises."""
+def question_data(data, sec_ids):
+    """The JSON the page needs for a file's questions."""
     items = {}
     for kind in ("mcq", "type"):
         for q in data[kind]:
@@ -97,6 +99,12 @@ def bank_for(n, data, sec_ids):
                 it["why"] = inline(q["why"])
                 it["free"] = q.get("verify") == "output"
             items[q["id"]] = it
+    return items
+
+
+def bank_for(n, data, sec_ids):
+    """The JSON the page needs for one lesson's questions and exercises."""
+    items = question_data(data, sec_ids)
     code = {q["id"]: exercise_data(q) for q in data["code"]}
     return {"n": n, "title": B.TITLES[n], "slug": B.slug(n), "items": items, "code": code}
 
@@ -146,14 +154,19 @@ def topbar(base, here):
     def link(href, label, key, extra=""):
         cur = ' aria-current="page"' if key == here else ""
         return f'<a href="{base}{href}"{cur}>{label}{extra}</a>'
+    in_tests = ' class="here"' if here in ("tests", "quiz") else ""
     return f"""<header class="topbar">
   <a class="brand" href="{base}index.html"><strong>CS 128</strong><span>Study site</span></a>
   <nav aria-label="Site">
     {link("index.html", "Lessons", "index")}
     {link("review.html", "Review", "review", '<span class="badge" data-due hidden></span>')}
+    {link("objectives.html", "Objectives", "objectives")}
     {link("playground.html", "Playground", "playground")}
     {link("proficiency-exam.html", "Prof exam", "exam")}
-    {link("practice-tests.html", "Tests", "tests")}
+    <details class="drop" data-drop><summary{in_tests}>Tests</summary><div>
+      {link("practice-tests.html", "Practice tests", "tests")}
+      {link("quiz-practice.html", "Quiz practice", "quiz")}
+    </div></details>
     {link("machine-problems.html", "MPs", "mps")}
   </nav>
   <div class="tools">
@@ -520,7 +533,8 @@ def build_exam():
 
 
 def build_sitemap(built):
-    paths = ["", "proficiency-exam.html", "practice-tests.html", practice.PAGE] + mps.pages() + [f"practice-test-{n}.html" for n in exams.numbers()] + [f"lessons/{B.slug(n)}.html" for n in built]
+    paths = ["", "proficiency-exam.html", "practice-tests.html", practice.PAGE] + mps.pages() + [f"practice-test-{n}.html" for n in exams.numbers()] \
+        + ["objectives.html"] + [objectives.href(objectives.load(n)) for n in objectives.numbers()] + [f"lessons/{B.slug(n)}.html" for n in built]
     urls = "".join(f"<url><loc>{SITE}{p}</loc></url>\n" for p in paths)
     (ROOT / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n'
                                       f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n')
@@ -540,7 +554,7 @@ def build_index(info):
 {topbar("", "index")}
 <main class="wide">
   <h1 class="site-title">CS 128 study guide</h1>
-  <p class="intro">Free, unofficial C++ lessons and practice questions for CS 128 at the University of Illinois (UIUC). Taking the prof exam? <a href="proficiency-exam.html">Read the exam guide</a> first, then take the <a href="practice-tests.html">seven practice tests</a>. For short coding problems, use the <a href="quiz-practice.html">quiz practice</a>, and for larger programs, the <a href="machine-problems.html">six machine problems</a>.</p>
+  <p class="intro">Free, unofficial C++ lessons and practice questions for CS 128 at the University of Illinois (UIUC). Taking the prof exam? <a href="proficiency-exam.html">Read the exam guide</a> first, then take the <a href="practice-tests.html">seven practice tests</a>. For short coding problems, use the <a href="quiz-practice.html">quiz practice</a>, and for larger programs, the <a href="machine-problems.html">six machine problems</a>. To check yourself against the goals of the course, work through the <a href="objectives.html">problems for each objective</a>.</p>
   <section class="today" data-today></section>
   <nav class="jump" aria-label="Jump to week"><span>Week</span>{jump}</nav>
   {weeks}
@@ -588,12 +602,14 @@ def build_all():
     exercises.update(exams.exercises())
     exercises.update(mps.exercises())
     exercises.update(practice.exercises())
+    exercises.update(objectives.exercises())
     keep = {f"{B.slug(n)}.html" for n in built}
     for f in OUT.glob("*.html"):
         if f.name not in keep:
             f.unlink()
     (ASSETS / "manifest.js").write_text(
-        "window.CS128={lessons:" + js([{k: v for k, v in info[n].items() if k != "summary"} for n in built]) + "};\n")
+        "window.CS128={lessons:" + js([{k: v for k, v in info[n].items() if k != "summary"} for n in built]) +
+        ",objectives:" + js(objectives.manifest()) + "};\n")
     (ROOT / "_data").mkdir(exist_ok=True)
     (ROOT / "_data" / "exercises.json").write_text(json.dumps(exercises, ensure_ascii=False, indent=1))
     (ROOT / "_data" / "problems.json").write_text(json.dumps(problems, ensure_ascii=False, indent=1))
@@ -604,5 +620,6 @@ def build_all():
     exams.build_all()
     mps.build_all()
     practice.build_all()
+    objectives.build_all()
     build_sitemap(built)
     return built

@@ -1,0 +1,609 @@
+slug = "5-decomposition"
+title = "Breaking a problem into parts"
+goal = "Decompose problems of modest complexity into simpler components with well defined interfaces"
+lessons = [7, 13, 20, 65]
+order = ["title-case", "choose-interface", "split-report", "stats-header", "fake-clock", "calculator"]
+
+[[code]]
+id = "title-case"
+title = "Three helpers and a headline"
+level = "easy"
+skill = "Build one function out of small ones"
+kind = "function"
+prompt = '''
+Turn any text into a headline. Write three helpers that each do one job, then build `TitleCase` out of them.
+
+- `Words(text)` returns the words, which are separated by any amount of white space.
+- `Capitalized(word)` returns the word with its first letter in upper case and the rest in lower case.
+- `Join(words, separator)` puts the separator between the words, but not before or after them.
+- `TitleCase(text)` uses all three. It needs no other logic than calling them.
+
+The tests check each helper by itself.
+'''
+starter = '''
+std::vector<std::string> Words(const std::string& text) {
+  return {text};
+}
+
+std::string Capitalized(const std::string& word) {
+  return word;
+}
+
+std::string Join(const std::vector<std::string>& words, const std::string& separator) {
+  return words.empty() ? "" : words[0] + separator;
+}
+
+std::string TitleCase(const std::string& text) {
+  return text;
+}
+'''
+solution = '''
+std::vector<std::string> Words(const std::string& text) {
+  std::istringstream in(text);
+  std::vector<std::string> words;
+  std::string word;
+  while (in >> word) {
+    words.push_back(word);
+  }
+  return words;
+}
+
+std::string Capitalized(const std::string& word) {
+  std::string result;
+  for (char c : word) {
+    auto letter = static_cast<unsigned char>(c);
+    result += static_cast<char>(result.empty() ? std::toupper(letter) : std::tolower(letter));
+  }
+  return result;
+}
+
+std::string Join(const std::vector<std::string>& words, const std::string& separator) {
+  std::string result;
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    if (i > 0) {
+      result += separator;
+    }
+    result += words[i];
+  }
+  return result;
+}
+
+std::string TitleCase(const std::string& text) {
+  std::vector<std::string> words = Words(text);
+  for (std::string& word : words) {
+    word = Capitalized(word);
+  }
+  return Join(words, " ");
+}
+'''
+hint = '''Get one helper right before you start the next, and run the tests after each. `std::istringstream` with `>>` skips white space for you.'''
+takeaway = '''Each helper can be named, tested and reused by itself, and the big function reads like a summary of the steps.'''
+[[code.tests]]
+run = '''for (const std::string& w : Words("  the  old\tman ")) {
+  std::cout << "[" << w << "]";
+}
+std::cout << Words("   ").size();'''
+expect = "[the][old][man]0"
+[[code.tests]]
+run = '''std::cout << Capitalized("hELLO") << " " << Capitalized("x") << " [" << Capitalized("") << "]";'''
+expect = "Hello X []"
+[[code.tests]]
+run = '''std::cout << Join({"a", "b", "c"}, ", ") << " | " << Join({"one"}, "-") << " | [" << Join({}, "-") << "]";'''
+expect = "a, b, c | one | []"
+[[code.tests]]
+run = '''std::cout << "[" << TitleCase("  tHE old   man AND the sea ") << "]";'''
+expect = "[The Old Man And The Sea]"
+
+[[set]]
+id = "choose-interface"
+title = "Choose the interface"
+level = "medium"
+skill = "Judge an interface by what it hides and what it promises"
+intro = '''An interface is what callers may rely on. The less it gives away, the more you can change later.'''
+items = ["hide-storage", "one-job", "easy-to-test", "empty-average"]
+
+[[mcq]]
+id = "hide-storage"
+ask = '''A `PhoneBook` keeps its entries in a vector. You may want to switch to a map later. Which public function would let you do that without changing any caller?'''
+right = ['''`std::string NumberOf(const std::string& name) const;`''', '''It says what callers get and nothing about how it is found. The vector could become a map, a file or a server, and no caller would notice.''']
+wrong = [
+  ['''`std::vector<Entry>::iterator Find(const std::string& name);`''', '''The return type names the vector, so callers would store and move vector iterators. All of that breaks with a map.'''],
+  ['''`const std::vector<Entry>& AllEntries() const;`''', '''Callers can only read it, but they still see a vector and will write loops with positions, such as `book.AllEntries()[i]`.'''],
+  ['''`Entry* FirstEntry();`''', '''A pointer to the first entry invites callers to walk through the rest with `++`, which works only if the entries are side by side.'''],
+]
+
+[[mcq]]
+id = "one-job"
+ask = '''One function reads grades from a file, works out the average and prints it. Now you need the same average on a web page. What is the best first step?'''
+right = ['''Move the computing into a function that takes the grades and returns the average''', '''Reading, computing and printing change for different reasons. Once the middle part stands alone, the terminal and the web page can both use it, and you can test it without a file.''']
+wrong = [
+  ['''Give it a `bool` parameter that says whether to print or to make a web page''', '''The function then has two jobs at the end instead of one, and the next kind of output adds a third. The part you want is still locked inside.'''],
+  ['''Copy the function, and change the printing in the copy to make a web page''', '''A mistake in the average would then have to be fixed twice, and sooner or later the two copies disagree.'''],
+  ['''Store the average in a global variable, and let the web page read that''', '''The page would depend on somebody having called the function first, and nothing in its interface says so.'''],
+]
+
+[[mcq]]
+id = "easy-to-test"
+ask = '''These four functions compute the same tax. Which one is easiest to test?'''
+right = ['''`double Tax(double price, double rate)`, which returns the result''', '''Everything it needs comes in and everything it produces goes out. A test is one line: call it and compare.''']
+wrong = [
+  ['''`double Tax(double price)`, which reads the rate from `config.txt`''', '''Every test would have to create a file first. The file is an input that the interface keeps quiet about.'''],
+  ['''`double Tax(double price)`, which uses the global variable `g_rate`''', '''A test must set the global and put it back. If one test forgets, a different one fails.'''],
+  ['''`void Tax(double price, double rate)`, which prints the result''', '''A test would have to capture the output and turn text back into a number before it could compare.'''],
+]
+
+[[mcq]]
+id = "empty-average"
+ask = '''`Average(grades)` has no sensible answer for an empty vector. What should its interface do about that?'''
+right = ['''State the rule in a comment, and throw if it is broken''', '''Callers can read the rule, and one who breaks it finds out at once, at the place where the mistake is.''']
+wrong = [
+  ['''Return 0, so that callers always get an ordinary number''', '''0 is also a real average. A class with no grades would look like a class that failed, and nobody would notice.'''],
+  ['''Print a warning, and return whatever the division gives''', '''The caller's code cannot see a printed warning. It carries on with "not a number", which spreads through later results.'''],
+  ['''Nothing, since no caller would pass an empty vector''', '''The first empty file or new course will. A rule that is written down nowhere gets broken by accident.'''],
+]
+
+[[code]]
+id = "split-report"
+title = "Split a function that does everything"
+level = "medium"
+skill = "Separate input, computation and output"
+kind = "function"
+starter_broken = true
+prompt = '''
+`Report` works, but nothing in it can be reused or tested alone. Split it into three functions, then rewrite `Report` so that it only connects them:
+
+- `Parse(std::istream& in)` returns the scores as a `std::vector<Score>`. It stops at the first entry that is not a name and a number.
+- `Summarize(const std::vector<Score>& scores)` returns a `Summary`. The first of several equal best scores wins. For no scores it returns `{0, 0, ""}`.
+- `Format(const Summary& summary)` returns the text, without a newline, or `no scores` if the count is 0.
+
+The tests call the new functions, so the starting code does not compile with them yet.
+'''
+given = '''
+struct Score {
+  std::string name;
+  int points;
+};
+
+struct Summary {
+  int count;
+  double average;
+  std::string best;
+};
+'''
+starter = '''
+void Report(std::istream& in, std::ostream& out) {
+  std::string name;
+  std::string best;
+  int points = 0;
+  int count = 0;
+  int sum = 0;
+  int top = 0;
+  while (in >> name >> points) {
+    if (count == 0 || points > top) {
+      top = points;
+      best = name;
+    }
+    sum += points;
+    ++count;
+  }
+  if (count == 0) {
+    out << "no scores\n";
+  } else {
+    out << count << " scores, average " << static_cast<double>(sum) / count << ", best " << best << "\n";
+  }
+}
+'''
+solution = '''
+std::vector<Score> Parse(std::istream& in) {
+  std::vector<Score> scores;
+  Score score;
+  while (in >> score.name >> score.points) {
+    scores.push_back(score);
+  }
+  return scores;
+}
+
+Summary Summarize(const std::vector<Score>& scores) {
+  if (scores.empty()) {
+    return {0, 0, ""};
+  }
+  Score best = scores.front();
+  double sum = 0;
+  for (const Score& score : scores) {
+    sum += score.points;
+    if (score.points > best.points) {
+      best = score;
+    }
+  }
+  return {static_cast<int>(scores.size()), sum / scores.size(), best.name};
+}
+
+std::string Format(const Summary& summary) {
+  if (summary.count == 0) {
+    return "no scores";
+  }
+  std::ostringstream out;
+  out << summary.count << " scores, average " << summary.average << ", best " << summary.best;
+  return out.str();
+}
+
+void Report(std::istream& in, std::ostream& out) {
+  out << Format(Summarize(Parse(in))) << "\n";
+}
+'''
+hint = '''Decide for each line of the old function whether it reads, computes or writes, and move it. The new `Report` can be a single line.'''
+takeaway = '''Reading, computing and writing change for different reasons. Kept apart, each can be tested without the other two.'''
+[[code.tests]]
+run = '''std::istringstream in("ana 90 ben 72 cy oops dee 100");
+std::vector<Score> scores = Parse(in);
+std::cout << scores.size() << " " << scores.back().name << " " << scores.back().points;'''
+expect = "2 ben 72"
+[[code.tests]]
+run = '''Summary s = Summarize({{"ana", 80}, {"ben", 91}, {"cy", 91}, {"dee", 60}});
+std::cout << s.count << " " << s.average << " " << s.best;
+Summary low = Summarize({{"eli", -5}, {"fay", -2}});
+std::cout << ", " << low.average << " " << low.best << ", " << Summarize({}).count;'''
+expect = "4 80.5 ben, -3.5 fay, 0"
+[[code.tests]]
+run = '''std::cout << Format({2, 81.5, "ana"}) << " / " << Format({0, 0, ""});'''
+expect = "2 scores, average 81.5, best ana / no scores"
+[[code.tests]]
+run = '''std::istringstream in("ana 90 ben 72");
+std::istringstream nothing("");
+Report(in, std::cout);
+Report(nothing, std::cout);'''
+expect = '''2 scores, average 81, best ana
+no scores'''
+
+[[code]]
+id = "stats-header"
+title = "Write the header for a finished file"
+level = "medium"
+skill = "Define a module's interface in a header"
+kind = "files"
+save_as = "stats.hpp"
+prompt = '''
+`stats.cc` is finished, but its header is missing. Write `stats.hpp` so that other files can use the module:
+
+```cpp
+#include "stats.hpp"
+
+double Mean(const std::vector<double>& values) {
+  double sum = 0;
+  for (double v : values) sum += v;
+  return sum / values.size();
+}
+
+Range RangeOf(const std::vector<double>& values) {
+  Range range{values.at(0), values.at(0)};
+  for (double v : values) {
+    if (v < range.low) range.low = v;
+    if (v > range.high) range.high = v;
+  }
+  return range;
+}
+```
+
+- A file may include the header twice, directly or through other headers.
+- It must compile when it is the first thing a file includes.
+- Several `.cc` files of one program include it, so it must not contain function bodies.
+- It must not force `using namespace std` on the files that include it.
+'''
+starter = '''
+using namespace std;
+
+struct Range {
+  double low;
+};
+
+double Mean(const vector<double>& values);
+'''
+solution = '''
+#ifndef STATS_HPP
+#define STATS_HPP
+
+#include <vector>
+
+struct Range {
+  double low;
+  double high;
+};
+
+// Both need at least one value.
+double Mean(const std::vector<double>& values);
+Range RangeOf(const std::vector<double>& values);
+
+#endif
+'''
+hint = '''Start with `#ifndef STATS_HPP`, `#define STATS_HPP`, and end with `#endif`. `stats.cc` shows you what `Range` must contain. The header uses `std::vector`, so it has to include `<vector>` itself.'''
+takeaway = '''A header is the module's contract. It holds the types and declarations that callers need, brings its own includes, and leaves the bodies in the `.cc` file.'''
+[[code.tests]]
+run = '''echo '#include "stats.hpp"' > alone.cc         # the header by itself
+clang++ -std=c++20 -fsyntax-only alone.cc 2>/dev/null && echo "stands alone"
+printf '#include "stats.hpp"\n#include "stats.hpp"\n' > twice.cc
+clang++ -std=c++20 -fsyntax-only twice.cc 2>/dev/null && echo "can be included twice"'''
+expect = '''stands alone
+can be included twice'''
+[[code.tests]]
+run = '''cat > stats.cc <<'END'
+#include "stats.hpp"
+double Mean(const std::vector<double>& values) {
+  double sum = 0;
+  for (double v : values) sum += v;
+  return sum / values.size();
+}
+Range RangeOf(const std::vector<double>& values) {
+  Range range{values.at(0), values.at(0)};
+  for (double v : values) {
+    if (v < range.low) range.low = v;
+    if (v > range.high) range.high = v;
+  }
+  return range;
+}
+END
+cat > main.cc <<'END'
+#include "stats.hpp"
+#include <iostream>
+int main() {
+  Range r = RangeOf({4, 9, 2});
+  std::cout << Mean({4, 9, 2}) << " " << r.low << " " << r.high << "\n";
+}
+END
+clang++ -std=c++20 main.cc stats.cc -o app 2>/dev/null && ./app'''
+expect = "5 2 9"
+[[code.tests]]
+run = '''grep -c "using namespace" stats.hpp'''
+expect = "0"
+
+[[code]]
+id = "fake-clock"
+title = "Depend on an interface, not on the clock"
+level = "medium"
+skill = "Put a hard-to-test part behind an interface"
+kind = "function"
+prompt = '''
+A login session ends after some minutes without use. Testing that with the real clock would take half an hour, so `Session` asks a `Clock`, and the tests give it a fake one. Write `Session`:
+
+- `Session(clock, limit)` starts now, as if it had just been used.
+- `Expired()` is `true` once `limit` or more minutes have passed since the last use.
+- `Touch()` counts as a use. An expired session stays expired, so `Touch` does nothing to it.
+- `MinutesLeft()` returns the minutes until it expires, or 0 if it already has.
+'''
+given = '''
+class Clock {
+ public:
+  virtual ~Clock() = default;
+  virtual int Now() const = 0;  // minutes since some fixed moment
+};
+
+class FakeClock : public Clock {
+ public:
+  int Now() const override { return now_; }
+  void Advance(int minutes) { now_ += minutes; }
+
+ private:
+  int now_ = 1000;
+};
+'''
+starter = '''
+class Session {
+ public:
+  Session(const Clock& clock, int limit) : clock_(clock), limit_(limit) {}
+  void Touch() { last_use_ = clock_.Now(); }
+  bool Expired() const { return clock_.Now() > last_use_ + limit_; }
+  int MinutesLeft() const { return limit_; }
+
+ private:
+  const Clock& clock_;
+  int limit_;
+  int last_use_ = 0;
+};
+'''
+solution = '''
+class Session {
+ public:
+  Session(const Clock& clock, int limit) : clock_(clock), limit_(limit), last_use_(clock.Now()) {}
+  void Touch() {
+    if (!Expired()) {
+      last_use_ = clock_.Now();
+    }
+  }
+  bool Expired() const { return MinutesLeft() == 0; }
+  int MinutesLeft() const { return std::max(0, last_use_ + limit_ - clock_.Now()); }
+
+ private:
+  const Clock& clock_;
+  int limit_;
+  int last_use_;
+};
+'''
+hint = '''Ask the clock in the constructor too. Write `MinutesLeft` first: a session has expired exactly when nothing is left, so `Expired` can use it.'''
+takeaway = '''`Session` relies only on "something that tells the time". That small interface lets a test jump 30 minutes in no time at all.'''
+[[code.tests]]
+run = '''FakeClock clock;
+Session s(clock, 30);
+std::cout << s.Expired() << " " << s.MinutesLeft();
+clock.Advance(29);
+std::cout << ", " << s.Expired() << " " << s.MinutesLeft();
+clock.Advance(1);
+std::cout << ", " << s.Expired() << " " << s.MinutesLeft();'''
+expect = "0 30, 0 1, 1 0"
+[[code.tests]]
+run = '''FakeClock clock;
+Session s(clock, 30);
+clock.Advance(20);
+s.Touch();
+clock.Advance(20);
+std::cout << s.Expired() << " " << s.MinutesLeft();'''
+expect = "0 10"
+[[code.tests]]
+run = '''FakeClock clock;
+Session s(clock, 30);
+clock.Advance(500);
+s.Touch();
+std::cout << s.Expired() << " " << s.MinutesLeft();'''
+expect = "1 0"
+
+[[code]]
+id = "calculator"
+title = "A calculator in three stages"
+level = "hard"
+skill = "Design a pipeline where each stage has a clear input and output"
+kind = "function"
+prompt = '''
+Work out expressions such as `2 * (3 + 4) - 10 / 5`. That is hard in one function and manageable in three. `Calculate` is already written: it passes the result of each stage to the next.
+
+- `Tokenize("12+(3")` returns `12`, `+`, `(`, `3`. Skip spaces.
+- `ToPostfix` puts each operator after its two operands: `2 + 3 * 4` becomes `2 3 4 * +`. `*` and `/` go before `+` and `-`, and equal ones run from left to right. Parentheses do not appear in the result.
+- `Evaluate` works out a postfix list with whole numbers.
+
+Throw `std::invalid_argument` for an unknown character, unmatched parentheses, an operator with too few operands, division by zero, or if there is not exactly one number left at the end.
+'''
+given = '''
+using Tokens = std::vector<std::string>;
+
+void Show(const Tokens& tokens) {
+  for (const std::string& t : tokens) {
+    std::cout << t << " ";
+  }
+}
+'''
+starter = '''
+Tokens Tokenize(const std::string& text) {
+  return {text};
+}
+
+Tokens ToPostfix(const Tokens& infix) {
+  return infix;
+}
+
+int Evaluate(const Tokens& postfix) {
+  return static_cast<int>(postfix.size());
+}
+
+int Calculate(const std::string& text) { return Evaluate(ToPostfix(Tokenize(text))); }
+'''
+solution = '''
+Tokens Tokenize(const std::string& text) {
+  Tokens tokens;
+  bool in_number = false;
+  for (char c : text) {
+    bool digit = c >= '0' && c <= '9';
+    if (digit && in_number) {
+      tokens.back() += c;
+    } else if (digit || std::string("+-*/()").find(c) != std::string::npos) {
+      tokens.push_back(std::string(1, c));
+    } else if (c != ' ') {
+      throw std::invalid_argument("unknown character");
+    }
+    in_number = digit;
+  }
+  return tokens;
+}
+
+int Rank(const std::string& op) {
+  if (op == "*" || op == "/") {
+    return 2;
+  }
+  return op == "+" || op == "-" ? 1 : 0;  // 0 for "("
+}
+
+Tokens ToPostfix(const Tokens& infix) {
+  Tokens output;
+  Tokens waiting;
+  auto move_one = [&] {
+    output.push_back(waiting.back());
+    waiting.pop_back();
+  };
+  for (const std::string& token : infix) {
+    if (token == "(") {
+      waiting.push_back(token);
+    } else if (token == ")") {
+      while (!waiting.empty() && waiting.back() != "(") {
+        move_one();
+      }
+      if (waiting.empty()) {
+        throw std::invalid_argument("unmatched )");
+      }
+      waiting.pop_back();
+    } else if (Rank(token) > 0) {
+      while (!waiting.empty() && Rank(waiting.back()) >= Rank(token)) {
+        move_one();
+      }
+      waiting.push_back(token);
+    } else {
+      output.push_back(token);
+    }
+  }
+  while (!waiting.empty()) {
+    if (waiting.back() == "(") {
+      throw std::invalid_argument("unmatched (");
+    }
+    move_one();
+  }
+  return output;
+}
+
+int Apply(const std::string& op, int left, int right) {
+  if (op == "+") {
+    return left + right;
+  } else if (op == "-") {
+    return left - right;
+  } else if (op == "*") {
+    return left * right;
+  }
+  if (right == 0) {
+    throw std::invalid_argument("division by zero");
+  }
+  return left / right;
+}
+
+int Evaluate(const Tokens& postfix) {
+  std::vector<int> numbers;
+  for (const std::string& token : postfix) {
+    if (Rank(token) == 0) {
+      numbers.push_back(std::stoi(token));
+      continue;
+    }
+    if (numbers.size() < 2) {
+      throw std::invalid_argument("too few operands");
+    }
+    int right = numbers.back();
+    numbers.pop_back();
+    numbers.back() = Apply(token, numbers.back(), right);
+  }
+  if (numbers.size() != 1) {
+    throw std::invalid_argument("not one result");
+  }
+  return numbers.back();
+}
+
+int Calculate(const std::string& text) { return Evaluate(ToPostfix(Tokenize(text))); }
+'''
+hint = '''In `ToPostfix`, numbers go straight to the output and operators wait on a stack. Before an operator joins the stack, move the waiting ones of equal or higher rank to the output. A `)` moves everything back to its `(`. In `Evaluate`, a stack holds the numbers.'''
+takeaway = '''Each stage takes a simple list and returns a simple list, so you can print what is between them and see at once which stage is wrong.'''
+[[code.tests]]
+run = '''Show(Tokenize("12+(3 *45)"));'''
+expect = "12 + ( 3 * 45 )"
+[[code.tests]]
+run = '''Show(ToPostfix({"2", "+", "3", "*", "4"}));
+std::cout << "| ";
+Show(ToPostfix({"8", "-", "3", "-", "1"}));
+std::cout << "| ";
+Show(ToPostfix({"(", "2", "+", "3", ")", "*", "4"}));'''
+expect = "2 3 4 * + | 8 3 - 1 - | 2 3 + 4 *"
+[[code.tests]]
+run = '''std::cout << Evaluate({"8", "3", "-", "2", "*"}) << " " << Evaluate({"7"}) << " ";
+std::cout << Calculate("2 * (3 + 4) - 10 / 5") << " " << Calculate("100 / 10 / 5") << " " << Calculate("((6))");'''
+expect = "10 7 12 2 6"
+[[code.tests]]
+run = '''int caught = 0;
+for (std::string bad : {"2 $ 3", "(1 + 2", "1 + 2)", "4 +", "", "5 / (3 - 3)", "1 2"}) {
+  try {
+    Calculate(bad);
+  } catch (const std::invalid_argument&) {
+    ++caught;
+  }
+}
+std::cout << caught << " of 7 rejected";'''
+expect = "7 of 7 rejected"

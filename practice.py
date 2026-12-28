@@ -98,7 +98,7 @@ def build_all():
     page = P.head("CS 128 Quiz and Exam Practice: C++ coding problems | UIUC", "",
                   "Ten original C++ coding problems to practice for CS 128 quizzes and exams at UIUC, plus links to the course's own public practice. Tested in your browser.",
                   PAGE) + f"""<body class="mocks">
-{P.topbar("", "tests")}
+{P.topbar("", "quiz")}
 <main class="narrow">
   <h1>Quiz and exam practice</h1>
   <p class="lede">Ten short coding problems, from easy to hard. Write each one from scratch, and the compiler checks your answer.</p>

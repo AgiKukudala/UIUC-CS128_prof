@@ -46,7 +46,7 @@
         e.target.disabled = true;
         S.runInline(card, it.run, {stdin: it.stdin || "", prelude: true});
       }}}));
-      if (opts.lesson && it.at) foot.appendChild(el("a", {href: S.base + "lessons/" + lesson.slug + ".html#" + it.at, text: "Reread this part"}));
+      if (opts.lesson && it.at) foot.appendChild(el("a", {href: S.link(lesson) + "#" + it.at, text: "Reread this part"}));
       card.appendChild(foot);
       if (opts.onAnswer) opts.onAnswer(ok);
       active = api;
@@ -86,7 +86,7 @@
       });
       card.appendChild(form);
     }
-    if (opts.lesson) card.appendChild(el("p", {"class": "from"}, "From ", el("a", {href: S.base + "lessons/" + lesson.slug + ".html", text: lesson.title})));
+    if (opts.lesson) card.appendChild(el("p", {"class": "from"}, "From ", el("a", {href: S.link(lesson), text: lesson.title})));
 
     var api = {
       node: card,
@@ -196,7 +196,7 @@
     return el("ul", {"class": "missed"}, keys.map(function (k) {
       var it = S.item(k), l = S.byN[k.slice(0, 2)];
       return el("li", {}, el("div", {html: it.ask}),
-        el("a", {href: S.base + "lessons/" + l.slug + ".html" + (it.at ? "#" + it.at : ""), text: "Reread: " + (it.sec ? it.sec.replace(/`/g, "") : l.title)}));
+        el("a", {href: S.link(l) + (it.at ? "#" + it.at : ""), text: "Reread: " + (it.sec ? it.sec.replace(/`/g, "") : l.title)}));
     }));
   };
 })();

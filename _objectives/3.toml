@@ -1,0 +1,562 @@
+slug = "3-computer-systems"
+title = "Computer systems"
+goal = "Understand the features of computer systems that make them useful for solving problems, including computation, memory, storage, data access and networking"
+lessons = [2, 37, 39, 42, 17, 35]
+order = ["computation", "memory", "storage", "data-access", "networking", "pack-bytes", "parse-request", "cache-misses", "packets"]
+notes = '''
+The lessons teach memory in depth but say little about the rest, so here is the short version.
+
+**Computation.** A processor does billions of very simple steps per second. Numbers have a fixed size: `n` bits can hold `2^n` different values, so an `int` with 32 bits stops near 2.1 billion. Most fractions cannot be stored exactly.
+
+**Memory** is a long row of numbered bytes. It is fast, limited in size, and empty again when the program ends or the power goes off. An `int` usually takes 4 bytes and a `double` 8. Array elements sit side by side, so element `i` is at `start + i * size`. The stack is small (about 8 MB) and cleans up after itself. The free store is large, but you must give back what you take.
+
+**Storage** (SSDs and disks) keeps data when the power is off. It holds far more than memory and is far slower. Programs therefore collect output in a **buffer** and write it in large pieces.
+
+**Data access.** Where the data is matters as much as how much there is. Memory is moved in blocks called **cache lines**, often 64 bytes, so after you touch one element its neighbors are almost free. Rough times:
+
+| Fetching data from | Takes about |
+| --- | --- |
+| Processor cache | 1 to 10 nanoseconds |
+| Memory | 100 nanoseconds |
+| SSD | 100 microseconds, 1,000 times slower |
+| Spinning disk | 10 milliseconds |
+| A server across the country | 50 to 100 milliseconds |
+
+**Networking.** A **client** sends a request and a **server** answers it. Data is cut into **packets**, which can be lost, repeated, or arrive out of order, so each one carries a number and a checksum. Two different things make a network slow. **Latency** is how long one message takes to arrive. **Bandwidth** is how many bits per second fit through. Bandwidth is measured in **bits**, and there are 8 bits in a byte.
+'''
+
+[[set]]
+id = "computation"
+title = "What a processor can and cannot do"
+level = "easy"
+skill = "Computation: number ranges, precision and speed"
+intro = '''Work these out before you answer. A calculator is fine.'''
+items = ["bits-values", "tenths", "loop-time"]
+
+[[type]]
+id = "bits-values"
+ask = '''A sensor stores each reading in 10 bits. How many different readings are possible?'''
+answers = ["1024", "1,024", "2^10"]
+why = '''Every extra bit doubles the count, so 10 bits give 2 to the power of 10, which is 1024. The stored values run from 0 to 1023.'''
+
+[[mcq]]
+id = "tenths"
+ask = '''What does this print?'''
+code = '''
+double sum = 0;
+for (int i = 0; i < 10; ++i) {
+  sum += 0.1;
+}
+std::cout << (sum == 1.0) << " " << (std::abs(sum - 1.0) < 1e-9);
+'''
+verify = "output"
+right = ['''`0 1`''', '''0.1 has no exact binary form, so ten rounded copies add up to a value just off 1. Comparing with a small tolerance is the way to test it.''']
+wrong = [
+  ['''`1 1`''', '''That would need 0.1 to be stored exactly. In binary its digits repeat forever, so it is rounded.'''],
+  ['''`1 0`''', '''If the sum equalled 1 exactly, the difference would be 0, which is below the tolerance. These two results cannot occur together.'''],
+  ['''`0 0`''', '''The error is real but tiny, around 1e-16. It is far smaller than the 1e-9 that is allowed here.'''],
+]
+
+[[mcq]]
+id = "loop-time"
+ask = '''A processor does about 1 billion simple steps per second. A program compares each of 100,000 names with every other one, which is about 10 billion comparisons. Roughly how long does it take?'''
+right = ['''10 seconds''', '''10 billion steps at 1 billion per second is 10 seconds. Estimates like this tell you before you write the code whether a simple method is good enough.''']
+wrong = [
+  ['''0.1 milliseconds''', '''That is the time for 100,000 steps, one per name. Comparing every pair multiplies the names by themselves.'''],
+  ['''0.1 seconds''', '''That would be 100 million steps. 100,000 times 100,000 is 100 times more than that.'''],
+  ['''3 hours''', '''That would be about 10 trillion steps, a thousand times too many. Count the zeros again: 10 billion has ten.'''],
+]
+
+[[set]]
+id = "memory"
+title = "Picture the memory"
+level = "easy"
+skill = "Memory: sizes, addresses, and stack or free store"
+intro = '''Assume 4-byte `int`s and 8-byte `double`s, as on your computer.'''
+items = ["address-of", "vector-bytes", "stack-or-heap"]
+
+[[type]]
+id = "address-of"
+ask = '''`int a[6]` starts at address 2000. What is the address of `a[4]`?'''
+answers = ["2016"]
+why = '''Element 4 is four `int`s past the start: 2000 + 4 * 4 = 2016. This little sum is all that `a[4]` does, which is why it takes the same time for any index.'''
+
+[[type]]
+id = "vector-bytes"
+ask = '''A vector holds 2 million `double`s. How many megabytes do its elements take? Use 1 MB = 1 million bytes.'''
+answers = ["16", "16 MB", "16MB"]
+why = '''2 million times 8 bytes is 16 million bytes. That fits easily in the free store, where a vector keeps its elements, but it would overflow a stack of about 8 MB.'''
+
+[[mcq]]
+id = "stack-or-heap"
+ask = '''Which of these must live on the free store and not on the stack?'''
+right = ['''A list whose length the user decides, and which outlives its function''', '''Stack objects disappear when their function returns, and their size is fixed when the code is compiled. The free store has neither limit.''']
+wrong = [
+  ['''A loop counter that is changed ten million times while the function runs''', '''How often a variable changes does not matter. One `int` that lives as long as its loop is ideal for the stack.'''],
+  ['''A small struct that is passed by reference to three other functions''', '''Those calls all finish before the owner returns, so references to a stack object stay valid the whole time.'''],
+  ['''A pointer that will hold the address of an array made with `new`''', '''The array is on the free store, but the pointer itself is an ordinary 8-byte variable and can be on the stack.'''],
+]
+
+[[set]]
+id = "storage"
+title = "Keep it when the power goes off"
+level = "easy"
+skill = "Storage: persistence, file size and buffering"
+intro = '''Three questions about files and disks.'''
+items = ["survives", "text-size", "flush-cost"]
+
+[[mcq]]
+id = "survives"
+ask = '''A program adds a score to a `std::vector` and also writes it with `file << score << "\n";`. The power fails a moment later, before the file is closed. What is certain to survive?'''
+right = ['''Neither copy of the score''', '''The vector is in memory, which is lost. The text may still be in the stream's buffer, which is memory as well. It is only on the disk once it has been flushed and the system has written it.''']
+wrong = [
+  ['''The file's copy only''', '''`<<` puts text into a buffer in memory. Until the buffer is written out, the file may not contain it.'''],
+  ['''The vector's copy only''', '''A vector's elements are in memory, and memory is empty after a power failure.'''],
+  ['''Both copies of the score''', '''Neither one is guaranteed to have left memory yet. Closing or flushing the file is what starts the trip to the disk.'''],
+]
+
+[[type]]
+id = "text-size"
+ask = '''You save 1 million `int`s, and each has 9 digits. As text, each number is followed by a newline. In binary, each takes `sizeof(int)`, which is 4 bytes. How many megabytes does the binary file save?'''
+answers = ["6", "6 MB", "6MB"]
+why = '''Text needs 9 + 1 = 10 bytes per number, so 10 MB. Binary needs 4 MB. Text is bigger, but people can read it and any program can open it.'''
+
+[[mcq]]
+id = "flush-cost"
+ask = '''Writing a million lines takes 0.2 seconds with `"\n"` and many times longer with `std::endl`. Why?'''
+right = ['''`std::endl` also flushes the buffer on every line''', '''Each flush hands a tiny piece of data to the operating system. With `"\n"`, thousands of lines share one trip.''']
+wrong = [
+  ['''`std::endl` writes a longer line ending to the file''', '''Both write one newline character, so the files are identical.'''],
+  ['''`"\n"` lines are left in memory and never written out''', '''They are written whenever the buffer fills, and when the file closes. Nothing is lost.'''],
+  ['''`std::endl` is a function, and function calls are slow''', '''A call costs a few nanoseconds. A million of them take a few thousandths of a second.'''],
+]
+
+[[set]]
+id = "data-access"
+title = "Why the same work takes longer"
+level = "medium"
+skill = "Data access: locality, layout and search"
+intro = '''Counting steps is not enough. Where the data is decides how long each step takes.'''
+items = ["rows-columns", "vector-list", "halving", "small-reads"]
+
+[[mcq]]
+id = "rows-columns"
+ask = '''`grid` is one block of 5,000 rows by 5,000 `int`s, stored row by row. Swapping the two `for` lines gives the same sum but runs several times slower. Why?'''
+code = '''
+long long sum = 0;
+for (int r = 0; r < 5000; ++r) {
+  for (int c = 0; c < 5000; ++c) {
+    sum += grid[r * 5000 + c];
+  }
+}
+'''
+verify = "none"
+right = ['''Going down a column lands on a new cache line each time''', '''Neighbors in a row share a cache line, so one trip to memory serves about 16 `int`s. The next value down a column is 20,000 bytes away, so nearly every step makes its own trip.''']
+wrong = [
+  ['''Going down a column does more multiplications in total''', '''Both orders compute `r * 5000 + c` 25 million times. The arithmetic is identical.'''],
+  ['''Going down a column reads past the end of each row''', '''Both orders visit exactly the same 25 million positions, all of them inside the block.'''],
+  ['''Going down a column has to copy the grid beforehand''', '''Nothing is copied. The loops read the same block in a different order.'''],
+]
+
+[[mcq]]
+id = "vector-list"
+ask = '''Adding up 10 million values takes the same number of steps in a vector and in a linked list. Why is the list usually much slower?'''
+right = ['''Its nodes are scattered, so the processor keeps waiting for memory''', '''The next value in a vector has usually arrived already, with its neighbors. A list's next node can be anywhere, and its address is not even known until the current node has been read.''']
+wrong = [
+  ['''Its nodes are on the free store, and a vector's elements are not''', '''A vector keeps its elements on the free store too. The difference is that they are side by side.'''],
+  ['''It has to start again from the head to reach each of the values''', '''A loop that follows `next` moves one node at a time. Only looking up position `i` starts from the head.'''],
+  ['''It checks every pointer for null, which a vector does with `size`''', '''One comparison per step costs about the same in both. Waiting about 100 nanoseconds for memory is what hurts.'''],
+]
+
+[[type]]
+id = "halving"
+ask = '''A sorted file has about 1 million records. Each look at a record halves what is left to search. At most how many looks does it take to find one?'''
+answers = ["20", "19", "21"]
+why = '''2 to the power of 20 is just over 1 million, so about 20. Reading from the start would take half a million looks on average. Sorted data turns slow storage into something you can search quickly.'''
+
+[[mcq]]
+id = "small-reads"
+ask = '''A spinning disk needs 10 milliseconds to move to a new place and then reads 100 MB per second. Which takes longest?'''
+right = ['''1,000 reads of 1 KB, scattered over the disk''', '''Each read needs its own move: 1,000 times 10 ms is 10 seconds for 1 MB of data. Moving dominates when the reads are small.''']
+wrong = [
+  ['''One read of 100 MB, all in one place''', '''One move plus one second to read it takes about 1.01 seconds, for a hundred times more data.'''],
+  ['''10 reads of 10 MB, scattered over the disk''', '''Ten moves cost 0.1 seconds and the data takes 1 second, so about 1.1 seconds in all.'''],
+  ['''100 reads of 1 MB, scattered over the disk''', '''100 moves cost 1 second and the data takes another, so about 2 seconds.'''],
+]
+
+[[set]]
+id = "networking"
+title = "Send it to another computer"
+level = "medium"
+skill = "Networking: requests, packets, latency and bandwidth"
+intro = '''Keep latency and bandwidth apart, and remember that bandwidth counts bits.'''
+items = ["who-starts", "download-time", "round-trips", "out-of-order"]
+
+[[mcq]]
+id = "who-starts"
+ask = '''You open a web page and it shows your grades. Which of these describes what happened?'''
+right = ['''The browser sent a request, and the server answered it''', '''The client always starts. The server waits for requests, looks things up in its storage, and sends a response to the client that asked.''']
+wrong = [
+  ['''The server noticed you and sent the page to the browser''', '''A server does not know that you exist until a request arrives. It waits, and then answers.'''],
+  ['''The browser read the page from the server's disk itself''', '''A client never reaches into the server's storage. It asks, and the server's program decides what to send.'''],
+  ['''The browser and the server each hold the page all along''', '''Your computer gets the page only when it asks. It may then keep a copy for next time.'''],
+]
+
+[[type]]
+id = "download-time"
+ask = '''A file is 300 megabytes. The connection carries 100 megabits per second. How many seconds does the download take, ignoring latency?'''
+answers = ["24", "24 s", "24 seconds"]
+why = '''A byte is 8 bits, so the file is 2,400 megabits, and 2,400 / 100 = 24. Forgetting the 8 gives 3 seconds, which is the most common mistake here.'''
+
+[[mcq]]
+id = "round-trips"
+ask = '''An app asks a server for 50 small records, one after another. Each request and its answer take 80 milliseconds. What makes it much faster?'''
+right = ['''One request that asks for all 50 records''', '''Nearly all of the 4 seconds is spent waiting for messages to travel: 50 round trips of 80 ms. One request pays that price once.''']
+wrong = [
+  ['''A connection with ten times the bandwidth''', '''The records are small, so sending their bits already takes almost no time. More bandwidth does not shorten the distance.'''],
+  ['''A processor that is ten times faster''', '''The app is not calculating, it is waiting. A faster processor would wait just as long.'''],
+  ['''Compressing each of the 50 answers''', '''Smaller answers save bandwidth, which is not the problem. There would still be 50 round trips.'''],
+]
+
+[[mcq]]
+id = "out-of-order"
+ask = '''A message is cut into packets, and they arrive as 1, 3, 4, 3. What lets the receiver put the message together correctly?'''
+right = ['''A number in each packet, giving its place''', '''With numbers, the receiver can sort the packets, drop the second 3, and see that 2 is missing and must be sent again.''']
+wrong = [
+  ['''The times at which the packets arrived''', '''Packets can take different routes, so the order of arrival is exactly what cannot be trusted.'''],
+  ['''The length of the data in each packet''', '''Lengths could tell it how much has arrived, but not which part each packet is.'''],
+  ['''A faster connection between the two''', '''Even fast connections lose and reorder packets. Speed does not tell you what goes where.'''],
+]
+
+[[code]]
+id = "pack-bytes"
+title = "Turn a number into bytes"
+level = "medium"
+skill = "Represent data the way files and networks carry it"
+kind = "function"
+prompt = '''
+Files and networks carry bytes, not `int`s. Both sides must agree on the order of the bytes, and networks send the most significant byte first.
+
+- `Pack` splits a 32-bit number into 4 bytes, most significant first. For 258 that is `0 0 1 2`, because 258 = 1 * 256 + 2.
+- `Unpack` turns 4 such bytes back into the number.
+'''
+given = '''
+using Byte = unsigned char;
+
+void Show(const std::vector<Byte>& bytes) {
+  for (Byte b : bytes) {
+    std::cout << static_cast<int>(b) << " ";
+  }
+}
+'''
+starter = '''
+std::vector<Byte> Pack(std::uint32_t number) {
+  return {static_cast<Byte>(number)};
+}
+
+std::uint32_t Unpack(const std::vector<Byte>& bytes) {
+  return bytes.at(0);
+}
+'''
+solution = '''
+std::vector<Byte> Pack(std::uint32_t number) {
+  std::vector<Byte> bytes(4);
+  for (int i = 3; i >= 0; --i) {
+    bytes[i] = static_cast<Byte>(number % 256);
+    number /= 256;
+  }
+  return bytes;
+}
+
+std::uint32_t Unpack(const std::vector<Byte>& bytes) {
+  std::uint32_t number = 0;
+  for (Byte b : bytes) {
+    number = number * 256 + b;
+  }
+  return number;
+}
+'''
+hint = '''It works like taking a number apart into decimal digits, with 256 in place of 10. `% 256` gives the last byte, and dividing by 256 drops it.'''
+takeaway = '''A number is only a row of bytes once two programs agree on its size and its byte order.'''
+[[code.tests]]
+run = '''Show(Pack(258));'''
+expect = "0 0 1 2"
+[[code.tests]]
+run = '''Show(Pack(4294967295u));
+Show(Pack(0));'''
+expect = "255 255 255 255 0 0 0 0"
+[[code.tests]]
+run = '''std::cout << Unpack({0, 0, 1, 2}) << " " << Unpack({1, 0, 0, 0});'''
+expect = "258 16777216"
+[[code.tests]]
+run = '''std::cout << Unpack(Pack(3141592653u));'''
+expect = "3141592653"
+
+[[code]]
+id = "parse-request"
+title = "Answer a browser"
+level = "medium"
+skill = "Take a network request apart"
+kind = "function"
+prompt = '''
+The first line a browser sends looks like `GET /lessons?week=4&view=all HTTP/1.1`: a method, a target and a version, separated by single spaces. Write `ParseRequest`:
+
+- `method` is the first part.
+- `path` is the target up to the `?`, or all of it if there is none.
+- `query` maps each name after the `?` to its value. Pairs are separated by `&`. A name with no `=` gets an empty value.
+- Throw `std::invalid_argument` unless there are exactly three parts and the target starts with `/`.
+'''
+given = '''
+struct Request {
+  std::string method;
+  std::string path;
+  std::map<std::string, std::string> query;
+};
+
+void Show(const std::string& line);
+'''
+starter = '''
+Request ParseRequest(const std::string& line) {
+  Request request;
+  request.method = line;
+  return request;
+}
+
+// Used by the tests.
+void Show(const std::string& line) {
+  try {
+    Request r = ParseRequest(line);
+    std::cout << r.method << " " << r.path;
+    for (const auto& [name, value] : r.query) {
+      std::cout << " [" << name << "=" << value << "]";
+    }
+  } catch (const std::invalid_argument&) {
+    std::cout << "bad request";
+  }
+  std::cout << "\n";
+}
+'''
+solution = '''
+Request ParseRequest(const std::string& line) {
+  std::istringstream in(line);
+  Request request;
+  std::string target;
+  std::string version;
+  std::string extra;
+  if (!(in >> request.method >> target >> version) || in >> extra || target[0] != '/') {
+    throw std::invalid_argument("malformed request line");
+  }
+  std::size_t mark = target.find('?');
+  request.path = target.substr(0, mark);
+  if (mark == std::string::npos) {
+    return request;
+  }
+  std::istringstream pairs(target.substr(mark + 1));
+  std::string pair;
+  while (std::getline(pairs, pair, '&')) {
+    std::size_t equals = pair.find('=');
+    std::string value = equals == std::string::npos ? "" : pair.substr(equals + 1);
+    request.query[pair.substr(0, equals)] = value;
+  }
+  return request;
+}
+
+// Used by the tests.
+void Show(const std::string& line) {
+  try {
+    Request r = ParseRequest(line);
+    std::cout << r.method << " " << r.path;
+    for (const auto& [name, value] : r.query) {
+      std::cout << " [" << name << "=" << value << "]";
+    }
+  } catch (const std::invalid_argument&) {
+    std::cout << "bad request";
+  }
+  std::cout << "\n";
+}
+'''
+hint = '''Read the three parts with an `std::istringstream`, then try to read a fourth, which must fail. `find('?')` splits the target, and `std::getline` with `'&'` walks over the pairs.'''
+takeaway = '''A network protocol is an agreement about text or bytes. Check that a message keeps to it before you trust anything inside.'''
+[[code.tests]]
+run = '''Show("GET /lessons?week=4&view=all HTTP/1.1");'''
+expect = "GET /lessons [view=all] [week=4]"
+[[code.tests]]
+run = '''Show("GET / HTTP/1.1");
+Show("POST /grades HTTP/1.1");'''
+expect = '''GET /
+POST /grades'''
+[[code.tests]]
+run = '''Show("GET /search?q=&debug HTTP/1.1");'''
+expect = "GET /search [debug=] [q=]"
+[[code.tests]]
+run = '''Show("GET /lessons");
+Show("");
+Show("GET lessons HTTP/1.1");
+Show("GET /a b HTTP/1.1");'''
+expect = '''bad request
+bad request
+bad request
+bad request'''
+
+[[code]]
+id = "cache-misses"
+title = "Count the trips to memory"
+level = "hard"
+skill = "Model a cache and measure what access order costs"
+kind = "function"
+prompt = '''
+A cache holds the last few lines of memory that were used. Address `a` is in line `a / line_size`. Write `CountMisses`, which goes through `addresses` in order:
+
+- If the address's line is in the cache, it is a hit. That line becomes the most recently used.
+- If not, it is a miss: count it and load the line. When the cache already holds `capacity` lines, the **least recently used** one is thrown out first.
+
+The last test uses your function to compare walking a grid by rows and by columns.
+'''
+given = '''
+// The addresses touched by visiting every int of a rows x cols grid stored row by row.
+std::vector<int> Visit(int rows, int cols, bool by_row) {
+  std::vector<int> addresses;
+  for (int i = 0; i < rows * cols; ++i) {
+    int r = by_row ? i / cols : i % rows;
+    int c = by_row ? i % cols : i / rows;
+    addresses.push_back((r * cols + c) * 4);
+  }
+  return addresses;
+}
+'''
+starter = '''
+int CountMisses(const std::vector<int>& addresses, int line_size, int capacity) {
+  return static_cast<int>(addresses.size()) + line_size * capacity * 0;
+}
+'''
+solution = '''
+int CountMisses(const std::vector<int>& addresses, int line_size, int capacity) {
+  std::list<int> lines;  // most recently used first
+  int misses = 0;
+  for (int address : addresses) {
+    int line = address / line_size;
+    auto found = std::find(lines.begin(), lines.end(), line);
+    if (found != lines.end()) {
+      lines.erase(found);
+    } else {
+      ++misses;
+      if (static_cast<int>(lines.size()) == capacity) {
+        lines.pop_back();
+      }
+    }
+    lines.push_front(line);
+  }
+  return misses;
+}
+'''
+hint = '''Keep the lines in a list or vector, ordered by last use. On a hit, take the line out and put it back at the front. The one at the back is the next to go.'''
+takeaway = '''The two walks do the same work, but one makes 16 times as many trips to memory. The order of access is part of an algorithm's cost.'''
+[[code.tests]]
+run = '''std::cout << CountMisses({0, 4, 60, 64, 8}, 64, 2);'''
+expect = "2"
+[[code.tests]]
+run = '''// lines used: 0 1 0 2 1 (room for two)
+std::cout << CountMisses({0, 64, 0, 128, 64}, 64, 2);'''
+expect = "4"
+[[code.tests]]
+run = '''std::cout << CountMisses({}, 64, 4) << " " << CountMisses({5, 5, 5}, 1, 1);'''
+expect = "0 1"
+[[code.tests]]
+run = '''std::cout << "by row " << CountMisses(Visit(32, 32, true), 64, 8) << ", ";
+std::cout << "by column " << CountMisses(Visit(32, 32, false), 64, 8);'''
+expect = "by row 64, by column 1024"
+
+[[code]]
+id = "packets"
+title = "Put the message back together"
+level = "hard"
+skill = "Rebuild data that a network delivered badly"
+kind = "function"
+prompt = '''
+A message was cut into `total` packets, numbered from 0. They arrive in any order. Some are repeated, some are damaged, and some never come. Write `Receive`:
+
+- Ignore a packet if `Checksum(data)` differs from its `sum`, or if its number is not from 0 to `total - 1`.
+- If a good packet arrives twice, use it once.
+- If every number arrived, return the data joined in order, with `missing` empty.
+- If not, return an empty string and put the missing numbers in `missing`, smallest first.
+'''
+given = '''
+struct Packet {
+  int number;
+  std::string data;
+  int sum;
+};
+
+int Checksum(const std::string& data) {
+  int sum = 0;
+  for (unsigned char c : data) {
+    sum = (sum * 31 + c) % 65521;
+  }
+  return sum;
+}
+
+Packet Good(int number, const std::string& data) { return {number, data, Checksum(data)}; }
+Packet Damaged(int number, const std::string& data) { return {number, data + "?", Checksum(data)}; }
+
+void Show(const std::string& message, const std::vector<int>& missing) {
+  std::cout << "[" << message << "]";
+  for (int n : missing) {
+    std::cout << " " << n;
+  }
+}
+'''
+starter = '''
+std::string Receive(const std::vector<Packet>& packets, int total, std::vector<int>& missing) {
+  std::string message;
+  missing.clear();
+  for (const Packet& p : packets) {
+    if (p.number < total) {
+      message += p.data;
+    }
+  }
+  return message;
+}
+'''
+solution = '''
+std::string Receive(const std::vector<Packet>& packets, int total, std::vector<int>& missing) {
+  std::map<int, std::string> parts;
+  for (const Packet& p : packets) {
+    if (p.number >= 0 && p.number < total && Checksum(p.data) == p.sum) {
+      parts[p.number] = p.data;
+    }
+  }
+  missing.clear();
+  std::string message;
+  for (int i = 0; i < total; ++i) {
+    auto part = parts.find(i);
+    if (part == parts.end()) {
+      missing.push_back(i);
+    } else {
+      message += part->second;
+    }
+  }
+  return missing.empty() ? message : "";
+}
+'''
+hint = '''A `std::map` from number to data sorts the packets and removes repeats for you. After filling it, go through 0 to `total - 1` and see which numbers are there.'''
+takeaway = '''Networks promise very little. Numbers and checksums are what let a program build a reliable message out of unreliable packets.'''
+[[code.tests]]
+run = '''std::vector<int> missing;
+std::string text = Receive({Good(2, "lo!"), Good(0, "H"), Good(1, "el")}, 3, missing);
+Show(text, missing);'''
+expect = "[Hello!]"
+[[code.tests]]
+run = '''std::vector<int> missing;
+std::string text = Receive({Good(1, "b"), Good(0, "a"), Good(1, "b"), Damaged(1, "x")}, 2, missing);
+Show(text, missing);'''
+expect = "[ab]"
+[[code.tests]]
+run = '''std::vector<int> missing = {9};
+std::string text = Receive({Good(3, "d"), Damaged(0, "a"), Good(1, "b")}, 5, missing);
+Show(text, missing);'''
+expect = "[] 0 2 4"
+[[code.tests]]
+run = '''std::vector<int> missing;
+std::string text = Receive({Good(0, "ok"), Good(-1, "no"), Good(1, "no")}, 1, missing);
+Show(text, missing);'''
+expect = "[ok]"

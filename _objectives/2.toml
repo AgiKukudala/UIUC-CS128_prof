@@ -1,0 +1,690 @@
+slug = "2-gdb-and-valgrind"
+title = "GDB and Valgrind"
+goal = "Use basic editing and debugging tools such as the GNU Debugger (GDB) and Valgrind"
+lessons = [18, 28, 41, 53, 54]
+order = ["drive-gdb", "read-valgrind", "fix-crash", "gdb-harder", "fix-remove", "fix-leak", "fix-uninitialized", "live-debug", "fix-bag"]
+notes = '''
+**GDB** pauses a running program so that you can look inside. Compile with `-g`, then start it with `gdb ./app`. It does what the buttons of the VS Code debugger do, with typed commands:
+
+| Command | Short | What it does |
+| --- | --- | --- |
+| `break Total`, `break 11` | `b` | Pause when that function or line is reached |
+| `break 11 if i == 2` | | Pause there only when the condition is true |
+| `run` | `r` | Start the program |
+| `next` | `n` | Run this line, stepping **over** any function it calls |
+| `step` | `s` | Run this line, going **into** the function it calls |
+| `finish` | `fin` | Run until the current function returns, and show what it returned |
+| `continue` | `c` | Run until the next breakpoint |
+| `print total` | `p` | Show a variable or expression |
+| `info locals` | | Show every local variable |
+| `backtrace` | `bt` | Show the chain of calls that led here, innermost first |
+| `up`, `down` | | Move to the caller, or back |
+| `watch total` | | Pause whenever that variable changes |
+
+The line GDB shows is the one about to run, not one that has finished.
+
+**Valgrind** runs your finished program and reports every bad use of memory: `valgrind --leak-check=full ./app`. Read a report from the top. The headline says what happened, the first `at` or `by` line in **your** file says where, and the `Address` line says how far from which block.
+
+**Where to run them.** Neither tool runs on a Mac with an Apple chip. You need Linux: a lab machine, WSL on Windows, or a container. With Docker running (Colima users: `colima start`), this opens a Linux terminal in the current folder, and the second line installs the tools:
+
+```console
+$ docker run -it --rm --cap-add=SYS_PTRACE -v "$PWD":/work -w /work ubuntu:24.04
+# apt update && apt install -y g++ gdb valgrind
+```
+
+On the Mac itself, `lldb ./app` is the debugger. Most of the commands above work the same way there. The sessions and reports below come from GDB 15 and Valgrind 3.22, with a few lines cut.
+'''
+
+[[set]]
+id = "drive-gdb"
+title = "Drive a debugger"
+level = "easy"
+skill = "Pause, step, and look around in GDB"
+intro = '''Type the command that belongs in each blank. The program adds up scores, and `Total` calls `Bonus` for each one.'''
+items = ["gdb-break", "gdb-step", "gdb-backtrace", "gdb-finish"]
+
+[[type]]
+id = "gdb-break"
+ask = '''You want the program to pause as soon as the function `Total` is called.'''
+lang = "console"
+code = '''
+(gdb) ____
+Breakpoint 1 at 0x9e4: file scores.cc, line 9.
+(gdb) run
+
+Breakpoint 1, Total (scores=0xfffffffffba8, n=3) at scores.cc:9
+9	  int total = 0;
+'''
+answers = ["break Total", "b Total", "br Total", "break scores.cc:9", "b scores.cc:9", "break 9", "b 9"]
+why = '''`break` takes a function name or a line number. Set it before `run`, or the program may finish before you can look at anything.'''
+
+[[type]]
+id = "gdb-step"
+ask = '''GDB is about to run line 11, which calls `Bonus`. Which command goes inside `Bonus`?'''
+lang = "console"
+code = '''
+11	    total += scores[i] + Bonus(scores[i]);
+(gdb) ____
+Bonus (score=70) at scores.cc:4
+4	  int extra = score / 10;
+'''
+answers = ["step", "s"]
+why = '''`step` enters the function that the line calls. `next` would run all of `Bonus` in one go and stop at line 10.'''
+
+[[type]]
+id = "gdb-backtrace"
+ask = '''You are inside `Bonus` and want to know who called it.'''
+lang = "console"
+code = '''
+(gdb) ____
+#0  Bonus (score=70) at scores.cc:4
+#1  0x0000aaaaaaaa0a1c in Total (scores=0xfffffffffba8, n=3) at scores.cc:11
+#2  0x0000aaaaaaaa0aa0 in main () at scores.cc:18
+'''
+answers = ["backtrace", "bt", "where", "info stack"]
+why = '''`backtrace` lists the frames on the stack. Frame 0 is where you are, and each line below it is the caller of the one above.'''
+
+[[type]]
+id = "gdb-finish"
+ask = '''You have seen enough of `Bonus`. Which command runs the rest of it and shows what it returned?'''
+lang = "console"
+code = '''
+(gdb) ____
+0x0000aaaaaaaa0a1c in Total (scores=0xfffffffffba8, n=3) at scores.cc:11
+11	    total += scores[i] + Bonus(scores[i]);
+Value returned is $2 = 7
+'''
+answers = ["finish", "fin"]
+why = '''`finish` runs until the current function returns and prints the value. It is the way out after a `step` you did not mean to take.'''
+
+[[set]]
+id = "read-valgrind"
+title = "Read a Valgrind report"
+level = "easy"
+skill = "Get the line, the block and the mistake out of a report"
+intro = '''`RemoveAt` deletes one value from a block made by `new int[4]` in `main`. Its output looks right, but Valgrind reports an error.'''
+items = ["valgrind-command", "valgrind-line", "valgrind-index"]
+
+[[type]]
+id = "valgrind-command"
+ask = '''The program is `./remove`. Type the command that checks it with Valgrind and gives full details of every leak.'''
+answers = ["valgrind --leak-check=full ./remove", "valgrind --leak-check=yes ./remove", "valgrind --leak-check=full --track-origins=yes ./remove"]
+why = '''The option goes before the program's name; anything after `./remove` would be passed to your program instead. Without the option you get only a summary of the leaks.'''
+
+[[mcq]]
+id = "valgrind-line"
+ask = '''Where is the bad read?'''
+lang = "text"
+code = '''
+Invalid read of size 4
+   at 0x108A58: RemoveAt(int*, int&, int) (remove.cc:5)
+   by 0x108B1B: main (remove.cc:13)
+ Address 0x4e03090 is 0 bytes after a block of size 16 alloc'd
+   at 0x4886FFC: operator new[](unsigned long)
+   by 0x108ACF: main (remove.cc:12)
+'''
+right = ['''Line 5, in `RemoveAt`''', '''The first stack is the bad action, innermost frame first. Line 5 read the memory, and `main` called that function on line 13.''']
+wrong = [
+  ['''Line 12, in `main`''', '''Line 12 is in the second stack, which says where the block was allocated. That line is fine.'''],
+  ['''Line 13, in `main`''', '''Line 13 only made the call. The frame above it, marked `at`, is where the read happened.'''],
+  ['''Inside `operator new[]`''', '''That frame belongs to the allocation, and it is library code. Look for the first line in your own file under the headline.'''],
+]
+
+[[type]]
+id = "valgrind-index"
+ask = '''The block holds 4 `int`s, `values[0]` to `values[3]`. Which index did the program read?'''
+lang = "text"
+code = '''
+Invalid read of size 4
+   at 0x108A58: RemoveAt(int*, int&, int) (remove.cc:5)
+ Address 0x4e03090 is 0 bytes after a block of size 16 alloc'd
+'''
+answers = ["4", "values[4]", "[4]"]
+why = '''Zero bytes after a block of 16 bytes means byte 16, and 16 / 4 = 4. "0 bytes after" is the sign of a loop that goes one step too far.'''
+
+[[code]]
+id = "fix-crash"
+title = "Fix a crash from its backtrace"
+level = "easy"
+skill = "Go from a backtrace to the missing check"
+kind = "function"
+prompt = '''
+A program stopped with this:
+
+```text
+Program received signal SIGSEGV, Segmentation fault.
+0x0000aaaaaaaa09b4 in LastValue (head=0x0) at last.cc:9
+9	  while (head->next != nullptr) {
+(gdb) backtrace
+#0  LastValue (head=0x0) at last.cc:9
+#1  PrintLast (name="empty", list=0x0) at last.cc:16
+#2  main () at last.cc:24
+```
+
+An empty list is allowed, so the caller did nothing wrong. Make `LastValue` return `-1` for an empty list.
+'''
+given = '''
+struct Node {
+  int value;
+  Node* next;
+};
+'''
+starter = '''
+int LastValue(const Node* head) {
+  while (head->next != nullptr) {
+    head = head->next;
+  }
+  return head->value;
+}
+'''
+solution = '''
+int LastValue(const Node* head) {
+  if (head == nullptr) {
+    return -1;
+  }
+  while (head->next != nullptr) {
+    head = head->next;
+  }
+  return head->value;
+}
+'''
+hint = '''`head=0x0` in frame 0 means the pointer is null. The loop's condition uses `head->next` before anything has checked `head`.'''
+takeaway = '''In a backtrace, look at the arguments as well as the line. `0x0` tells you which pointer was null.'''
+[[code.tests]]
+run = '''std::cout << LastValue(nullptr);'''
+expect = "-1"
+[[code.tests]]
+run = '''Node b{20, nullptr};
+Node a{10, &b};
+std::cout << LastValue(&a) << " " << LastValue(&b);'''
+expect = "20 20"
+
+[[set]]
+id = "gdb-harder"
+title = "Stop at the right moment"
+level = "medium"
+skill = "Use conditions, watchpoints and stack frames"
+intro = '''Stepping through a loop a thousand times is not debugging. These commands take you to the moment that matters.'''
+items = ["gdb-condition", "gdb-watch", "gdb-up", "gdb-cause"]
+
+[[type]]
+id = "gdb-condition"
+ask = '''Line 11 runs once for each `i`. Pause there only when `i` is 2.'''
+lang = "console"
+code = '''
+(gdb) ____
+Breakpoint 2 at 0xaaaaaaaa09f0: file scores.cc, line 11.
+(gdb) continue
+
+Breakpoint 2, Total (scores=0xfffffffffba8, n=3) at scores.cc:11
+11	    total += scores[i] + Bonus(scores[i]);
+(gdb) print total
+$3 = 170
+'''
+answers = ["break 11 if i == 2", "b 11 if i == 2", "br 11 if i == 2", "break scores.cc:11 if i == 2", "b scores.cc:11 if i == 2", "break 11 if (i == 2)", "b 11 if (i == 2)"]
+why = '''A condition after `if` is checked every time the line is reached, and the program pauses only when it is true. Use `==`: a single `=` would change `i`.'''
+
+[[type]]
+id = "gdb-watch"
+ask = '''`total` ends up wrong and you do not know which line changes it. Which command produced this?'''
+lang = "console"
+code = '''
+(gdb) ____
+Hardware watchpoint 3: total
+(gdb) continue
+
+Hardware watchpoint 3: total
+
+Old value = 170
+New value = 271
+'''
+answers = ["watch total", "wa total"]
+why = '''`watch` pauses whenever the variable's value changes and shows the old and new values, whichever line did it.'''
+
+[[type]]
+id = "gdb-up"
+ask = '''The program crashed in `LastValue`. You want to look at the variables of the function that called it.'''
+lang = "console"
+code = '''
+#0  0x0000aaaaaaaa09b4 in LastValue (head=0x0) at last.cc:9
+(gdb) ____
+#1  0x0000aaaaaaaa0a14 in PrintLast (name=0xaaaaaaaa0b28 "empty", list=0x0) at last.cc:16
+(gdb) print name
+$2 = 0xaaaaaaaa0b28 "empty"
+'''
+answers = ["up", "up 1", "frame 1", "f 1", "frame function PrintLast"]
+why = '''`up` moves one frame toward `main`, so that `print` sees the caller's variables. Nothing runs: you are only looking from a different place.'''
+
+[[mcq]]
+id = "gdb-cause"
+ask = '''In this made-up session, the comment above `LongestName` says that it must never be given a null list. Which line should change?'''
+lang = "text"
+code = '''
+Program received signal SIGSEGV, Segmentation fault.
+#0  LongestName (list=0x0) at roster.cc:12
+#1  PrintReport (list=0x0) at roster.cc:31
+#2  main () at roster.cc:52
+(gdb) frame 2
+52	  PrintReport(FindRoster("CS 999"));
+'''
+right = ['''Line 52, which passes on a failed search''', '''The crash is on line 12, but the null pointer was born on line 52, where nobody checked whether `FindRoster` found anything. A backtrace shows the route from the cause to the crash.''']
+wrong = [
+  ['''Line 12, where the program stopped''', '''Line 12 is where a promise was broken, not who broke it. A check here would hide the failed search from everyone else.'''],
+  ['''Line 31, which calls `LongestName`''', '''`PrintReport` only passed along what it was given. The pointer was already null when it arrived.'''],
+  ['''None: it is a bug in the debugger''', '''GDB only reports what the program did. `list=0x0` in every frame is real evidence.'''],
+]
+
+[[code]]
+id = "fix-remove"
+title = "Fix an invalid read"
+level = "medium"
+skill = "Turn an out-of-bounds report into a correct loop"
+kind = "function"
+prompt = '''
+`RemoveAt` deletes `values[index]` by moving the later values one place left, then lowers `count`. Valgrind says:
+
+```text
+Invalid read of size 4
+   at 0x108A58: RemoveAt(int*, int&, int) (remove.cc:5)
+ Address 0x4e03090 is 0 bytes after a block of size 16 alloc'd
+```
+
+Line 5 is `values[i] = values[i + 1];`. Fix the function so that it never reads past the values. If `index` is not a valid position, it must change nothing.
+'''
+given = '''
+void Show(const int* values, int count) {
+  for (int i = 0; i < count; ++i) {
+    std::cout << values[i] << " ";
+  }
+  std::cout << "(" << count << ")";
+}
+'''
+starter = '''
+void RemoveAt(int* values, int& count, int index) {
+  for (int i = index; i < count; ++i) {
+    values[i] = values[i + 1];
+  }
+  --count;
+}
+'''
+solution = '''
+void RemoveAt(int* values, int& count, int index) {
+  if (index < 0 || index >= count) {
+    return;
+  }
+  for (int i = index; i < count - 1; ++i) {
+    values[i] = values[i + 1];
+  }
+  --count;
+}
+'''
+hint = '''The largest index read is `i + 1`. What is the largest `i` for which `i + 1` is still a valid position?'''
+takeaway = '''When the body uses `i + 1`, the loop has to stop one step earlier.'''
+[[code.tests]]
+run = '''int* ids = new int[4]{11, 22, 33, 44};
+int count = 4;
+RemoveAt(ids, count, 1);
+Show(ids, count);
+delete[] ids;'''
+expect = "11 33 44 (3)"
+[[code.tests]]
+run = '''int* ids = new int[1]{7};
+int count = 1;
+RemoveAt(ids, count, 0);
+Show(ids, count);
+delete[] ids;'''
+expect = "(0)"
+[[code.tests]]
+run = '''int* ids = new int[2]{5, 6};
+int count = 2;
+RemoveAt(ids, count, 2);
+RemoveAt(ids, count, -1);
+Show(ids, count);
+delete[] ids;'''
+expect = "5 6 (2)"
+
+[[code]]
+id = "fix-leak"
+title = "Plug a leak that has parts"
+level = "medium"
+skill = "Tell direct leaks from indirect ones, and free everything"
+kind = "function"
+prompt = '''
+A `TaskList` with three tasks goes out of scope, and Valgrind says:
+
+```text
+48 (16 direct, 32 indirect) bytes in 1 blocks are definitely lost
+   at 0x48859FC: operator new(unsigned long)
+   by 0x108A8F: TaskList::Add(int) (tasks.cc:9)
+
+LEAK SUMMARY:
+   definitely lost: 16 bytes in 1 blocks
+   indirectly lost: 32 bytes in 2 blocks
+```
+
+Nothing points to the first node any more: that is the direct leak. The other two can be reached only through it, so they are lost indirectly. Write the destructor so that all of them are freed.
+'''
+starter = '''
+struct Node {
+  int id;
+  Node* next;
+};
+
+class TaskList {
+ public:
+  TaskList() = default;
+  TaskList(const TaskList&) = delete;
+  TaskList& operator=(const TaskList&) = delete;
+  ~TaskList() {
+    // free every node
+  }
+  void Add(int id) { head_ = new Node{id, head_}; }
+  int First() const { return head_->id; }
+
+ private:
+  Node* head_ = nullptr;
+};
+'''
+solution = '''
+struct Node {
+  int id;
+  Node* next;
+};
+
+class TaskList {
+ public:
+  TaskList() = default;
+  TaskList(const TaskList&) = delete;
+  TaskList& operator=(const TaskList&) = delete;
+  ~TaskList() {
+    while (head_ != nullptr) {
+      Node* next = head_->next;
+      delete head_;
+      head_ = next;
+    }
+  }
+  void Add(int id) { head_ = new Node{id, head_}; }
+  int First() const { return head_->id; }
+
+ private:
+  Node* head_ = nullptr;
+};
+'''
+hint = '''Deleting only `head_` would turn the indirect leak into a direct one. Save `head_->next` before you delete the node that holds it.'''
+takeaway = '''Fix the "definitely lost" block first, by freeing everything it leads to. The "indirectly lost" ones go away with it.'''
+leaks = true
+[[code.tests]]
+run = '''{
+  TaskList tasks;
+  tasks.Add(1);
+  tasks.Add(2);
+  tasks.Add(3);
+  std::cout << tasks.First();
+}'''
+expect = "3"
+[[code.tests]]
+run = '''{ TaskList empty; }
+std::cout << "fine";'''
+expect = "fine"
+
+[[code]]
+id = "fix-uninitialized"
+title = "Find the value nobody set"
+level = "medium"
+skill = "Trace an uninitialised value back to its source"
+kind = "function"
+prompt = '''
+A `Meter` sometimes says it is over its limit when it has hardly been used. Valgrind says:
+
+```text
+Conditional jump or move depends on uninitialised value(s)
+   at 0x108950: main (meter.cc:15)
+ Uninitialised value was created by a heap allocation
+   at 0x48859FC: operator new(unsigned long)
+   by 0x108927: main (meter.cc:13)
+```
+
+Line 15 is `if (meter->Over(10))` and line 13 is `Meter* meter = new Meter;`. The decision on line 15 is only where the bad value was used. Fix the class.
+
+To make the bug show every time, the tests build each `Meter` in memory that is already full of old bytes.
+'''
+starter = '''
+class Meter {
+ public:
+  void Add(double kwh) {
+    total_ += kwh;
+    ++readings_;
+  }
+  bool Over(double limit) const { return total_ > limit; }
+  int Readings() const { return readings_; }
+
+ private:
+  double total_;
+  int readings_;
+};
+'''
+solution = '''
+class Meter {
+ public:
+  void Add(double kwh) {
+    total_ += kwh;
+    ++readings_;
+  }
+  bool Over(double limit) const { return total_ > limit; }
+  int Readings() const { return readings_; }
+
+ private:
+  double total_ = 0;
+  int readings_ = 0;
+};
+'''
+hint = '''`total_ += kwh` reads `total_` before it writes it. What was in it the first time?'''
+takeaway = '''Valgrind reports an uninitialised value where it is used, so follow it back to the place it was created. Give every built-in member an initial value.'''
+[[code.tests]]
+run = '''alignas(Meter) unsigned char memory[sizeof(Meter)];
+std::memset(memory, 0x50, sizeof memory);
+Meter* meter = new (memory) Meter;
+meter->Add(2.5);
+std::cout << std::boolalpha << meter->Over(10) << " " << meter->Readings();'''
+expect = "false 1"
+[[code.tests]]
+run = '''alignas(Meter) unsigned char memory[sizeof(Meter)];
+std::memset(memory, 0x50, sizeof memory);
+Meter* meter = new (memory) Meter;
+meter->Add(8);
+meter->Add(4);
+std::cout << std::boolalpha << meter->Over(10) << " " << meter->Readings();'''
+expect = "true 2"
+
+[[set]]
+id = "live-debug"
+title = "Catch it in the act"
+level = "hard"
+skill = "Use a real debugger on a real run"
+intro = '''
+Do this one in a debugger, not by reading. The balance is never supposed to go below zero. Someone hid the problem by setting it back to 0, so the output looks harmless.
+
+1. Use **Copy** on the program and save it as `ledger.cc`.
+2. Compile it with `g++ -std=c++20 -g ledger.cc -o ledger`, or `clang++` on a Mac.
+3. Open it with `gdb ./ledger`, or use the VS Code debugger.
+4. Pause on line 14 only when the balance is negative, and look at the variables.
+
+On a Mac, the system may ask for permission the first time you debug something.
+'''
+items = ["live-day", "live-change"]
+
+[[type]]
+id = "live-day"
+ask = '''On which `day` does the balance first go below zero?'''
+code = '''
+#include <iostream>
+
+int NextChange(unsigned& state) {
+  state = state * 1103515245u + 12345u;
+  return static_cast<int>(state / 65536u % 201u) - 100;
+}
+
+int main() {
+  unsigned state = 128;
+  int balance = 900;
+  for (int day = 1; day <= 365; ++day) {
+    int change = NextChange(state);
+    balance += change;
+    if (balance < 0) {
+      balance = 0;
+    }
+  }
+  std::cout << balance << "\n";
+}
+'''
+verify = "compiles"
+answers = ["315", "day 315"]
+why = '''`break 14 if balance < 0`, then `run`, then `print day`. The program pauses once, after 314 days you did not have to step through.'''
+
+[[type]]
+id = "live-change"
+ask = '''In the same run, at the same pause, what is `change`? It is the last withdrawal before the balance went below zero.'''
+answers = ["-89"]
+why = '''`info locals` shows everything at once: `change = -89`, `day = 315`, `balance = -30`. So the balance was 59 the day before.'''
+
+[[code]]
+id = "fix-bag"
+title = "One class, three reports"
+level = "hard"
+skill = "Fix several memory errors that have different causes"
+kind = "function"
+prompt = '''
+`IntBag` grows by itself. A small test program that adds three values and copies the bag gives three Valgrind reports:
+
+```text
+Invalid read of size 4
+   at 0x108C6C: IntBag::Add(int) (bag.cc:11)
+ Address 0x4e03088 is 0 bytes after a block of size 8 alloc'd
+
+Invalid free() / delete / delete[] / realloc()
+   by 0x108BDF: IntBag::~IntBag() (bag.cc:6)
+ Address 0x4e030d0 is 0 bytes inside a block of size 16 free'd
+   by 0x108BDF: IntBag::~IntBag() (bag.cc:6)
+
+8 bytes in 1 blocks are definitely lost
+   by 0x108B8B: IntBag::IntBag() (bag.cc:5)
+```
+
+Each one has its own cause. Fix them all. A copied or assigned bag must be independent of the original, and assigning a bag to itself must be harmless. Keep using `new` and `delete`.
+'''
+starter = '''
+class IntBag {
+ public:
+  IntBag() : items_(new int[2]), size_(0), capacity_(2) {}
+  ~IntBag() { delete[] items_; }
+  void Add(int value) {
+    if (size_ == capacity_) {
+      int* bigger = new int[capacity_ * 2];
+      for (int i = 0; i <= size_; ++i) {
+        bigger[i] = items_[i];
+      }
+      items_ = bigger;
+      capacity_ *= 2;
+    }
+    items_[size_] = value;
+    ++size_;
+  }
+  void Set(int i, int value) { items_[i] = value; }
+  int Sum() const {
+    int sum = 0;
+    for (int i = 0; i < size_; ++i) {
+      sum += items_[i];
+    }
+    return sum;
+  }
+
+ private:
+  int* items_;
+  int size_;
+  int capacity_;
+};
+'''
+solution = '''
+class IntBag {
+ public:
+  IntBag() : items_(new int[2]), size_(0), capacity_(2) {}
+  IntBag(const IntBag& other)
+      : items_(new int[other.capacity_]), size_(other.size_), capacity_(other.capacity_) {
+    for (int i = 0; i < size_; ++i) {
+      items_[i] = other.items_[i];
+    }
+  }
+  IntBag& operator=(const IntBag& other) {
+    if (this != &other) {
+      IntBag copy(other);
+      std::swap(items_, copy.items_);
+      std::swap(size_, copy.size_);
+      std::swap(capacity_, copy.capacity_);
+    }
+    return *this;
+  }
+  ~IntBag() { delete[] items_; }
+  void Add(int value) {
+    if (size_ == capacity_) {
+      int* bigger = new int[capacity_ * 2];
+      for (int i = 0; i < size_; ++i) {
+        bigger[i] = items_[i];
+      }
+      delete[] items_;
+      items_ = bigger;
+      capacity_ *= 2;
+    }
+    items_[size_] = value;
+    ++size_;
+  }
+  void Set(int i, int value) { items_[i] = value; }
+  int Sum() const {
+    int sum = 0;
+    for (int i = 0; i < size_; ++i) {
+      sum += items_[i];
+    }
+    return sum;
+  }
+
+ private:
+  int* items_;
+  int size_;
+  int capacity_;
+};
+'''
+hint = '''Match each report to one line or one missing function: the loop's condition, the block that is dropped when the bag grows, and the copy that shares a pointer with the original.'''
+takeaway = '''Work through reports one cause at a time. A class that owns memory needs a destructor, a copy constructor and an assignment operator that agree.'''
+leaks = true
+[[code.tests]]
+run = '''{
+  IntBag bag;
+  for (int i = 1; i <= 5; ++i) {
+    bag.Add(i);
+  }
+  std::cout << bag.Sum();
+}'''
+expect = "15"
+[[code.tests]]
+run = '''{
+  IntBag bag;
+  bag.Add(1);
+  bag.Add(2);
+  bag.Add(3);
+  IntBag copy = bag;
+  copy.Set(0, 100);
+  std::cout << bag.Sum() << " " << copy.Sum();
+}'''
+expect = "6 105"
+[[code.tests]]
+run = '''{
+  IntBag a;
+  IntBag b;
+  a.Add(4);
+  b.Add(9);
+  b = a;
+  a.Set(0, 0);
+  IntBag& same = b;
+  b = same;
+  std::cout << a.Sum() << " " << b.Sum();
+}'''
+expect = "0 4"

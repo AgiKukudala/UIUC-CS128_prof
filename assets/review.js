@@ -10,11 +10,11 @@
     seen.forEach(function (k) { var w = S.byN[k.slice(0, 2)].week; (weeks[w] = weeks[w] || []).push(k); });
     if (!seen.length) {
       main.replaceChildren(el("h1", {text: "Review"}), el("div", {"class": "card"},
-        el("p", {text: "Nothing to review yet. Questions you answer in the lessons come back here: missed ones straight away, the rest after 1, 3, 7, 16 and 35 days."}),
+        el("p", {text: "Nothing to review yet. Questions you answer in the lessons and objectives come back here: missed ones straight away, the rest after 1, 3, 7, 16 and 35 days."}),
         el("div", {"class": "actions"}, el("a", {"class": "btn primary", href: "index.html", text: "Go to the lessons"}))));
       return;
     }
-    var pick = el("select", {"aria-label": "Week"}, Object.keys(weeks).map(function (w) { return el("option", {value: w, text: S.weekName(w) + " (" + weeks[w].length + ")"}); }));
+    var pick = el("select", {"aria-label": "Week or objectives"}, Object.keys(weeks).map(function (w) { return el("option", {value: w, text: S.weekName(w) + " (" + weeks[w].length + ")"}); }));
     main.replaceChildren(
       el("h1", {text: "Review"}),
       el("div", {"class": "card"},
@@ -27,7 +27,7 @@
         el("div", {"class": "mbar"}, el("i", {"class": "m", style: "width:" + 100 * mastered / seen.length + "%"}), el("i", {"class": "l", style: "width:" + 100 * (seen.length - mastered) / seen.length + "%"})),
         el("p", {"class": "muted", text: mastered + " mastered (right twice), " + (seen.length - mastered) + " still learning, " + seen.length + " met so far."})),
       el("div", {"class": "card"}, el("h2", {text: "Choose what to practice"}),
-        el("div", {"class": "actions"}, pick, el("button", {type: "button", text: "Practice this week", on: {click: function () { round(S.shuffle(weeks[pick.value]), "week"); }}}),
+        el("div", {"class": "actions"}, pick, el("button", {type: "button", text: "Practice these", on: {click: function () { round(S.shuffle(weeks[pick.value]), "week"); }}}),
           el("button", {type: "button", disabled: !missed.length, text: "Only my last misses (" + missed.length + ")", on: {click: function () { round(S.shuffle(missed), "missed"); }}}))));
   }
   function when(seen) {

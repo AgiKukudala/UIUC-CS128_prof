@@ -1,0 +1,599 @@
+slug = "7-specification-and-tests"
+title = "From a specification to tested code"
+goal = "Construct and test code from a simple specification"
+lessons = [18, 28, 29, 30]
+order = ["duration", "choose-tests", "parse-time", "test-shipping", "vending", "run-lengths", "test-queue"]
+
+[[code]]
+id = "duration"
+title = "Print a duration"
+level = "easy"
+skill = "Turn each line of a specification into code"
+kind = "function"
+prompt = '''
+Write `Duration`, which turns a number of seconds into text:
+
+- Under a minute: `45s`.
+- Under an hour: `2m 05s`.
+- From an hour on: `1h 00m 07s`, also for 24 hours and more.
+- The first number has no leading zero. The others always have two digits.
+- For a negative number, throw `std::invalid_argument`.
+'''
+starter = '''
+std::string Duration(int seconds) {
+  std::ostringstream out;
+  out << seconds / 60 << "m " << seconds % 60 << "s";
+  return out.str();
+}
+'''
+solution = '''
+std::string Duration(int seconds) {
+  if (seconds < 0) {
+    throw std::invalid_argument("negative duration");
+  }
+  int hours = seconds / 3600;
+  int minutes = seconds / 60 % 60;
+  std::ostringstream out;
+  out << std::setfill('0');
+  if (hours > 0) {
+    out << hours << "h " << std::setw(2);
+  }
+  if (hours > 0 || minutes > 0) {
+    out << minutes << "m " << std::setw(2);
+  }
+  out << seconds % 60 << "s";
+  return out.str();
+}
+'''
+hint = '''Before you code, write down what 59, 60, 3599 and 3600 should give. `std::setw(2)` with `std::setfill('0')` pads the next number only.'''
+takeaway = '''The mistakes hide where one line of the specification ends and the next begins. Try the last value before each border and the first one after it.'''
+[[code.tests]]
+run = '''std::cout << Duration(45) << ", " << Duration(125) << ", " << Duration(3607);'''
+expect = "45s, 2m 05s, 1h 00m 07s"
+[[code.tests]]
+run = '''std::cout << Duration(0) << ", " << Duration(59) << ", " << Duration(60) << ", ";
+std::cout << Duration(3599) << ", " << Duration(3600);'''
+expect = "0s, 59s, 1m 00s, 59m 59s, 1h 00m 00s"
+[[code.tests]]
+run = '''std::cout << Duration(100 * 3600 + 61);
+try {
+  Duration(-1);
+} catch (const std::invalid_argument&) {
+  std::cout << ", refused";
+}'''
+expect = "100h 01m 01s, refused"
+
+[[set]]
+id = "choose-tests"
+title = "Pick the test that finds the bug"
+level = "easy"
+skill = "Choose test cases that can fail"
+intro = '''A test is useful only if some likely mistake would make it fail.'''
+items = ["free-shipping", "three-numbers", "ask-first", "empty-crash"]
+
+[[mcq]]
+id = "free-shipping"
+ask = '''The specification says "Orders of $50 or more ship free." Which three orders make the best tests?'''
+right = ['''$49.99, $50 and $50.01''', '''The likely mistakes are `>` for `>=` and a border in the wrong place. Only orders right at the border can tell those apart.''']
+wrong = [
+  ['''$10, $75 and $1,000''', '''These would pass with `>`, with `>=`, and even if the border were at $60. Large differences do not make a test stricter.'''],
+  ['''$51, $75 and $100''', '''All three ship free, so a function that always says "free" would pass.'''],
+  ['''$0, $25 and $49''', '''None of them ships free, so a function that never says "free" would pass.'''],
+]
+
+[[mcq]]
+id = "three-numbers"
+ask = '''`Largest` has a bug. Which arguments make it print 2, although the largest number is 3?'''
+code = '''
+int Largest(int a, int b, int c) {
+  int largest = a;
+  if (b > a) largest = b;
+  if (c > a) largest = c;
+  return largest;
+}
+
+int main() { std::cout << Largest(____); }
+'''
+verify = "fill"
+prints = "2"
+right = ['''`1, 3, 2`''', '''3 is found first, but then 2 is compared with `a`, not with the largest so far, and replaces it. The bug needs both later numbers to beat the first.''']
+wrong = [
+  ['''`1, 2, 3`''', '''The last number is the largest, so overwriting gives the right answer by luck. It prints 3.'''],
+  ['''`3, 2, 1`''', '''Neither later number beats `a`, so neither `if` runs. It prints 3.'''],
+  ['''`2, 1, 3`''', '''Only the second `if` runs, and it stores the right number. It prints 3.'''],
+]
+
+[[mcq]]
+id = "ask-first"
+ask = '''The task says "Return the word that appears most often in the text." What must you find out before you can write the tests?'''
+right = ['''What to return when two words are tied''', '''The specification allows two different answers there. Your test needs one, so somebody has to decide.''']
+wrong = [
+  ['''Whether to count with a map or with a vector''', '''That is your choice, and the result is the same. Tests check what a function does, not how.'''],
+  ['''How many lines the function is allowed to have''', '''Length does not change what the function returns, so no test depends on it.'''],
+  ['''Which word will be the most common in practice''', '''The function has to work for any text. You write short texts for the tests, so you know their answers.'''],
+]
+
+[[mcq]]
+id = "empty-crash"
+ask = '''A user reports that your program crashes when their list is empty. What should you do first?'''
+right = ['''Write a test with an empty list, and watch it fail''', '''The failing test proves that you found their problem. When it passes, you know the fix works, and it stays there to stop the bug from coming back.''']
+wrong = [
+  ['''Add an `if` for empty lists, and send them the new version''', '''That may well be the fix. But without having seen it fail, you cannot tell whether you fixed this crash or a different one.'''],
+  ['''Run all of your existing tests again, to see which one fails''', '''They passed before the report, so none of them covers this case. They will pass again.'''],
+  ['''Tell them that the list must have at least one element''', '''That can go into the documentation, but an empty list is ordinary input for a user. The program should cope with it.'''],
+]
+
+[[code]]
+id = "parse-time"
+title = "Read a time, and trust nothing"
+level = "medium"
+skill = "Handle every invalid input that a specification implies"
+kind = "function"
+prompt = '''
+Write `MinutesOf`, which turns a time such as `9:05` or `23:59` into minutes since midnight. A valid time is:
+
+- one or two digits for the hour, from 0 to 23,
+- then one colon,
+- then exactly two digits for the minutes, from 00 to 59,
+- and nothing else, not even a space.
+
+For anything else, return -1.
+'''
+starter = '''
+int MinutesOf(const std::string& text) {
+  std::istringstream in(text);
+  int hour = 0;
+  int minute = 0;
+  char colon = ' ';
+  in >> hour >> colon >> minute;
+  return hour * 60 + minute;
+}
+'''
+solution = '''
+int MinutesOf(const std::string& text) {
+  std::size_t colon = text.find(':');
+  if (colon == std::string::npos || colon < 1 || colon > 2 || text.size() != colon + 3) {
+    return -1;
+  }
+  int hour = 0;
+  int minute = 0;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (i == colon) {
+      continue;
+    }
+    if (text[i] < '0' || text[i] > '9') {
+      return -1;
+    }
+    int& part = i < colon ? hour : minute;
+    part = part * 10 + (text[i] - '0');
+  }
+  return hour <= 23 && minute <= 59 ? hour * 60 + minute : -1;
+}
+'''
+hint = '''`>>` is too forgiving: it skips spaces and accepts `+5`. Find the colon, check the lengths on both sides, then check that everything else is a digit. Only then convert, and check the ranges last.'''
+takeaway = '''Check the shape first and the values second. Every "exactly" and "nothing else" in a specification is a test case.'''
+[[code.tests]]
+run = '''std::cout << MinutesOf("9:05") << " " << MinutesOf("09:05") << " " << MinutesOf("23:59") << " " << MinutesOf("0:00");'''
+expect = "545 545 1439 0"
+[[code.tests]]
+run = '''std::cout << MinutesOf("24:00") << " " << MinutesOf("12:60") << " " << MinutesOf("7:5") << " " << MinutesOf("7:005");'''
+expect = "-1 -1 -1 -1"
+[[code.tests]]
+run = '''std::cout << MinutesOf("") << " " << MinutesOf(":30") << " " << MinutesOf("1230") << " " << MinutesOf("12:30pm") << " " << MinutesOf("noon");'''
+expect = "-1 -1 -1 -1 -1"
+[[code.tests]]
+run = '''std::cout << MinutesOf(" 7:05") << " " << MinutesOf("7: 5") << " " << MinutesOf("+7:05") << " " << MinutesOf("7:-5") << " " << MinutesOf("1:2:3");'''
+expect = "-1 -1 -1 -1 -1"
+
+[[code]]
+id = "test-shipping"
+title = "Catch the wrong price functions"
+level = "medium"
+skill = "Write the tests for somebody else's code"
+kind = "function"
+prompt = '''
+This time **you** write the test. The shipping cost in cents depends on the weight in grams:
+
+- 500 g or less: 400.
+- More than 500 g, up to 2000 g: 700.
+- More than 2000 g: 700, plus 100 for every **started** 1000 g above 2000 g. So 2001 g costs 800, and 3001 g costs 900.
+- 0 g or less is not a parcel: the function returns -1.
+
+Write `FollowsSpec(cost)`, which calls the function `cost` with well-chosen weights. It returns `true` if every answer is right. The site then tries it on one correct function and five with typical mistakes.
+'''
+given = '''
+using Cost = std::function<int(int grams)>;
+'''
+starter = '''
+bool FollowsSpec(const Cost& cost) {
+  return cost(100) == 400 && cost(1000) == 700;
+}
+'''
+solution = '''
+bool FollowsSpec(const Cost& cost) {
+  const std::vector<std::pair<int, int>> kCases = {
+      {-5, -1},    {0, -1},                  // not a parcel
+      {1, 400},    {500, 400},               // up to 500 g
+      {501, 700},  {2000, 700},              // up to 2000 g
+      {2001, 800}, {3000, 800},              // the first started 1000 g
+      {3001, 900}, {4000, 900}, {4001, 1000},
+  };
+  for (auto [grams, expected] : kCases) {
+    if (cost(grams) != expected) {
+      return false;
+    }
+  }
+  return true;
+}
+'''
+hint = '''For every border in the specification, test the last weight before it and the first one after it. The borders are 0, 500, 2000, 3000 and 4000.'''
+takeaway = '''Good tests sit on the borders. With two weights per border, you catch wrong comparisons, wrong rounding and missing rules.'''
+[[code.tests]]
+run = '''// correct
+std::cout << FollowsSpec([](int g) {
+  return g <= 0 ? -1 : g <= 500 ? 400 : g <= 2000 ? 700 : 700 + (g - 2000 + 999) / 1000 * 100;
+});'''
+expect = "1"
+[[code.tests]]
+run = '''// < instead of <=, at 500 and then at 2000
+std::cout << FollowsSpec([](int g) {
+  return g <= 0 ? -1 : g < 500 ? 400 : g <= 2000 ? 700 : 700 + (g - 2000 + 999) / 1000 * 100;
+}) << FollowsSpec([](int g) {
+  return g <= 0 ? -1 : g <= 500 ? 400 : g < 2000 ? 700 : 800 + (g - 2000) / 1000 * 100;
+});'''
+expect = "00"
+[[code.tests]]
+run = '''// counts only full 1000 g, then forgets that 3000 g is not a new start
+std::cout << FollowsSpec([](int g) {
+  return g <= 0 ? -1 : g <= 500 ? 400 : g <= 2000 ? 700 : 700 + (g - 2000) / 1000 * 100;
+}) << FollowsSpec([](int g) {
+  return g <= 0 ? -1 : g <= 500 ? 400 : g <= 2000 ? 700 : 800 + (g - 2000) / 1000 * 100;
+});'''
+expect = "00"
+[[code.tests]]
+run = '''// charges for a parcel of 0 g
+std::cout << FollowsSpec([](int g) {
+  return g < 0 ? -1 : g <= 500 ? 400 : g <= 2000 ? 700 : 700 + (g - 2000 + 999) / 1000 * 100;
+});'''
+expect = "0"
+
+[[code]]
+id = "vending"
+title = "Build a vending machine"
+level = "medium"
+skill = "Build a class whose state must follow the rules"
+kind = "function"
+prompt = '''
+Write the class `VendingMachine`. All money is in cents.
+
+- `Stock(slot, price, count)` adds `count` items to a slot such as `"B2"` and sets its price.
+- `Insert(coin)` accepts 5, 10, 25 and 100 and returns `true`. Other coins are refused with `false`.
+- `Credit()` is the money inserted and not yet spent.
+- `Buy(slot)` returns the change and gives out one item, after which the credit is 0. It returns -1 and changes **nothing** if the slot is unknown or empty, or if the credit is too low.
+- `Cancel()` returns the credit and sets it to 0.
+- `Left(slot)` is the number of items in the slot, or 0 for an unknown one.
+'''
+starter = '''
+class VendingMachine {
+ public:
+  void Stock(const std::string& slot, int price, int count) { slots_[slot] = {price, count}; }
+  bool Insert(int coin) {
+    credit_ += coin;
+    return true;
+  }
+  int Credit() const { return credit_; }
+  int Buy(const std::string& slot) {
+    --slots_[slot].count;
+    return credit_ - slots_[slot].price;
+  }
+  int Cancel() { return credit_; }
+  int Left(const std::string& slot) { return slots_[slot].count; }
+
+ private:
+  struct Slot {
+    int price = 0;
+    int count = 0;
+  };
+  std::map<std::string, Slot> slots_;
+  int credit_ = 0;
+};
+'''
+solution = '''
+class VendingMachine {
+ public:
+  void Stock(const std::string& slot, int price, int count) {
+    slots_[slot].price = price;
+    slots_[slot].count += count;
+  }
+  bool Insert(int coin) {
+    if (coin != 5 && coin != 10 && coin != 25 && coin != 100) {
+      return false;
+    }
+    credit_ += coin;
+    return true;
+  }
+  int Credit() const { return credit_; }
+  int Buy(const std::string& slot) {
+    auto found = slots_.find(slot);
+    if (found == slots_.end() || found->second.count == 0 || credit_ < found->second.price) {
+      return -1;
+    }
+    --found->second.count;
+    credit_ -= found->second.price;
+    return Cancel();
+  }
+  int Cancel() {
+    int money = credit_;
+    credit_ = 0;
+    return money;
+  }
+  int Left(const std::string& slot) const {
+    auto found = slots_.find(slot);
+    return found == slots_.end() ? 0 : found->second.count;
+  }
+
+ private:
+  struct Slot {
+    int price = 0;
+    int count = 0;
+  };
+  std::map<std::string, Slot> slots_;
+  int credit_ = 0;
+};
+'''
+hint = '''In `Buy`, check all three reasons to refuse before you change anything. After taking off the price, giving change is the same as canceling.'''
+takeaway = '''"Changes nothing" is part of the specification. Do every check before the first change, and a refused action cannot leave a mess.'''
+[[code.tests]]
+run = '''VendingMachine m;
+m.Stock("A1", 125, 2);
+m.Insert(100);
+m.Insert(25);
+m.Insert(10);
+std::cout << m.Credit() << " " << m.Buy("A1") << " " << m.Credit() << " " << m.Left("A1");'''
+expect = "135 10 0 1"
+[[code.tests]]
+run = '''VendingMachine m;
+m.Stock("A1", 125, 1);
+m.Insert(100);
+std::cout << m.Buy("A1") << " " << m.Buy("Z9") << " " << m.Credit() << " " << m.Left("A1") << " " << m.Left("Z9");'''
+expect = "-1 -1 100 1 0"
+[[code.tests]]
+run = '''VendingMachine m;
+std::cout << m.Insert(50) << m.Insert(0) << m.Insert(-5) << m.Insert(5) << " " << m.Credit() << " ";
+std::cout << m.Cancel() << " " << m.Cancel();'''
+expect = "0001 5 5 0"
+[[code.tests]]
+run = '''VendingMachine m;
+m.Stock("B2", 100, 1);
+m.Stock("B2", 25, 1);       // restocked at a new price
+m.Insert(25);
+std::cout << m.Left("B2") << " " << m.Buy("B2") << " ";
+m.Insert(25);
+std::cout << m.Buy("B2") << " ";
+m.Insert(25);
+std::cout << m.Buy("B2") << " " << m.Credit();'''
+expect = "2 0 0 -1 25"
+
+[[code]]
+id = "run-lengths"
+title = "Compress it, and get it back"
+level = "hard"
+skill = "Build two functions that must undo each other"
+kind = "function"
+prompt = '''
+Run-length encoding writes a repeated character once, with a count in front: `aaab` becomes `3a1b`.
+
+- `Encode(text)` works for any text, including digits. A count is always one digit, so a longer run is split: twelve `z` become `9z3z`.
+- `Decode(code)` turns it back. It throws `std::invalid_argument` if the code is not made of pairs, or if a count is not a digit from 1 to 9.
+- `Decode(Encode(text))` must equal `text`, whatever the text is.
+'''
+starter = '''
+std::string Encode(const std::string& text) {
+  std::string code;
+  int count = 0;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    ++count;
+    if (i + 1 < text.size() && text[i] != text[i + 1]) {
+      code += std::to_string(count) + text[i];
+      count = 0;
+    }
+  }
+  return code;
+}
+
+std::string Decode(const std::string& code) {
+  std::string text;
+  for (std::size_t i = 0; i + 1 < code.size(); i += 2) {
+    text += std::string(code[i] - '0', code[i + 1]);
+  }
+  return text;
+}
+'''
+solution = '''
+std::string Encode(const std::string& text) {
+  std::string code;
+  int count = 0;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    ++count;
+    if (i + 1 == text.size() || text[i] != text[i + 1] || count == 9) {
+      code += std::to_string(count) + text[i];
+      count = 0;
+    }
+  }
+  return code;
+}
+
+std::string Decode(const std::string& code) {
+  if (code.size() % 2 != 0) {
+    throw std::invalid_argument("not made of pairs");
+  }
+  std::string text;
+  for (std::size_t i = 0; i < code.size(); i += 2) {
+    if (code[i] < '1' || code[i] > '9') {
+      throw std::invalid_argument("bad count");
+    }
+    text += std::string(code[i] - '0', code[i + 1]);
+  }
+  return text;
+}
+'''
+hint = '''A run ends in three cases: the character changes, the text ends, or the count reaches 9. The starting code handles only the first.'''
+takeaway = '''When two functions undo each other, "there and back again" is a powerful test: it needs no expected answers, so you can run it on anything.'''
+[[code.tests]]
+run = '''std::cout << Encode("aaab") << " " << Encode("abc") << " [" << Encode("") << "]";'''
+expect = "3a1b 1a1b1c []"
+[[code.tests]]
+run = '''std::cout << Encode("zzzzzzzzzzzz") << " " << Encode("zzzzzzzzz") << " " << Encode("1112");'''
+expect = "9z3z 9z 3112"
+[[code.tests]]
+run = '''int same = 0;
+for (std::string text : {std::string(100, '7'), std::string("  two  spaces\n\n"), std::string("0099"), std::string()}) {
+  same += Decode(Encode(text)) == text;
+}
+std::cout << same << " of 4 came back";'''
+expect = "4 of 4 came back"
+[[code.tests]]
+run = '''std::cout << Decode("2a1b3c");
+for (std::string bad : {"3", "2a1", "0a", "xa", "-a"}) {
+  try {
+    Decode(bad);
+    std::cout << " accepted";
+  } catch (const std::invalid_argument&) {
+    std::cout << " refused";
+  }
+}'''
+expect = "aabccc refused refused refused refused refused"
+
+[[code]]
+id = "test-queue"
+title = "Write the test suite for a queue"
+level = "hard"
+skill = "Test a class so well that broken versions cannot pass"
+kind = "function"
+prompt = '''
+A queue of `int`s has this specification:
+
+- A new queue is empty. `Size()` returns how many numbers it holds.
+- `Push(x)` adds a number at the back. There is no limit.
+- `Pop()` takes the number at the front out and returns it. If the queue is empty, it throws `std::out_of_range`.
+- Two queues have nothing to do with each other.
+
+Write `Works<Queue>()`, which returns `true` only if the class `Queue` keeps to all of this. It must never throw. The site tries it on the correct class below and on six broken ones.
+'''
+given = '''
+class GoodQueue {
+ public:
+  void Push(int x) { items_.push_back(x); }
+  int Pop() {
+    if (items_.empty()) {
+      throw std::out_of_range("the queue is empty");
+    }
+    int front = items_.front();
+    items_.pop_front();
+    return front;
+  }
+  int Size() const { return static_cast<int>(items_.size()); }
+
+ protected:
+  std::deque<int> items_;
+};
+'''
+starter = '''
+template <typename Queue>
+bool Works() {
+  Queue q;
+  q.Push(1);
+  return q.Size() == 1 && q.Pop() == 1;
+}
+'''
+solution = '''
+template <typename Queue>
+bool PopThrows(Queue& q) {
+  try {
+    q.Pop();
+  } catch (const std::out_of_range&) {
+    return true;
+  }
+  return false;
+}
+
+template <typename Queue>
+bool Works() {
+  try {
+    Queue q;
+    Queue other;
+    if (q.Size() != 0 || !PopThrows(q)) {
+      return false;
+    }
+    const int kMany = 1000;
+    for (int i = 0; i < kMany; ++i) {
+      q.Push(i);
+      if (q.Size() != i + 1) {
+        return false;
+      }
+    }
+    if (other.Size() != 0) {
+      return false;
+    }
+    for (int i = 0; i < kMany; ++i) {
+      q.Push(kMany + i);  // push and pop in turn
+      if (q.Pop() != i || q.Size() != kMany) {
+        return false;
+      }
+    }
+    for (int i = kMany; i < 2 * kMany; ++i) {
+      if (q.Pop() != i) {
+        return false;
+      }
+    }
+    return q.Size() == 0 && PopThrows(q);
+  } catch (...) {
+    return false;
+  }
+}
+'''
+hint = '''Go through the specification line by line and ask what a careless version would do. Push many numbers, check the size after every step, mix pushes and pops, pop from an empty queue, and use two queues at once.'''
+takeaway = '''A test suite is as strong as the broken programs it rejects. If you can imagine a bug that still passes, a test is missing.'''
+[[code.tests]]
+run = '''std::cout << Works<GoodQueue>() << Works<GoodQueue>();'''
+expect = "11"
+[[code.tests]]
+run = '''struct LastInFirstOut : GoodQueue {
+  int Pop() {
+    if (items_.empty()) throw std::out_of_range("empty");
+    int x = items_.back();
+    items_.pop_back();
+    return x;
+  }
+};
+struct SizeNeverShrinks : GoodQueue {
+  int pushed = 0;
+  void Push(int x) { ++pushed; GoodQueue::Push(x); }
+  int Size() const { return pushed; }
+};
+std::cout << Works<LastInFirstOut>() << Works<SizeNeverShrinks>();'''
+expect = "00"
+[[code.tests]]
+run = '''struct ReturnsZeroWhenEmpty : GoodQueue {
+  int Pop() { return items_.empty() ? 0 : GoodQueue::Pop(); }
+};
+struct HoldsOnlyTwenty : GoodQueue {
+  void Push(int x) { if (Size() < 20) GoodQueue::Push(x); }
+};
+std::cout << Works<ReturnsZeroWhenEmpty>() << Works<HoldsOnlyTwenty>();'''
+expect = "00"
+[[code.tests]]
+run = '''struct ThrowsTheWrongType : GoodQueue {
+  int Pop() {
+    if (items_.empty()) throw std::string("empty");
+    return GoodQueue::Pop();
+  }
+};
+struct Shared {                       // every queue uses the same numbers
+  static GoodQueue& All() { static GoodQueue q; return q; }
+  void Push(int x) { All().Push(x); }
+  int Pop() { return All().Pop(); }
+  int Size() const { return All().Size(); }
+};
+std::cout << Works<ThrowsTheWrongType>() << Works<Shared>();'''
+expect = "00"
