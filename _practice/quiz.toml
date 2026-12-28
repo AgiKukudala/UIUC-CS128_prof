@@ -1,0 +1,1221 @@
+[[code]]
+id = "read-track"
+title = "Read one record"
+level = "easy"
+skill = "Take one line apart, and leave the stream in the right state"
+kind = "function"
+prompt = '''
+A playlist file has one song per line: a title, the length in seconds and a rating, separated by `|`. A title can contain spaces.
+
+```text
+Blue Train|643|4.8
+So What|562|4.9
+```
+
+Write `ReadTrack(in)`, which reads **one** line and returns the track. If there is no line left, or the line does not have this format, it sets the stream's failbit and returns `Track{}`. The loop in the tests reads until the stream fails.
+'''
+given = '''
+struct Track {
+  std::string title;
+  int seconds = 0;
+  double rating = 0;
+};
+
+void ShowAll(const std::string& file);
+'''
+starter = '''
+Track ReadTrack(std::istream& in) {
+  Track track;
+  in >> track.title >> track.seconds >> track.rating;
+  return track;
+}
+
+// Used by the tests.
+void ShowAll(const std::string& file) {
+  std::istringstream in(file);
+  Track track = ReadTrack(in);
+  while (in) {
+    std::cout << track.title << ": " << track.seconds << " s, " << track.rating << "\n";
+    track = ReadTrack(in);
+  }
+  std::cout << (in.eof() ? "end" : "stopped at a bad line") << "\n";
+}
+'''
+solution = '''
+Track ReadTrack(std::istream& in) {
+  std::string line;
+  if (!std::getline(in, line)) {
+    return {};
+  }
+  std::istringstream fields(line);
+  Track track;
+  char bar = ' ';
+  std::getline(fields, track.title, '|');
+  bool good = static_cast<bool>(fields >> track.seconds >> bar >> track.rating);
+  if (!good || bar != '|' || !(fields >> std::ws).eof()) {
+    in.clear(std::ios::failbit);
+    return {};
+  }
+  return track;
+}
+
+// Used by the tests.
+void ShowAll(const std::string& file) {
+  std::istringstream in(file);
+  Track track = ReadTrack(in);
+  while (in) {
+    std::cout << track.title << ": " << track.seconds << " s, " << track.rating << "\n";
+    track = ReadTrack(in);
+  }
+  std::cout << (in.eof() ? "end" : "stopped at a bad line") << "\n";
+}
+'''
+hint = '''Read the whole line first, then take it apart with an `std::istringstream`. `std::getline(fields, title, '|')` stops at the bar. To report a bad line, call `in.setstate(std::ios::failbit)`. If the bad line was the last one, eofbit may be set as well, and `in.clear(std::ios::failbit)` leaves only failbit.'''
+takeaway = '''Read a line, then parse the line. A bad record can then never eat part of the next one, and the caller learns about it from the stream's state.'''
+[[code.tests]]
+run = '''ShowAll("Blue Train|643|4.8\nSo What|562|4.9\n");'''
+expect = '''Blue Train: 643 s, 4.8
+So What: 562 s, 4.9
+end'''
+[[code.tests]]
+run = '''ShowAll("");
+ShowAll("Freddie Freeloader|589|4");'''
+expect = '''end
+Freddie Freeloader: 589 s, 4
+end'''
+[[code.tests]]
+run = '''ShowAll("Naima|263|4.7\nGiant Steps|long|5\nCountdown|141|4.5\n");
+ShowAll("Naima|263\nBlue Train|643|4.8\n");'''
+expect = '''Naima: 263 s, 4.7
+stopped at a bad line
+stopped at a bad line'''
+[[code.tests]]
+run = '''ShowAll("Naima|263|4.7|extra\n");
+ShowAll("Naima,263,4.7");
+ShowAll("Naima|263;4.7\n");'''
+expect = '''stopped at a bad line
+stopped at a bad line
+stopped at a bad line'''
+
+[[code]]
+id = "reverse-blocks"
+title = "Turn the blocks around"
+level = "easy"
+skill = "Index arithmetic, and a last block that is too short"
+kind = "function"
+prompt = '''
+Write two functions that return a changed copy:
+
+- `RotateLeft(v, steps)` moves every element `steps` places to the left. Elements that fall off the front come back at the end. `steps` can be larger than the vector, but it is never negative.
+- `ReverseBlocks(v, size)` cuts the vector into blocks of `size` elements and reverses the order **inside** each block. The last block may be shorter, and is reversed too. If `size` is less than 1, throw `std::invalid_argument`.
+'''
+given = '''
+void Show(const std::vector<int>& v) {
+  for (int x : v) {
+    std::cout << x << " ";
+  }
+  std::cout << "| ";
+}
+'''
+starter = '''
+std::vector<int> RotateLeft(const std::vector<int>& v, int steps) {
+  std::vector<int> result;
+  for (std::size_t i = 0; i < v.size(); ++i) {
+    result.push_back(v.at(i + steps));
+  }
+  return result;
+}
+
+std::vector<int> ReverseBlocks(const std::vector<int>& v, int size) {
+  std::vector<int> result = v;
+  std::reverse(result.begin(), result.begin() + size);
+  return result;
+}
+'''
+solution = '''
+std::vector<int> RotateLeft(const std::vector<int>& v, int steps) {
+  std::vector<int> result;
+  for (std::size_t i = 0; i < v.size(); ++i) {
+    result.push_back(v[(i + steps) % v.size()]);
+  }
+  return result;
+}
+
+std::vector<int> ReverseBlocks(const std::vector<int>& v, int size) {
+  if (size < 1) {
+    throw std::invalid_argument("a block needs at least one element");
+  }
+  std::vector<int> result = v;
+  int n = static_cast<int>(v.size());
+  for (int start = 0; start < n; start += size) {
+    int end = std::min(start + size, n);
+    std::reverse(result.begin() + start, result.begin() + end);
+  }
+  return result;
+}
+'''
+hint = '''In a rotation, position `i` of the result comes from `(i + steps) % size`. For the blocks, let one loop go from block start to block start, and end each block at `start + size` or at the end of the vector, whichever comes first.'''
+takeaway = '''`%` wraps an index around, and `std::min` keeps a block inside the vector. These two cover most index problems.'''
+[[code.tests]]
+run = '''Show(RotateLeft({1, 2, 3, 4, 5}, 2));
+Show(RotateLeft({1, 2, 3, 4, 5}, 0));'''
+expect = "3 4 5 1 2 | 1 2 3 4 5 |"
+[[code.tests]]
+run = '''Show(RotateLeft({1, 2, 3}, 7));
+Show(RotateLeft({1, 2, 3}, 3));
+Show(RotateLeft({}, 4));'''
+expect = "2 3 1 | 1 2 3 | |"
+[[code.tests]]
+run = '''Show(ReverseBlocks({1, 2, 3, 4, 5, 6}, 3));
+Show(ReverseBlocks({1, 2, 3, 4, 5}, 2));
+Show(ReverseBlocks({1, 2, 3}, 10));'''
+expect = "3 2 1 6 5 4 | 2 1 4 3 5 | 3 2 1 |"
+[[code.tests]]
+run = '''Show(ReverseBlocks({}, 2));
+Show(ReverseBlocks({7, 8}, 1));
+try {
+  ReverseBlocks({1, 2}, 0);
+} catch (const std::invalid_argument&) {
+  std::cout << "refused";
+}'''
+expect = "| 7 8 | refused"
+
+[[code]]
+id = "guest-list"
+title = "Load a guest list"
+level = "easy"
+skill = "Read a whole file, and refuse it if anything is wrong"
+kind = "function"
+prompt = '''
+Every line of a guest list has a name without spaces, the number of people, and the price per person:
+
+```text
+Okafor 4 25.50
+Lindqvist 2 30
+```
+
+Write `LoadGuests(in)`, which returns all the entries. Skip empty lines. Throw `std::runtime_error` if a line has too few or too many values, if a value is not a number, if there are fewer than 1 people, or if the price is negative.
+'''
+given = '''
+struct Entry {
+  std::string name;
+  int people = 0;
+  double price = 0;
+};
+
+void Show(const std::string& file);
+'''
+starter = '''
+std::vector<Entry> LoadGuests(std::istream& in) {
+  std::vector<Entry> entries;
+  Entry entry;
+  while (in >> entry.name >> entry.people >> entry.price) {
+    entries.push_back(entry);
+  }
+  return entries;
+}
+
+// Used by the tests.
+void Show(const std::string& file) {
+  std::istringstream in(file);
+  try {
+    double total = 0;
+    std::vector<Entry> entries = LoadGuests(in);
+    for (const Entry& e : entries) {
+      total += e.people * e.price;
+    }
+    std::cout << entries.size() << " entries, " << total << "\n";
+  } catch (const std::runtime_error&) {
+    std::cout << "refused\n";
+  }
+}
+'''
+solution = '''
+std::vector<Entry> LoadGuests(std::istream& in) {
+  std::vector<Entry> entries;
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty()) {
+      continue;
+    }
+    std::istringstream fields(line);
+    Entry entry;
+    std::string extra;
+    bool complete = static_cast<bool>(fields >> entry.name >> entry.people >> entry.price);
+    if (!complete || fields >> extra || entry.people < 1 || entry.price < 0) {
+      throw std::runtime_error("bad line: " + line);
+    }
+    entries.push_back(entry);
+  }
+  return entries;
+}
+
+// Used by the tests.
+void Show(const std::string& file) {
+  std::istringstream in(file);
+  try {
+    double total = 0;
+    std::vector<Entry> entries = LoadGuests(in);
+    for (const Entry& e : entries) {
+      total += e.people * e.price;
+    }
+    std::cout << entries.size() << " entries, " << total << "\n";
+  } catch (const std::runtime_error&) {
+    std::cout << "refused\n";
+  }
+}
+'''
+hint = '''With `>>` alone, a loop cannot tell a bad line from the end of the file. Use `std::getline` for the lines and a string stream for the values. After the three values, try to read a fourth, which must fail.'''
+takeaway = '''A loop that stops quietly at the first bad line loses data without telling anyone. Check every line, and say so if one is wrong.'''
+[[code.tests]]
+run = '''Show("Okafor 4 25.50\nLindqvist 2 30\n");
+Show("\nOkafor 1 10\n\n\nReyes 3 0");'''
+expect = '''2 entries, 162
+2 entries, 10'''
+[[code.tests]]
+run = '''Show("");
+Show("Okafor 4\n");
+Show("Okafor 4 25.50 vegan\n");'''
+expect = '''0 entries, 0
+refused
+refused'''
+[[code.tests]]
+run = '''Show("Okafor four 25.50\n");
+Show("Okafor 4 free\n");
+Show("Okafor 0 25\n");
+Show("Okafor 4 -1\n");
+Show("Okafor 4 25\nReyes x 1\n");'''
+expect = '''refused
+refused
+refused
+refused
+refused'''
+
+[[code]]
+id = "gift-card"
+title = "Debug the gift cards"
+level = "medium"
+skill = "Find four bugs in code that compiles"
+kind = "function"
+prompt = '''
+A colleague wrote `GiftCards`. It compiles, but it breaks its own rules in four places. Find and fix the bugs without rewriting the class.
+
+- `Issue(code, cents)` creates a card and returns `true`. If the code is already in use, it returns `false` and the old card stays as it is.
+- `Spend(code, cents)` takes money off and returns `true`. If the card does not exist, `cents` is not positive, or the balance is too low, it returns `false` and changes nothing. Spending the whole balance is allowed.
+- `Move(from, to)` moves the whole balance to another card and returns `true`. It returns `false` if either card does not exist or both are the same.
+- `Balance(code)` returns the balance, or -1 for an unknown card. Asking never creates a card.
+- `Count()` returns the number of cards.
+'''
+starter = '''
+class GiftCards {
+ public:
+  bool Issue(const std::string& code, int cents) {
+    cards_[code] = cents;
+    return true;
+  }
+  bool Spend(const std::string& code, int cents) {
+    auto card = cards_.find(code);
+    if (card == cards_.end() || cents <= 0) {
+      return false;
+    }
+    if (card->second <= cents) {
+      return false;
+    }
+    card->second -= cents;
+    return true;
+  }
+  bool Move(const std::string& from, const std::string& to) {
+    if (cards_.count(from) == 0 || cards_.count(to) == 0) {
+      return false;
+    }
+    cards_[to] += cards_[from];
+    cards_[from] = 0;
+    return true;
+  }
+  int Balance(const std::string& code) {
+    if (cards_[code] == 0) {
+      return -1;
+    }
+    return cards_[code];
+  }
+  int Count() const { return static_cast<int>(cards_.size()); }
+
+ private:
+  std::map<std::string, int> cards_;
+};
+'''
+solution = '''
+class GiftCards {
+ public:
+  bool Issue(const std::string& code, int cents) {
+    return cards_.insert({code, cents}).second;  // false if the code was there
+  }
+  bool Spend(const std::string& code, int cents) {
+    auto card = cards_.find(code);
+    if (card == cards_.end() || cents <= 0) {
+      return false;
+    }
+    if (card->second < cents) {
+      return false;
+    }
+    card->second -= cents;
+    return true;
+  }
+  bool Move(const std::string& from, const std::string& to) {
+    if (from == to || cards_.count(from) == 0 || cards_.count(to) == 0) {
+      return false;
+    }
+    cards_[to] += cards_[from];
+    cards_[from] = 0;
+    return true;
+  }
+  int Balance(const std::string& code) const {
+    auto card = cards_.find(code);
+    return card == cards_.end() ? -1 : card->second;
+  }
+  int Count() const { return static_cast<int>(cards_.size()); }
+
+ private:
+  std::map<std::string, int> cards_;
+};
+'''
+hint = '''There is one bug in each of the first four functions. For each rule, ask what the code does in the special case: a code that is taken, a payment equal to the balance, a card moved onto itself, and a card that is unknown or has a balance of 0.'''
+takeaway = '''Debug from the specification: turn each sentence into one small test. And remember that `map[key]` creates the key when it is missing.'''
+[[code.tests]]
+run = '''GiftCards g;
+std::cout << g.Issue("A", 500) << g.Issue("A", 900) << " " << g.Balance("A") << " " << g.Count();'''
+expect = "10 500 1"
+[[code.tests]]
+run = '''GiftCards g;
+g.Issue("A", 500);
+std::cout << g.Spend("A", 200) << g.Spend("A", 301) << g.Spend("A", 300) << g.Spend("A", 1) << g.Spend("A", -5) << g.Spend("B", 1) << " " << g.Balance("A");'''
+expect = "101000 0"
+[[code.tests]]
+run = '''GiftCards g;
+g.Issue("A", 500);
+g.Issue("B", 50);
+std::cout << g.Move("A", "B") << g.Move("B", "B") << g.Move("B", "C") << " " << g.Balance("A") << " " << g.Balance("B");'''
+expect = "100 0 550"
+[[code.tests]]
+run = '''GiftCards g;
+g.Issue("empty", 0);
+std::cout << g.Balance("empty") << " " << g.Balance("nobody") << " " << g.Count();'''
+expect = "0 -1 1"
+
+[[code]]
+id = "lane-change"
+title = "Drive through the toll plaza"
+level = "medium"
+skill = "Write a class that makes the best choice at every step"
+kind = "function"
+prompt = '''
+A road has several lanes and is divided into sections. `delay[lane][section]` is how long you wait there. After each section you go on in the same lane or change to the lane directly beside it. A change costs 3 extra.
+
+Write the class `TollRoad`:
+
+- `TollRoad(delay)` throws `std::invalid_argument` if there are no lanes, no sections, or if the lanes differ in length.
+- `Drive(start)` returns the lanes you use, one for each section, and the total cost. You begin in lane `start`, whose first delay counts. For every next section, take the lane with the lowest cost **for that step**, which is its delay plus 3 for a change. On a tie, stay in your lane if possible, and otherwise take the lane with the lower number.
+- `Drive` throws `std::out_of_range` if the lane does not exist.
+- `BestStart()` returns the starting lane with the lowest total. On a tie, it is the lowest number.
+'''
+given = '''
+struct Trip {
+  std::vector<int> lanes;
+  int cost = 0;
+};
+
+void Show(const Trip& trip) {
+  for (int lane : trip.lanes) {
+    std::cout << lane << " ";
+  }
+  std::cout << "cost " << trip.cost << "\n";
+}
+'''
+starter = '''
+class TollRoad {
+ public:
+  explicit TollRoad(const std::vector<std::vector<int>>& delay) : delay_(delay) {}
+  Trip Drive(int start) const {
+    Trip trip;
+    for (int wait : delay_.at(start)) {
+      trip.lanes.push_back(start);
+      trip.cost += wait;
+    }
+    return trip;
+  }
+  int BestStart() const { return 0; }
+
+ private:
+  std::vector<std::vector<int>> delay_;
+};
+'''
+solution = '''
+class TollRoad {
+ public:
+  explicit TollRoad(const std::vector<std::vector<int>>& delay) : delay_(delay) {
+    if (delay_.empty() || delay_[0].empty()) {
+      throw std::invalid_argument("a road needs lanes and sections");
+    }
+    for (const std::vector<int>& lane : delay_) {
+      if (lane.size() != delay_[0].size()) {
+        throw std::invalid_argument("the lanes differ in length");
+      }
+    }
+  }
+  Trip Drive(int start) const {
+    Trip trip{{start}, delay_.at(start).at(0)};
+    for (std::size_t section = 1; section < delay_[0].size(); ++section) {
+      int here = trip.lanes.back();
+      int best = here;
+      for (int lane : {here - 1, here + 1}) {
+        if (Exists(lane) && StepCost(here, lane, section) < StepCost(here, best, section)) {
+          best = lane;
+        }
+      }
+      trip.lanes.push_back(best);
+      trip.cost += StepCost(here, best, section);
+    }
+    return trip;
+  }
+  int BestStart() const {
+    int best = 0;
+    for (int lane = 1; Exists(lane); ++lane) {
+      if (Drive(lane).cost < Drive(best).cost) {
+        best = lane;
+      }
+    }
+    return best;
+  }
+
+ private:
+  bool Exists(int lane) const { return lane >= 0 && lane < static_cast<int>(delay_.size()); }
+  int StepCost(int from, int to, std::size_t section) const {
+    return delay_[to][section] + (from == to ? 0 : 3);
+  }
+
+  std::vector<std::vector<int>> delay_;
+};
+'''
+hint = '''Write a private function for the cost of one step and one that checks whether a lane exists. Start with "stay" as the best choice, and replace it only if another lane is **strictly** cheaper. Checking the lower number first settles the ties.'''
+takeaway = '''Small private helpers keep a greedy loop readable. The order in which you compare the choices is what decides the ties.'''
+[[code.tests]]
+run = '''TollRoad road({{5, 9, 9, 1},
+               {4, 2, 8, 8},
+               {7, 7, 1, 9}});
+Show(road.Drive(1));
+Show(road.Drive(0));'''
+expect = '''1 1 2 2 cost 19
+0 1 2 2 cost 23'''
+[[code.tests]]
+run = '''// ties: stay, or else the lower lane
+Show(TollRoad({{1, 1}, {1, 4}, {1, 1}}).Drive(1));
+Show(TollRoad({{1, 1}, {1, 9}, {1, 1}}).Drive(1));
+Show(TollRoad({{6}}).Drive(0));'''
+expect = '''1 1 cost 5
+1 0 cost 5
+0 cost 6'''
+[[code.tests]]
+run = '''std::cout << TollRoad({{5, 5}, {1, 1}, {1, 1}}).BestStart() << " " << TollRoad({{2}, {9}, {1}}).BestStart();'''
+expect = "1 2"
+[[code.tests]]
+run = '''int refused = 0;
+for (std::vector<std::vector<int>> bad : {std::vector<std::vector<int>>{}, {{}, {}}, {{1, 2}, {1}}}) {
+  try { TollRoad road(bad); } catch (const std::invalid_argument&) { ++refused; }
+}
+TollRoad road({{1, 2}});
+try { road.Drive(1); } catch (const std::out_of_range&) { ++refused; }
+try { road.Drive(-1); } catch (const std::out_of_range&) { ++refused; }
+std::cout << refused << " of 5 refused";'''
+expect = "5 of 5 refused"
+
+[[code]]
+id = "waiting-room"
+title = "The waiting room"
+level = "medium"
+skill = "Keep a linked list sorted, and copy it deeply"
+kind = "function"
+leaks = true
+prompt = '''
+A clinic sees the most urgent patients first. Patients with equal urgency go in the order in which they arrived. Finish `WaitingRoom`, a singly linked list that is always in the right order.
+
+- `Arrive(patient)` puts the patient in the right place.
+- `Next()` removes the first patient and returns their name. It throws `std::runtime_error` if nobody is waiting.
+- `Names()` returns the names from first to last, separated by spaces.
+- Copying and assigning give an independent list, and assigning a list to itself is harmless.
+- The destructor frees every node.
+'''
+given = '''
+struct Patient {
+  std::string name;
+  int urgency;  // a higher number is more urgent
+};
+
+struct Node {
+  Patient patient;
+  Node* next = nullptr;
+};
+'''
+starter = '''
+class WaitingRoom {
+ public:
+  WaitingRoom() = default;
+  WaitingRoom(const WaitingRoom& other) { Arrive(other.head_->patient); }
+  WaitingRoom& operator=(const WaitingRoom& other) {
+    Arrive(other.head_->patient);
+    return *this;
+  }
+  ~WaitingRoom() { delete head_; }
+
+  void Arrive(const Patient& patient) {
+    delete head_;
+    head_ = new Node{patient};
+  }
+  std::string Next() { return head_->patient.name; }
+  std::string Names() const { return head_ == nullptr ? "" : head_->patient.name; }
+
+ private:
+  Node* head_ = nullptr;
+};
+'''
+solution = '''
+class WaitingRoom {
+ public:
+  WaitingRoom() = default;
+  WaitingRoom(const WaitingRoom& other) {
+    Node** end = &head_;
+    for (Node* node = other.head_; node != nullptr; node = node->next) {
+      *end = new Node{node->patient};
+      end = &(*end)->next;
+    }
+  }
+  WaitingRoom& operator=(const WaitingRoom& other) {
+    WaitingRoom copy(other);
+    std::swap(head_, copy.head_);
+    return *this;
+  }
+  ~WaitingRoom() {
+    while (head_ != nullptr) {
+      Next();
+    }
+  }
+
+  void Arrive(const Patient& patient) {
+    if (head_ == nullptr || patient.urgency > head_->patient.urgency) {
+      head_ = new Node{patient, head_};
+      return;
+    }
+    Node* before = head_;
+    while (before->next != nullptr && before->next->patient.urgency >= patient.urgency) {
+      before = before->next;
+    }
+    before->next = new Node{patient, before->next};
+  }
+  std::string Next() {
+    if (head_ == nullptr) {
+      throw std::runtime_error("nobody is waiting");
+    }
+    Node* first = head_;
+    std::string name = first->patient.name;
+    head_ = first->next;
+    delete first;
+    return name;
+  }
+  std::string Names() const {
+    std::string names;
+    for (Node* node = head_; node != nullptr; node = node->next) {
+      names += (names.empty() ? "" : " ") + node->patient.name;
+    }
+    return names;
+  }
+
+ private:
+  Node* head_ = nullptr;
+};
+'''
+hint = '''A new patient goes in front of the first one who is **less** urgent. The head is a special case. For the copy, walk along the other list and append at the end of yours. For the assignment, copy and swap.'''
+takeaway = '''Inserting into a sorted list means stopping one node early. Whether you compare with `>` or `>=` decides who goes first among equals.'''
+[[code.tests]]
+run = '''WaitingRoom w;
+w.Arrive({"Ana", 2});
+w.Arrive({"Ben", 5});
+w.Arrive({"Cy", 1});
+w.Arrive({"Dee", 2});
+w.Arrive({"Eli", 5});
+std::cout << w.Names();'''
+expect = "Ben Eli Ana Dee Cy"
+[[code.tests]]
+run = '''WaitingRoom w;
+w.Arrive({"Ana", 1});
+w.Arrive({"Ben", 3});
+std::cout << w.Next() << " " << w.Next() << " [" << w.Names() << "] ";
+try {
+  w.Next();
+} catch (const std::runtime_error&) {
+  std::cout << "nobody ";
+}
+w.Arrive({"Cy", 1});
+std::cout << w.Names();'''
+expect = "Ben Ana [] nobody Cy"
+[[code.tests]]
+run = '''WaitingRoom a;
+a.Arrive({"Ana", 2});
+a.Arrive({"Ben", 1});
+WaitingRoom b(a);
+WaitingRoom c;
+c.Arrive({"old", 9});
+c = a;
+const WaitingRoom& same = c;
+c = same;
+a.Next();
+b.Arrive({"Cy", 3});
+WaitingRoom empty;
+WaitingRoom also_empty(empty);
+std::cout << a.Names() << " | " << b.Names() << " | " << c.Names() << " | [" << also_empty.Names() << "]";'''
+expect = "Ben | Cy Ana Ben | Ana Ben | []"
+
+[[code]]
+id = "typed-shelf"
+title = "Boxes that forgot their type"
+level = "medium"
+skill = "Store different types behind void* and delete them correctly"
+kind = "function"
+leaks = true
+prompt = '''
+A `void*` can point to anything, but it does not know the type of what it points to. The class `Shelf` therefore stores a `Kind` beside every pointer. **`delete` on a `void*` is undefined behavior**, so cast it back first: `delete static_cast<int*>(p);`.
+
+- `Put(kind, text)` converts the text to the right type (`std::stoi`, `std::stod`, or as it is), stores it on the free store and returns its slot number, starting from 0.
+- `Show(slot)` returns the value as text, or `empty` for a slot that was cleared. Print a `double` the way `<<` does.
+- `Clear(slot)` deletes the value and makes the pointer null. Clearing a slot twice is harmless.
+- `Show` and `Clear` throw `std::out_of_range` for a slot that does not exist.
+- The destructor deletes whatever is left. Shelves cannot be copied.
+'''
+given = '''
+enum class Kind { kInt, kDouble, kText };
+
+struct Box {
+  Kind kind;
+  void* value = nullptr;
+};
+'''
+starter = '''
+class Shelf {
+ public:
+  Shelf() = default;
+  Shelf(const Shelf&) = delete;
+  Shelf& operator=(const Shelf&) = delete;
+
+  int Put(Kind kind, const std::string& text) {
+    boxes_.push_back({kind, text.empty() ? nullptr : nullptr});
+    return 0;
+  }
+  std::string Show(int slot) const { return boxes_.at(slot).value == nullptr ? "empty" : "?"; }
+  void Clear(int slot) { boxes_.at(slot).value = nullptr; }
+
+ private:
+  std::vector<Box> boxes_;
+};
+'''
+solution = '''
+class Shelf {
+ public:
+  Shelf() = default;
+  Shelf(const Shelf&) = delete;
+  Shelf& operator=(const Shelf&) = delete;
+  ~Shelf() {
+    for (Box& box : boxes_) {
+      Empty(box);
+    }
+  }
+
+  int Put(Kind kind, const std::string& text) {
+    void* value = nullptr;
+    switch (kind) {
+      case Kind::kInt:
+        value = new int(std::stoi(text));
+        break;
+      case Kind::kDouble:
+        value = new double(std::stod(text));
+        break;
+      case Kind::kText:
+        value = new std::string(text);
+        break;
+    }
+    boxes_.push_back({kind, value});
+    return static_cast<int>(boxes_.size()) - 1;
+  }
+  std::string Show(int slot) const {
+    const Box& box = boxes_.at(slot);
+    if (box.value == nullptr) {
+      return "empty";
+    }
+    std::ostringstream out;
+    switch (box.kind) {
+      case Kind::kInt:
+        out << *static_cast<int*>(box.value);
+        break;
+      case Kind::kDouble:
+        out << *static_cast<double*>(box.value);
+        break;
+      case Kind::kText:
+        out << *static_cast<std::string*>(box.value);
+        break;
+    }
+    return out.str();
+  }
+  void Clear(int slot) { Empty(boxes_.at(slot)); }
+
+ private:
+  static void Empty(Box& box) {
+    switch (box.kind) {
+      case Kind::kInt:
+        delete static_cast<int*>(box.value);
+        break;
+      case Kind::kDouble:
+        delete static_cast<double*>(box.value);
+        break;
+      case Kind::kText:
+        delete static_cast<std::string*>(box.value);
+        break;
+    }
+    box.value = nullptr;
+  }
+
+  std::vector<Box> boxes_;
+};
+'''
+hint = '''Write one private helper that empties a box with a `switch` over its kind. `Clear` and the destructor both use it. `delete` on a null pointer does nothing, whatever its type.'''
+takeaway = '''A `void*` has lost its type, so you must remember it and cast before you read or delete. Templates and `std::variant` exist so that you rarely have to.'''
+[[code.tests]]
+run = '''Shelf s;
+std::cout << s.Put(Kind::kInt, "42") << s.Put(Kind::kText, "a text that is long enough for the free store") << s.Put(Kind::kDouble, "2.50") << " ";
+std::cout << s.Show(0) << ", " << s.Show(2) << ", " << s.Show(1);'''
+expect = "012 42, 2.5, a text that is long enough for the free store"
+[[code.tests]]
+run = '''Shelf s;
+s.Put(Kind::kText, "another text that needs its own memory block");
+s.Put(Kind::kInt, "7");
+s.Clear(0);
+s.Clear(0);
+std::cout << s.Show(0) << " " << s.Show(1) << " " << s.Put(Kind::kInt, "8") << " " << s.Show(2);'''
+expect = "empty 7 2 8"
+[[code.tests]]
+run = '''Shelf s;
+s.Put(Kind::kInt, "1");
+int thrown = 0;
+try { s.Show(1); } catch (const std::out_of_range&) { ++thrown; }
+try { s.Clear(5); } catch (const std::out_of_range&) { ++thrown; }
+try { s.Show(-1); } catch (const std::out_of_range&) { ++thrown; }
+std::cout << thrown << " refused, " << s.Show(0);'''
+expect = "3 refused, 1"
+
+[[code]]
+id = "bus-seats"
+title = "Fill the buses"
+level = "hard"
+skill = "Manage an array of arrays that grows, shrinks and closes gaps"
+kind = "function"
+leaks = true
+prompt = '''
+A school trip fills one bus after another. Every bus has the same number of seats, and `buses_` is an array of pointers, one for each bus, to an array of names. There is never a gap: only the last bus can have empty seats, and there is never an empty bus.
+
+- `Board(name)` gives the next free seat. If all the buses are full, order a new one.
+- `Leave(name)` removes the first passenger with this name, and returns `false` if there is none. Everyone behind moves up by one seat, also from bus to bus. If the last bus is empty after that, send it away.
+- `Resize(seats)` moves everyone, in the same order, to buses of another size. It throws `std::invalid_argument` if `seats` is less than 1.
+- `Buses()` and `People()` return how many there are. `At(bus, seat)` returns the name.
+
+Manage the memory yourself with `new[]` and `delete[]`, and use no vectors.
+'''
+starter = '''
+class Trip {
+ public:
+  explicit Trip(int seats) : seats_(seats) {}
+  Trip(const Trip&) = delete;
+  Trip& operator=(const Trip&) = delete;
+  ~Trip() { delete[] buses_; }
+
+  void Board(const std::string& name) { people_ += name.empty() ? 0 : 1; }
+  bool Leave(const std::string& name) { return name.empty(); }
+  void Resize(int seats) { seats_ = seats; }
+
+  int Buses() const { return people_ == 0 ? 0 : 1; }
+  int People() const { return people_; }
+  std::string At(int bus, int seat) const { return buses_ == nullptr ? "?" : buses_[bus][seat]; }
+
+ private:
+  std::string** buses_ = nullptr;
+  int people_ = 0;
+  int seats_;
+};
+'''
+solution = '''
+class Trip {
+ public:
+  explicit Trip(int seats) : seats_(seats) {}
+  Trip(const Trip&) = delete;
+  Trip& operator=(const Trip&) = delete;
+  ~Trip() {
+    for (int b = 0; b < Buses(); ++b) {
+      delete[] buses_[b];
+    }
+    delete[] buses_;
+  }
+
+  void Board(const std::string& name) {
+    if (people_ == Buses() * seats_) {
+      SetBuses(Buses(), Buses() + 1);
+      buses_[Buses()] = new std::string[seats_];
+    }
+    ++people_;
+    Seat(people_ - 1) = name;
+  }
+  bool Leave(const std::string& name) {
+    int i = 0;
+    while (i < people_ && Seat(i) != name) {
+      ++i;
+    }
+    if (i == people_) {
+      return false;
+    }
+    for (; i + 1 < people_; ++i) {
+      Seat(i) = Seat(i + 1);
+    }
+    Seat(people_ - 1) = "";
+    int before = Buses();
+    --people_;
+    if (Buses() < before) {
+      delete[] buses_[before - 1];
+      SetBuses(Buses(), Buses());
+    }
+    return true;
+  }
+  void Resize(int seats) {
+    if (seats < 1) {
+      throw std::invalid_argument("a bus needs seats");
+    }
+    Trip other(seats);
+    for (int i = 0; i < people_; ++i) {
+      other.Board(Seat(i));
+    }
+    std::swap(buses_, other.buses_);
+    std::swap(seats_, other.seats_);  // people_ is the same in both
+  }
+
+  int Buses() const { return (people_ + seats_ - 1) / seats_; }
+  int People() const { return people_; }
+  std::string At(int bus, int seat) const { return buses_[bus][seat]; }
+
+ private:
+  // The seat of passenger number i, counted through all the buses.
+  std::string& Seat(int i) { return buses_[i / seats_][i % seats_]; }
+  // Moves the first `keep` buses to an array with room for `size`.
+  void SetBuses(int keep, int size) {
+    std::string** moved = size == 0 ? nullptr : new std::string*[size]{};
+    for (int b = 0; b < keep; ++b) {
+      moved[b] = buses_[b];
+    }
+    delete[] buses_;
+    buses_ = moved;
+  }
+
+  std::string** buses_ = nullptr;
+  int people_ = 0;
+  int seats_;
+};
+'''
+hint = '''Number the passengers from 0. Passenger `i` sits in bus `i / seats_`, seat `i % seats_`. A private function that returns a reference to that seat makes the rest look like a one-dimensional array. For `Resize`, let everyone board a new `Trip` and swap the pointers.'''
+takeaway = '''One helper turns a two-level array into a simple line of seats. All the shifting and refilling then needs only a single index.'''
+[[code.tests]]
+run = '''Trip t(2);
+std::cout << t.Buses() << " ";
+for (std::string name : {"Ana", "Ben", "Cy", "Dee", "Eli"}) {
+  t.Board(name);
+}
+std::cout << t.Buses() << " " << t.People() << " " << t.At(0, 1) << " " << t.At(1, 0) << " " << t.At(2, 0);'''
+expect = "0 3 5 Ben Cy Eli"
+[[code.tests]]
+run = '''Trip t(2);
+for (std::string name : {"Ana", "Ben", "Cy", "Dee", "Eli"}) {
+  t.Board(name);
+}
+std::cout << t.Leave("Ben") << t.Leave("Zoe") << " " << t.Buses() << " " << t.At(0, 1) << " " << t.At(1, 0) << " " << t.At(1, 1) << " ";
+std::cout << t.Leave("Ana") << t.Leave("Eli") << t.Leave("Dee") << t.Leave("Cy") << t.Leave("Cy") << " " << t.Buses() << t.People() << " ";
+t.Board("Fay");
+std::cout << t.At(0, 0);'''
+expect = "10 2 Cy Dee Eli 11110 00 Fay"
+[[code.tests]]
+run = '''Trip t(2);
+for (int i = 0; i < 7; ++i) {
+  t.Board("P" + std::to_string(i));
+}
+t.Resize(3);
+std::cout << t.Buses() << " " << t.At(1, 0) << " " << t.At(2, 0) << " ";
+t.Resize(10);
+std::cout << t.Buses() << " " << t.At(0, 6) << " ";
+t.Resize(1);
+std::cout << t.Buses() << " " << t.At(6, 0) << " ";
+try {
+  t.Resize(0);
+} catch (const std::invalid_argument&) {
+  std::cout << "refused " << t.People();
+}'''
+expect = "3 P3 P6 1 P6 7 P6 refused 7"
+
+[[code]]
+id = "delivery-log"
+title = "Find out what went wrong"
+level = "hard"
+skill = "Parse, filter and analyze a log with maps"
+kind = "function"
+prompt = '''
+A delivery company logs everything. Each line has a time in minutes, a package, a place and what happened there:
+
+```text
+10 P1 depot loaded
+25 P1 bridge delayed
+40 P1 home delivered
+```
+
+- `Parse(in)` returns the events. Throw `std::invalid_argument` if a line does not have exactly these four values. Skip empty lines.
+- `Between(events, from, to)` returns the events with a time from `from` to `to`, both included, in their original order.
+- `Undelivered(events)` returns the packages that have at least one event but were never `delivered`, in alphabetical order.
+- `WorstPlace(events)` returns the place where most events were `delayed`. On a tie, it is the first in the alphabet. If nothing was delayed, return `none`.
+'''
+given = '''
+struct Event {
+  int time = 0;
+  std::string package;
+  std::string place;
+  std::string what;
+};
+
+const char kLog[] = R"(10 P2 depot loaded
+12 P1 depot loaded
+25 P1 bridge delayed
+26 P3 depot loaded
+31 P2 tunnel delayed
+
+33 P3 bridge delayed
+40 P1 home delivered
+55 P3 tunnel delayed
+58 P3 bridge delayed
+)";
+'''
+starter = '''
+std::vector<Event> Parse(std::istream& in) {
+  std::vector<Event> events;
+  Event event;
+  while (in >> event.time >> event.package >> event.what) {
+    events.push_back(event);
+  }
+  return events;
+}
+
+std::vector<Event> Between(const std::vector<Event>& events, int from, int to) {
+  return from <= to ? events : std::vector<Event>{};
+}
+
+std::vector<std::string> Undelivered(const std::vector<Event>& events) {
+  return {events.empty() ? "" : events[0].package};
+}
+
+std::string WorstPlace(const std::vector<Event>& events) {
+  return events.empty() ? "" : events[0].place;
+}
+'''
+solution = '''
+std::vector<Event> Parse(std::istream& in) {
+  std::vector<Event> events;
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty()) {
+      continue;
+    }
+    std::istringstream fields(line);
+    Event event;
+    std::string extra;
+    if (!(fields >> event.time >> event.package >> event.place >> event.what) || fields >> extra) {
+      throw std::invalid_argument("bad line: " + line);
+    }
+    events.push_back(event);
+  }
+  return events;
+}
+
+std::vector<Event> Between(const std::vector<Event>& events, int from, int to) {
+  std::vector<Event> found;
+  for (const Event& event : events) {
+    if (from <= event.time && event.time <= to) {
+      found.push_back(event);
+    }
+  }
+  return found;
+}
+
+std::vector<std::string> Undelivered(const std::vector<Event>& events) {
+  std::map<std::string, bool> delivered;
+  for (const Event& event : events) {
+    bool& done = delivered[event.package];  // false when it is new
+    done = done || event.what == "delivered";
+  }
+  std::vector<std::string> missing;
+  for (const auto& [package, done] : delivered) {
+    if (!done) {
+      missing.push_back(package);
+    }
+  }
+  return missing;
+}
+
+std::string WorstPlace(const std::vector<Event>& events) {
+  std::map<std::string, int> delays;
+  for (const Event& event : events) {
+    if (event.what == "delayed") {
+      ++delays[event.place];
+    }
+  }
+  std::string worst = "none";
+  int most = 0;
+  for (const auto& [place, count] : delays) {
+    if (count > most) {
+      most = count;
+      worst = place;
+    }
+  }
+  return worst;
+}
+'''
+hint = '''A `std::map` goes through its keys in alphabetical order, which settles both the order of the packages and the ties. Use one map from package to "was it delivered?", and one from place to the number of delays.'''
+takeaway = '''Most log questions have the same shape: parse into structs, filter, count in a map, then walk through the map for the answer.'''
+[[code.tests]]
+run = '''std::istringstream in(kLog);
+std::vector<Event> events = Parse(in);
+std::cout << events.size() << " " << events.at(4).time << " " << events.at(4).place << " " << events.at(8).what;'''
+expect = "9 31 tunnel delayed"
+[[code.tests]]
+run = '''int refused = 0;
+for (std::string bad : {"10 P1 depot\n", "ten P1 depot loaded\n", "10 P1 depot loaded twice\n", "10 P1 depot loaded\nP2 depot loaded\n"}) {
+  std::istringstream in(bad);
+  try { Parse(in); } catch (const std::invalid_argument&) { ++refused; }
+}
+std::cout << refused << " of 4 refused";'''
+expect = "4 of 4 refused"
+[[code.tests]]
+run = '''std::istringstream in(kLog);
+std::vector<Event> events = Parse(in);
+std::cout << Between(events, 25, 33).size() << " " << Between(events, 25, 33).at(1).package << " " << Between(events, 41, 50).size() << " ";
+for (const std::string& p : Undelivered(events)) {
+  std::cout << p << " ";
+}
+std::cout << Undelivered({}).size();'''
+expect = "4 P3 0 P2 P3 0"
+[[code.tests]]
+run = '''std::istringstream in(kLog);
+std::vector<Event> events = Parse(in);
+std::cout << WorstPlace(events) << " " << WorstPlace(Between(events, 30, 40)) << " " << WorstPlace(Between(events, 31, 31)) << " " << WorstPlace({});'''
+expect = "bridge bridge tunnel none"
+
+[[code]]
+id = "word-grid"
+title = "Find the word in the grid"
+level = "hard"
+skill = "Recursion that tries a path and takes it back"
+kind = "function"
+prompt = '''
+In a letter grid, a word may start anywhere and continue up, down, left or right, changing direction as often as it likes. No square can be used twice in one word.
+
+Write `FindWord(grid, word)`, which returns the squares of the word in order, or an empty vector if it is not there. The tests only use words that fit in one way. An empty word is never found. All rows have the same length.
+
+Use a recursive helper that answers this question: can the word be finished from this square, starting at letter number `i`?
+'''
+given = '''
+struct Square {
+  int row;
+  int col;
+};
+
+void Show(const std::vector<Square>& path) {
+  for (const Square& s : path) {
+    std::cout << "(" << s.row << "," << s.col << ")";
+  }
+  std::cout << (path.empty() ? "not found " : " ");
+}
+'''
+starter = '''
+std::vector<Square> FindWord(const std::vector<std::string>& grid, const std::string& word) {
+  for (int r = 0; r < static_cast<int>(grid.size()); ++r) {
+    for (int c = 0; c < static_cast<int>(grid[r].size()); ++c) {
+      if (grid[r][c] == word[0]) {
+        return {{r, c}};
+      }
+    }
+  }
+  return {};
+}
+'''
+solution = '''
+// Finishes the word from letter i on, starting at (r, c). Adds the squares to path if it works.
+bool Search(std::vector<std::string>& grid, const std::string& word, std::size_t i, int r, int c,
+            std::vector<Square>& path) {
+  if (r < 0 || r >= static_cast<int>(grid.size()) || c < 0 || c >= static_cast<int>(grid[r].size()) ||
+      grid[r][c] != word[i]) {
+    return false;
+  }
+  path.push_back({r, c});
+  if (i + 1 == word.size()) {
+    return true;
+  }
+  grid[r][c] = '\0';  // in use, so nothing matches it
+  bool found = Search(grid, word, i + 1, r - 1, c, path) || Search(grid, word, i + 1, r + 1, c, path) ||
+               Search(grid, word, i + 1, r, c - 1, path) || Search(grid, word, i + 1, r, c + 1, path);
+  grid[r][c] = word[i];  // free again
+  if (!found) {
+    path.pop_back();
+  }
+  return found;
+}
+
+std::vector<Square> FindWord(const std::vector<std::string>& grid, const std::string& word) {
+  std::vector<std::string> board = grid;
+  std::vector<Square> path;
+  if (word.empty()) {
+    return path;
+  }
+  for (int r = 0; r < static_cast<int>(board.size()); ++r) {
+    for (int c = 0; c < static_cast<int>(board[r].size()); ++c) {
+      if (Search(board, word, 0, r, c, path)) {
+        return path;
+      }
+    }
+  }
+  return path;
+}
+'''
+hint = '''The helper fails if the square is outside the grid or has the wrong letter. Otherwise it adds the square to the path and marks it as used. If that was the last letter, you are done. If not, try the four neighbors with the next letter. If none works, undo both changes before you return `false`.'''
+takeaway = '''Backtracking is "try, recurse, undo". Whatever you change before the recursive call, change it back if the call fails.'''
+[[code.tests]]
+run = '''Show(FindWord({"cat", "xox", "xgx"}, "cat"));
+Show(FindWord({"cat", "xox", "xgx"}, "aog"));
+Show(FindWord({"cat", "xox", "xgx"}, "dog"));'''
+expect = "(0,0)(0,1)(0,2) (0,1)(1,1)(2,1) not found"
+[[code.tests]]
+run = '''// the first way it tries leads nowhere
+Show(FindWord({"aa",
+               "cx"}, "aac"));
+Show(FindWord({"nope", "olxr", "wayt"}, "layt"));'''
+expect = "(0,1)(0,0)(1,0) (1,1)(2,1)(2,2)(2,3)"
+[[code.tests]]
+run = '''// no square twice
+Show(FindWord({"ab"}, "aba"));
+Show(FindWord({"q"}, "qq"));
+Show(FindWord({"q"}, "q"));
+Show(FindWord({"q"}, ""));
+Show(FindWord({}, "a"));'''
+expect = "not found not found (0,0) not found not found"
+[[code.tests]]
+run = '''Show(FindWord({"spir",
+               "xxxa",
+               "xxlx"}, "spiral"));
+Show(FindWord({"abc",
+               "hid",
+               "gfe"}, "abcdefghi"));'''
+expect = "not found (0,0)(0,1)(0,2)(1,2)(2,2)(2,1)(2,0)(1,0)(1,1)"

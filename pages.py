@@ -8,6 +8,7 @@ import re
 import build as B
 import exams
 import mps
+import practice
 import quiz
 
 ROOT = B.ROOT
@@ -519,7 +520,7 @@ def build_exam():
 
 
 def build_sitemap(built):
-    paths = ["", "proficiency-exam.html", "practice-tests.html"] + mps.pages() + [f"practice-test-{n}.html" for n in exams.numbers()] + [f"lessons/{B.slug(n)}.html" for n in built]
+    paths = ["", "proficiency-exam.html", "practice-tests.html", practice.PAGE] + mps.pages() + [f"practice-test-{n}.html" for n in exams.numbers()] + [f"lessons/{B.slug(n)}.html" for n in built]
     urls = "".join(f"<url><loc>{SITE}{p}</loc></url>\n" for p in paths)
     (ROOT / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n'
                                       f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n')
@@ -539,7 +540,7 @@ def build_index(info):
 {topbar("", "index")}
 <main class="wide">
   <h1 class="site-title">CS 128 study guide</h1>
-  <p class="intro">Free, unofficial C++ lessons and practice questions for CS 128 at the University of Illinois (UIUC). Taking the prof exam? <a href="proficiency-exam.html">Read the exam guide</a> first, then take the <a href="practice-tests.html">seven practice tests</a>. For larger programs, try the <a href="machine-problems.html">six machine problems</a>.</p>
+  <p class="intro">Free, unofficial C++ lessons and practice questions for CS 128 at the University of Illinois (UIUC). Taking the prof exam? <a href="proficiency-exam.html">Read the exam guide</a> first, then take the <a href="practice-tests.html">seven practice tests</a>. For short coding problems, use the <a href="quiz-practice.html">quiz practice</a>, and for larger programs, the <a href="machine-problems.html">six machine problems</a>.</p>
   <section class="today" data-today></section>
   <nav class="jump" aria-label="Jump to week"><span>Week</span>{jump}</nav>
   {weeks}
@@ -586,6 +587,7 @@ def build_all():
             exercises[f"{n:02d}.{q['id']}"] = {k: q[k] for k in ("kind", "given", "tests", "leaks", "save_as") if k in q}
     exercises.update(exams.exercises())
     exercises.update(mps.exercises())
+    exercises.update(practice.exercises())
     keep = {f"{B.slug(n)}.html" for n in built}
     for f in OUT.glob("*.html"):
         if f.name not in keep:
@@ -601,5 +603,6 @@ def build_all():
     build_exam()
     exams.build_all()
     mps.build_all()
+    practice.build_all()
     build_sitemap(built)
     return built

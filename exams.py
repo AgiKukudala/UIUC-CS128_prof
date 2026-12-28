@@ -293,7 +293,7 @@ def build_all():
 {P.topbar("", "tests")}
 <main class="narrow">
   <h1>Seven practice tests</h1>
-  <p class="lede">Together they cover every topic on the course's published list for the CS 128 proficiency exam. Take them in order: six on parts of the course, then a full mock exam.</p>
+  <p class="lede">Together they cover every topic on the course's published list for the CS 128 proficiency exam. Take them in order: six on parts of the course, then a full mock exam. For single coding problems without a timer, use the <a href="quiz-practice.html">quiz practice</a>.</p>
   <section class="week">{rows}</section>
   <article class="prose">
     <h2>How they work</h2>
