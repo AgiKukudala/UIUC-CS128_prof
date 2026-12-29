@@ -5,10 +5,11 @@
   var active = null;                                     // the card the number keys talk to
 
   // ---- one question ----------------------------------------------------------
-  // opts: label, retry, lesson (show where it is from), next (button text), onAnswer(ok), onNext()
+  // opts: label, retry, lesson (show where it is from), next (button text), onAnswer(ok), onNext(),
+  // item (a question that is in no bank, see makers/make.js)
   S.card = function (key, opts) {
-    var it = S.item(key), answered = false, card, foot, buttons = [];
-    var lesson = S.byN[key.slice(0, 2)];
+    var it = opts.item || S.item(key), answered = false, card, foot, buttons = [];
+    var lesson = it.from || S.byN[it.n || key.slice(0, 2)];
     card = el("div", {"class": "card", tabindex: "-1", "data-key": key},
       el("div", {"class": "card-top"}, el("p", {"class": "tag" + (opts.retry ? " retry" : ""), text: opts.retry ? "Try again" : opts.label || "Question"}),
         opts.pips || null),

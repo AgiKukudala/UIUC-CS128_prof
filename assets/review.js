@@ -10,7 +10,7 @@
     seen.forEach(function (k) { var w = S.byN[k.slice(0, 2)].week; (weeks[w] = weeks[w] || []).push(k); });
     if (!seen.length) {
       main.replaceChildren(el("h1", {text: "Review"}), el("div", {"class": "card"},
-        el("p", {text: "Nothing to review yet. Questions you answer in the lessons and objectives come back here: missed ones straight away, the rest after 1, 3, 7, 16 and 35 days."}),
+        el("p", {text: "Nothing to review yet. Questions you answer in the lessons, objectives and unlimited MCQ come back here: missed ones straight away, the rest after 1, 3, 7, 16 and 35 days."}),
         el("div", {"class": "actions"}, el("a", {"class": "btn primary", href: "index.html", text: "Go to the lessons"}))));
       return;
     }

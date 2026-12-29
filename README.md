@@ -14,6 +14,7 @@ Created with the help of multiple CS 128 students.
 | --- | --- |
 | **80 lessons** | One for each of the course's 76 lessons, in the same order, and four more on proficiency exam topics |
 | **1,130 multiple-choice questions** | Placed inside the readings, with an explanation for every option, right or wrong |
+| **Unlimited MCQ** | Batches that never run out: 814 of the questions above, and 150 that write themselves with new numbers and code each time. 80% are about the topics of the Fall 2026 MPs, and the rest is for the proficiency exam |
 | **166 coding exercises** | Compiled and tested right on the page. Nine about the terminal, `make` and Git need the site on your computer |
 | **320 practice problems** | Four per lesson, from easy to hard, to solve on the page, in VS Code or on paper |
 | **7 practice tests** | For the proficiency exam: 112 more multiple-choice and 21 free-response questions, with a timer, rubrics and a score by topic |
@@ -116,7 +117,7 @@ That copy of the site is only reachable from your computer. Each program is stop
 
 ## Contributing
 
-Fixes and better questions are welcome. Lessons are in `_src/` and questions in `_quiz/`, and each folder has an `AUTHORING.md` that explains the format. The exam guide is `_src/proficiency-exam.md`, the practice tests are in `_exams/`, the machine problems in `_mps/`, the recreated Fall 2026 MPs in `_fall2026/`, the quiz practice in `_practice/`, and the problems for the course objectives in `_objectives/`. You need Python 3.11 or newer:
+Fixes and better questions are welcome. Lessons are in `_src/` and questions in `_quiz/`, and each folder has an `AUTHORING.md` that explains the format. The exam guide is `_src/proficiency-exam.md`, the practice tests are in `_exams/`, the machine problems in `_mps/`, the recreated Fall 2026 MPs in `_fall2026/`, the quiz practice in `_practice/`, and the problems for the course objectives in `_objectives/`. The questions that write themselves are in `assets/makers/`; the top of `make.js` explains how to add one. You need Python 3.11 or newer:
 
 ```bash
 python3 -m venv .venv
@@ -130,6 +131,7 @@ python3 -m venv .venv
 .venv/bin/python fall.py check 3       # compile and check a Fall 2026 MP
 .venv/bin/python practice.py check     # compile and check the quiz practice
 .venv/bin/python objectives.py check 6 # compile and check an objective's problems
+.venv/bin/python mcq.py check          # compile and check the questions that write themselves (needs Node)
 ```
 
 The number is the lesson's folder in `_src/`, which can differ from its position on the site. For example, Arrays is folder 26 and lesson 27.
