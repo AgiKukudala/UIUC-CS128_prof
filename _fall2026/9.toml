@@ -1,0 +1,356 @@
+slug = "order-book"
+title = "Order Book"
+when = "mid November"
+summary = "Run a small stock exchange: keep buy and sell orders in two search trees and match them into trades."
+trains = "Binary search trees with parent pointers, the rule of three, and a program with many rules"
+lessons = [73, 75, 76, 35]
+about = '''
+A stock exchange keeps a list of everyone who wants to buy a stock, and at what price, and another list of everyone who wants to sell. This is the order book. When a new order comes in that agrees with one that is waiting, a trade happens.
+
+The buyers' orders are called **bids**, and the best one has the highest price. The sellers' orders are called **asks**, and the best one has the lowest price. You keep each side in a binary search tree sorted by price, so the best order is always at one end.
+'''
+spec = '''
+### Part 1: OrderBST
+
+Every node has a `parent` pointer besides `left` and `right`. The parent of the root is null. Orders are compared by price only, with the `operator<` that is given.
+
+- `Insert(node)` takes over a node that was made with `new`. A lower price goes left. An **equal** or higher one goes right.
+- `FindMin()` and `FindMax()` return the leftmost and the rightmost node, or null if the tree is empty. `IsEmpty()` says if it is.
+- `FindById(order_id)` returns the node with this order, or null. The tree is sorted by price, so you have to look everywhere.
+
+### Part 2: remove and copy
+
+- `Remove(node)` takes a node out of the tree and deletes it. A node with one child is replaced by that child. A node with two children is replaced by its successor, the leftmost node of its right subtree. Keep all parent pointers correct.
+- A copy of a tree has the same shape with its own nodes. The destructor deletes all nodes.
+
+### Part 3: PlaceOrder
+
+`PlaceOrder(type, price, shares)` gives the order the next ID, starting with 1, and returns it. It throws `std::runtime_error` if `shares` is 0, and then no ID is used up. The order is first matched against the other side:
+
+1. Take the best order on the other side. A buy order matches if that ask costs **at most** the buy price. A sell order matches if that bid offers **at least** the sell price. If there is no match, stop.
+2. Trade as many shares as both sides can. The price is always that of the order that was **waiting**. Add a `Trade` to the log.
+3. If the waiting order has no shares left, remove it. Repeat while the new order has shares left.
+
+What remains of the new order is put into its own tree, and waits.
+
+- `GetBestBid()` and `GetBestAsk()` return the best orders. They throw `std::runtime_error` if there is none.
+- `GetTradeLog()` returns all trades, the oldest first.
+
+### Part 4: change, list and print
+
+- `CancelOrder(order_id)` removes a waiting order.
+- `AmendOrder(order_id, new_price, new_shares)` changes a waiting order, which keeps its ID and side. Take it out of the book, then match it like a new order. Throw if `new_shares` is 0, and leave the order as it is.
+- Both throw `std::runtime_error` if no waiting order has this ID.
+- `GetTopN(type, n)` returns up to `n` orders of one side, from best to worst.
+- `os << book` prints the book like this, with at most five orders per side. `FormatPrice` is given. If a side is empty, the last line is `Spread: N/A`. Otherwise it is the best ask minus the best bid.
+
+```text
+=== CORN ===
+--- ASKS (best to worst, up to 5) ---
+  $4.50 x 30
+--- BIDS (best to worst, up to 5) ---
+  $4.25 x 10
+  $4.00 x 25
+--- TRADES ---
+  5 shares @ $4.50 (buy #4, sell #1)
+Spread: $0.25
+```
+
+### Part 5: ProcessOrderFile
+
+`ProcessOrderFile(filename)` carries out the orders in a file, one per line, and skips empty lines:
+
+```text
+PLACE,BUY,4.25,10
+PLACE,SELL,4.50,30
+AMEND,1,4.30,15
+CANCEL,2
+```
+
+It throws `std::runtime_error` if the file cannot be opened, or at a line with an unknown word, the wrong number of values, or something that is not a number.
+'''
+unsure = '''Two finished solutions agree on these rules. Real exchanges serve the oldest of several equal bids first. Here, equal prices go to the right in the tree, so among equal **bids** the newest is the best.'''
+
+[[code]]
+id = "order-book"
+title = "Your program"
+kind = "function"
+leaks = true
+prompt = '''Finish the tree and its tests before you start on the book. Everything in `OrderBook` relies on `Remove`.'''
+given = '''
+template <typename T>
+struct TNode {
+  explicit TNode(const T& val) : value(val) {}
+  T value;
+  TNode* left = nullptr;
+  TNode* right = nullptr;
+  TNode* parent = nullptr;
+};
+
+enum class OrderType { kBuy, kSell };
+
+struct Order {
+  double price = 0.0;
+  unsigned int shares = 0;
+  unsigned int order_id = 0;
+  OrderType type = OrderType::kBuy;
+};
+
+struct Trade {
+  double price = 0.0;
+  unsigned int shares = 0;
+  unsigned int buy_order_id = 0;
+  unsigned int sell_order_id = 0;
+};
+
+bool operator<(const Order& lhs, const Order& rhs) { return lhs.price < rhs.price; }
+
+std::string FormatPrice(double price) {
+  std::ostringstream out;
+  out << "$" << std::fixed << std::setprecision(2) << price;
+  return out.str();
+}
+
+// Used by the tests.
+TNode<Order>* MakeNode(double price, unsigned int id) {
+  return new TNode<Order>(Order{price, 10, id, OrderType::kBuy});
+}
+std::string Shape(const TNode<Order>* node) {  // (left)id(right), with ! after a wrong parent pointer
+  if (node == nullptr) { return ""; }
+  bool good = (node->left == nullptr || node->left->parent == node) && (node->right == nullptr || node->right->parent == node);
+  std::string left = node->left == nullptr ? "" : "(" + Shape(node->left) + ")";
+  std::string right = node->right == nullptr ? "" : "(" + Shape(node->right) + ")";
+  return left + std::to_string(node->value.order_id) + (good ? "" : "!") + right;
+}
+template <typename TreeType>
+std::string ShapeOf(const TreeType& tree) {
+  const TNode<Order>* node = tree.FindMin();
+  while (node != nullptr && node->parent != nullptr) { node = node->parent; }
+  return node == nullptr ? "empty" : Shape(node);
+}
+void WriteFile(const std::string& name, const std::string& text) {
+  std::ofstream(name) << text;
+}
+'''
+starter = '''
+class OrderBST {
+ public:
+  OrderBST() = default;
+
+  // ---- Part 1
+  void Insert(TNode<Order>* node) { delete node; }
+  TNode<Order>* FindMin() const { return nullptr; }
+  TNode<Order>* FindMax() const { return nullptr; }
+  TNode<Order>* FindById(unsigned int order_id) const { return nullptr; }
+  bool IsEmpty() const { return root_ == nullptr; }
+
+  // ---- Part 2
+  void Remove(TNode<Order>* node) {
+    // TODO
+  }
+  OrderBST(const OrderBST& rhs) {
+    // TODO
+  }
+  OrderBST& operator=(const OrderBST& rhs) {
+    // TODO
+    return *this;
+  }
+  ~OrderBST() {
+    // TODO
+  }
+
+ private:
+  TNode<Order>* root_ = nullptr;
+};
+
+class OrderBook {
+ public:
+  explicit OrderBook(const std::string& ticker) : ticker_(ticker) {}
+
+  // ---- Part 3
+  unsigned int PlaceOrder(OrderType type, double price, unsigned int shares) { return 0; }
+  Order GetBestBid() const { return Order(); }
+  Order GetBestAsk() const { return Order(); }
+  const std::vector<Trade>& GetTradeLog() const { return trade_log_; }
+
+  // ---- Part 4
+  void CancelOrder(unsigned int order_id) {
+    // TODO
+  }
+  void AmendOrder(unsigned int order_id, double new_price, unsigned int new_shares) {
+    // TODO
+  }
+  std::vector<Order> GetTopN(OrderType type, unsigned int n) const { return {}; }
+  friend std::ostream& operator<<(std::ostream& os, const OrderBook& book);
+
+  // ---- Part 5
+  void ProcessOrderFile(const std::string& filename) {
+    // TODO
+  }
+
+ private:
+  OrderBST bids_;
+  OrderBST asks_;
+  std::string ticker_;
+  unsigned int next_order_id_ = 1;
+  std::vector<Trade> trade_log_;
+};
+
+std::ostream& operator<<(std::ostream& os, const OrderBook& book) {
+  // TODO
+  return os;
+}
+'''
+hint = '''
+- **Part 1:** walk down with two pointers, the current node and its parent. When the current one is null, attach the new node to the parent.
+- **Part 2:** write one helper that puts a child, possibly null, in the place of a node: it fixes the root or one side of the parent, and the parent of the child. All three cases of `Remove` can use it. With two children, take care when the successor is the direct right child.
+- **Part 3:** write `MatchIncoming(Order& incoming)`, which reduces the shares of the order it gets. Look for the best order again in every round, since the last one may be gone.
+- **Part 4:** `AmendOrder` can remove the node, call `MatchIncoming` and insert what is left. Copy the order **before** you remove its node. For `GetTopN`, an in-order walk gives asks from best to worst, and the same walk with left and right swapped gives bids.
+- **Part 5:** split each line at the commas and check the number of values first. `std::stod` throws `std::invalid_argument` for text that is no number, so catch it and throw the right exception. It also accepts `12abc`: its second argument tells you where it stopped.
+'''
+takeaway = '''The tree knows nothing about trading, and the book never touches `left` or `right` except to list orders. Because the two are separate, you could replace the tree later without changing a rule of the exchange.'''
+[[code.tests]]
+run = '''// Part 1: insert and find
+OrderBST tree;
+std::cout << tree.IsEmpty() << (tree.FindMin() == nullptr) << (tree.FindMax() == nullptr) << (tree.FindById(1) == nullptr) << " ";
+unsigned int id = 0;
+for (double price : {50.0, 30.0, 70.0, 30.0, 60.0, 50.0}) { tree.Insert(MakeNode(price, ++id)); }
+std::cout << ShapeOf(tree) << " " << tree.IsEmpty() << " min " << tree.FindMin()->value.order_id << " max " << tree.FindMax()->value.order_id
+          << " " << tree.FindById(5)->value.price << " " << (tree.FindById(9) == nullptr);'''
+expect = "1111 (2(4))1(((6)5)3) 0 min 2 max 3 60 1"
+[[code.tests]]
+run = '''// Part 2: remove a leaf, a node with one child, and nodes with two
+OrderBST tree;
+unsigned int id = 0;
+for (double price : {50.0, 30.0, 80.0, 20.0, 60.0, 90.0, 70.0}) { tree.Insert(MakeNode(price, ++id)); }
+std::cout << ShapeOf(tree) << "\n";
+for (unsigned int gone : {4, 1, 3, 2, 5}) {
+  tree.Remove(tree.FindById(gone));
+  std::cout << ShapeOf(tree) << "\n";
+}'''
+expect = "((4)2)1((5(7))3(6))\n(2)1((5(7))3(6))\n(2)5((7)3(6))\n(2)5((7)6)\n5((7)6)\n(7)6"
+[[code.tests]]
+run = '''// Part 2: down to nothing, and up again
+OrderBST tree;
+tree.Insert(MakeNode(5, 1));
+tree.Insert(MakeNode(4, 2));
+tree.Remove(tree.FindById(1));
+std::cout << ShapeOf(tree) << " ";
+tree.Remove(tree.FindById(2));
+std::cout << ShapeOf(tree) << tree.IsEmpty() << " ";
+tree.Insert(MakeNode(6, 3));
+std::cout << ShapeOf(tree);'''
+expect = "2 empty1 3"
+[[code.tests]]
+run = '''// Part 2: copies
+OrderBST tree;
+unsigned int id = 0;
+for (double price : {5.0, 3.0, 8.0, 7.0}) { tree.Insert(MakeNode(price, ++id)); }
+OrderBST copy(tree);
+OrderBST assigned;
+assigned.Insert(MakeNode(1, 9));
+assigned = tree;
+const OrderBST& alias = assigned;
+assigned = alias;
+OrderBST empty;
+OrderBST copy_of_empty(empty);
+tree.Remove(tree.FindById(1));
+copy.Insert(MakeNode(4, 5));
+std::cout << ShapeOf(tree) << " " << ShapeOf(copy) << " " << ShapeOf(assigned) << " " << ShapeOf(copy_of_empty);
+assigned = empty;
+std::cout << " " << ShapeOf(assigned);'''
+expect = "(2)4(3) (2(5))1((4)3) (2)1((4)3) empty empty"
+[[code.tests]]
+run = '''// Part 3: orders that wait
+OrderBook book("CORN");
+int refused = 0;
+try { book.GetBestBid(); } catch (const std::runtime_error&) { ++refused; }
+try { book.GetBestAsk(); } catch (const std::runtime_error&) { ++refused; }
+try { book.PlaceOrder(OrderType::kBuy, 4, 0); } catch (const std::runtime_error&) { ++refused; }
+std::cout << refused << " " << book.PlaceOrder(OrderType::kBuy, 4.0, 10) << book.PlaceOrder(OrderType::kBuy, 4.25, 20)
+          << book.PlaceOrder(OrderType::kSell, 4.75, 30) << book.PlaceOrder(OrderType::kSell, 4.5, 40) << " ";
+std::cout << book.GetBestBid().order_id << ":" << book.GetBestBid().shares << " " << book.GetBestAsk().order_id << ":" << book.GetBestAsk().shares
+          << " " << book.GetTradeLog().size();'''
+expect = "3 1234 2:20 4:40 0"
+[[code.tests]]
+run = '''// Part 3: one buy order against several asks
+OrderBook book("CORN");
+book.PlaceOrder(OrderType::kSell, 4.5, 10);
+book.PlaceOrder(OrderType::kSell, 4.75, 10);
+book.PlaceOrder(OrderType::kSell, 5.0, 10);
+book.PlaceOrder(OrderType::kBuy, 4.75, 25);
+for (const Trade& t : book.GetTradeLog()) { std::cout << t.shares << "@" << t.price << " " << t.buy_order_id << "/" << t.sell_order_id << ", "; }
+std::cout << "bid " << book.GetBestBid().order_id << ":" << book.GetBestBid().shares << " ask " << book.GetBestAsk().order_id;'''
+expect = "10@4.5 4/1, 10@4.75 4/2, bid 4:5 ask 3"
+[[code.tests]]
+run = '''// Part 3: sell orders, at the price of the bid that was waiting
+OrderBook book("CORN");
+book.PlaceOrder(OrderType::kBuy, 4.0, 10);
+book.PlaceOrder(OrderType::kBuy, 4.5, 10);
+book.PlaceOrder(OrderType::kSell, 4.25, 4);
+book.PlaceOrder(OrderType::kSell, 3.5, 11);
+for (const Trade& t : book.GetTradeLog()) { std::cout << t.shares << "@" << t.price << " " << t.buy_order_id << "/" << t.sell_order_id << ", "; }
+std::cout << "bid " << book.GetBestBid().order_id << ":" << book.GetBestBid().shares;
+try { book.GetBestAsk(); } catch (const std::runtime_error&) { std::cout << " no asks"; }'''
+expect = "4@4.5 2/3, 6@4.5 2/4, 5@4 1/4, bid 1:5 no asks"
+[[code.tests]]
+run = '''// Part 4: cancel and amend
+OrderBook book("CORN");
+book.PlaceOrder(OrderType::kBuy, 4.0, 10);
+book.PlaceOrder(OrderType::kBuy, 4.1, 10);
+book.PlaceOrder(OrderType::kSell, 5.0, 8);
+book.CancelOrder(2);
+book.AmendOrder(3, 4.9, 6);
+std::cout << book.GetBestBid().order_id << " " << book.GetBestAsk().order_id << ":" << book.GetBestAsk().shares << "@" << book.GetBestAsk().price;
+int refused = 0;
+try { book.CancelOrder(2); } catch (const std::runtime_error&) { ++refused; }
+try { book.AmendOrder(7, 1, 1); } catch (const std::runtime_error&) { ++refused; }
+try { book.AmendOrder(1, 9, 0); } catch (const std::runtime_error&) { ++refused; }
+book.AmendOrder(1, 5.0, 9);
+std::cout << " " << refused << " " << book.GetTradeLog().size() << " " << book.GetTradeLog().at(0).price << " " << book.GetBestBid().order_id << ":"
+          << book.GetBestBid().shares << " " << book.PlaceOrder(OrderType::kSell, 9, 1);'''
+expect = "1 3:6@4.9 3 1 4.9 1:3 4"
+[[code.tests]]
+run = '''// Part 4: the top orders
+OrderBook book("CORN");
+for (double price : {4.0, 3.5, 4.2, 3.8}) { book.PlaceOrder(OrderType::kBuy, price, 1); }
+for (double price : {5.0, 6.0, 4.6}) { book.PlaceOrder(OrderType::kSell, price, 1); }
+for (const Order& o : book.GetTopN(OrderType::kBuy, 3)) { std::cout << o.price << " "; }
+std::cout << "| ";
+for (const Order& o : book.GetTopN(OrderType::kSell, 9)) { std::cout << o.price << " "; }
+std::cout << "| " << book.GetTopN(OrderType::kSell, 0).size() << OrderBook("X").GetTopN(OrderType::kBuy, 2).size();'''
+expect = "4.2 4 3.8 | 4.6 5 6 | 00"
+[[code.tests]]
+run = '''// Part 4: print an empty book
+std::cout << OrderBook("CORN");'''
+expect = "=== CORN ===\n--- ASKS (best to worst, up to 5) ---\n--- BIDS (best to worst, up to 5) ---\n--- TRADES ---\nSpread: N/A"
+[[code.tests]]
+run = '''// Part 4: print a full book
+OrderBook book("CORN");
+book.PlaceOrder(OrderType::kSell, 4.5, 35);
+book.PlaceOrder(OrderType::kBuy, 4.0, 25);
+book.PlaceOrder(OrderType::kBuy, 4.25, 10);
+book.PlaceOrder(OrderType::kBuy, 4.5, 5);
+for (double price : {3.5, 3.25, 3.0, 2.75}) { book.PlaceOrder(OrderType::kBuy, price, 1); }
+std::cout << book;'''
+expect = "=== CORN ===\n--- ASKS (best to worst, up to 5) ---\n  $4.50 x 30\n--- BIDS (best to worst, up to 5) ---\n  $4.25 x 10\n  $4.00 x 25\n  $3.50 x 1\n  $3.25 x 1\n  $3.00 x 1\n--- TRADES ---\n  5 shares @ $4.50 (buy #4, sell #1)\nSpread: $0.25"
+[[code.tests]]
+run = '''// Part 5: a file of orders
+WriteFile("orders.csv", "PLACE,BUY,4.25,10\n\nPLACE,SELL,4.50,30\nAMEND,1,4.30,15\nPLACE,SELL,4.75,5\nCANCEL,3\nPLACE,BUY,4.5,12\n");
+OrderBook book("CORN");
+book.ProcessOrderFile("orders.csv");
+std::cout << book.GetBestBid().order_id << ":" << book.GetBestBid().shares << "@" << book.GetBestBid().price << " " << book.GetBestAsk().order_id << ":"
+          << book.GetBestAsk().shares << " " << book.GetTradeLog().size() << " " << book.GetTopN(OrderType::kSell, 5).size();'''
+expect = "1:15@4.3 2:18 1 1"
+[[code.tests]]
+run = '''// Part 5: files with mistakes
+std::string bad[] = {"SELL,1,2,3", "PLACE,HOLD,4,1", "PLACE,BUY,4", "CANCEL,1,2", "PLACE,BUY,cheap,1", "AMEND,1,4,many", "CANCEL,8"};
+int refused = 0;
+for (const std::string& line : bad) {
+  WriteFile("bad.csv", "PLACE,BUY,1.5,2\n" + line + "\n");
+  OrderBook book("CORN");
+  try { book.ProcessOrderFile("bad.csv"); } catch (const std::runtime_error&) { refused += book.GetBestBid().shares == 2 ? 1 : 0; }
+}
+try { OrderBook("CORN").ProcessOrderFile("missing.csv"); } catch (const std::runtime_error&) { ++refused; }
+std::cout << refused;'''
+expect = "8"

@@ -7,6 +7,7 @@ import re
 
 import build as B
 import exams
+import fall
 import mps
 import practice
 import objectives
@@ -66,7 +67,7 @@ def exercise_data(q):
     return {
         "title": q["title"], "kind": q["kind"], "lang": lang, "prompt": md(q["prompt"]),
         "given": code_lines(q["given"], lang, False) if q.get("given") else "",
-        "starter": q["starter"].strip("\n") + "\n", "solution": q["solution"].strip("\n") + "\n",
+        "starter": q["starter"].strip("\n") + "\n", "solution": q["solution"].strip("\n") + "\n" if "solution" in q else "",
         "hint": md(q["hint"]), "takeaway": inline(q["takeaway"]), "saveAs": q.get("save_as", ""),
         "tests": [{"run": t.get("run", "").strip("\n"), "stdin": t.get("stdin", ""),
                    "args": t.get("args", []), "expect": t["expect"].strip("\n")} for t in q["tests"]],
@@ -154,7 +155,7 @@ def topbar(base, here):
     def link(href, label, key, extra=""):
         cur = ' aria-current="page"' if key == here else ""
         return f'<a href="{base}{href}"{cur}>{label}{extra}</a>'
-    in_tests = ' class="here"' if here in ("tests", "quiz") else ""
+    in_tests = ' class="here"' if here in ("tests", "quiz", "fall") else ""
     return f"""<header class="topbar">
   <a class="brand" href="{base}index.html"><strong>CS 128</strong><span>Study site</span></a>
   <nav aria-label="Site">
@@ -166,6 +167,7 @@ def topbar(base, here):
     <details class="drop" data-drop><summary{in_tests}>Tests</summary><div>
       {link("practice-tests.html", "Practice tests", "tests")}
       {link("quiz-practice.html", "Quiz practice", "quiz")}
+      {link(fall.PAGE, "Fall 2026 MPs", "fall")}
     </div></details>
     {link("machine-problems.html", "MPs", "mps")}
   </nav>
@@ -533,7 +535,7 @@ def build_exam():
 
 
 def build_sitemap(built):
-    paths = ["", "proficiency-exam.html", "practice-tests.html", practice.PAGE] + mps.pages() + [f"practice-test-{n}.html" for n in exams.numbers()] \
+    paths = ["", "proficiency-exam.html", "practice-tests.html", practice.PAGE] + fall.pages() + mps.pages() + [f"practice-test-{n}.html" for n in exams.numbers()] \
         + ["objectives.html"] + [objectives.href(objectives.load(n)) for n in objectives.numbers()] + [f"lessons/{B.slug(n)}.html" for n in built]
     urls = "".join(f"<url><loc>{SITE}{p}</loc></url>\n" for p in paths)
     (ROOT / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -554,7 +556,7 @@ def build_index(info):
 {topbar("", "index")}
 <main class="wide">
   <h1 class="site-title">CS 128 study guide</h1>
-  <p class="intro">Free, unofficial C++ lessons and practice questions for CS 128 at the University of Illinois (UIUC). Taking the prof exam? <a href="proficiency-exam.html">Read the exam guide</a> first, then take the <a href="practice-tests.html">seven practice tests</a>. For short coding problems, use the <a href="quiz-practice.html">quiz practice</a>, and for larger programs, the <a href="machine-problems.html">six machine problems</a>. To check yourself against the goals of the course, work through the <a href="objectives.html">problems for each objective</a>.</p>
+  <p class="intro">Free, unofficial C++ lessons and practice questions for CS 128 at the University of Illinois (UIUC). Taking the prof exam? <a href="proficiency-exam.html">Read the exam guide</a> first, then take the <a href="practice-tests.html">seven practice tests</a>. For short coding problems, use the <a href="quiz-practice.html">quiz practice</a>, and for larger programs, the <a href="machine-problems.html">six machine problems</a> or the <a href="fall-2026-mps.html">recreated Fall 2026 MPs</a>. To check yourself against the goals of the course, work through the <a href="objectives.html">problems for each objective</a>.</p>
   <section class="today" data-today></section>
   <nav class="jump" aria-label="Jump to week"><span>Week</span>{jump}</nav>
   {weeks}
@@ -601,6 +603,7 @@ def build_all():
             exercises[f"{n:02d}.{q['id']}"] = {k: q[k] for k in ("kind", "given", "tests", "leaks", "save_as") if k in q}
     exercises.update(exams.exercises())
     exercises.update(mps.exercises())
+    exercises.update(fall.exercises())
     exercises.update(practice.exercises())
     exercises.update(objectives.exercises())
     keep = {f"{B.slug(n)}.html" for n in built}
@@ -619,6 +622,7 @@ def build_all():
     build_exam()
     exams.build_all()
     mps.build_all()
+    fall.build_all()
     practice.build_all()
     objectives.build_all()
     build_sitemap(built)

@@ -124,7 +124,7 @@
       holder,
       el("div", {"class": "actions"}, offline ? null : run,
         el("button", {type: "button", text: "Start over", on: {click: restart}}),
-        solve),
+        ex.solution ? solve : null),
       result,
       el("details", {"class": "hint"}, el("summary", {text: "Hint"}), el("div", {"class": "prose", html: ex.hint})),
       el("details", {"class": "tests"}, el("summary", {text: "What the " + S.plural(ex.tests.length, "test") + " check"}),

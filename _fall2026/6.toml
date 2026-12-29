@@ -1,0 +1,269 @@
+slug = "naive-database"
+title = "Naive Database"
+when = "the end of October"
+summary = "Build a small database whose tables can hold strings, whole numbers and decimals side by side."
+trains = "void pointers, casts, arrays that grow, and deep copies of objects that own other objects"
+lessons = [40, 47, 48, 55]
+about = '''
+A column of a table can hold strings, `int`s or `double`s, and you only learn which while the program runs. An array has a single type, so how can a row mix them?
+
+The answer here is an array of `void*`. Every cell is an object of its own on the free store, and the row stores only its address. A `void*` does not know what it points to, so the table must remember the type of every column and cast the pointer back before it uses or deletes the cell.
+'''
+spec = '''
+### The layout of a table
+
+- `col_descs_` lists the columns in order, each with a name and a `DataType`.
+- `rows_` maps the ID of a row to its array of cells. The first row gets ID 0, the next one 1, and so on. An ID is never used again, even after its row is deleted. `next_unique_id_` holds the next one.
+- Every row array has room for `row_col_capacity_` cells. That is 2 at first. When a column is added and there is no room left, the capacity **doubles**: every row gets a larger array, and its cells move over.
+
+### Part 1: columns and rows
+
+- `AddColumn({name, type})` adds a column at the end. Rows that already exist get a new cell in it: an empty string, `0` or `0.0`.
+- `AddRow({...})` gets one string for every column and converts it to the type of the column. If the number of strings does not match the number of columns, throw `std::invalid_argument`.
+- `os << table` prints the columns, then the rows in the order of their IDs. Values are separated by a comma and a space:
+
+```text
+city(std::string), people(int), area(double)
+Urbana, 38336, 30.7
+Savoy, 8857, 8.3
+```
+
+### Part 2: delete
+
+- `DeleteColumnByIdx(col_idx)` deletes a column and its cell in every row, and the later columns move one place to the left. Throw `std::out_of_range` if there is no such column, and `std::runtime_error` if it is the only column and the table still has rows.
+- `DeleteRowById(id)` deletes a row with all its cells. Throw `std::out_of_range` if there is no such row.
+
+### Part 3: copies
+
+The copy constructor and the assignment operator of `DbTable` copy every cell, so that the two tables share nothing. The copy keeps the row IDs and goes on counting from the same number. Assigning a table to itself changes nothing. The destructor deletes everything.
+
+### Part 4: Database
+
+- `CreateTable(table_name)` adds an empty table, and `GetTable(table_name)` returns a reference to it.
+- `DropTable(table_name)` deletes a table. Throw `std::out_of_range` if there is no table with this name.
+- The database owns its tables, so it needs the rule of three as well.
+- `os << database` prints every table in alphabetical order of the names: a line such as `Table: cities`, then the table.
+'''
+unsure = '''Two finished solutions disagree on a few details, so the tests accept any exception from `DeleteRowById` and `DropTable`, and never create the same table twice. The `Table:` line comes from the newer solution only.'''
+
+[[code]]
+id = "naive-database"
+title = "Your program"
+kind = "function"
+leaks = true
+prompt = '''Draw one row before you start: the map entry, the array of pointers, and the objects that the pointers lead to. Each of these three levels has to be created, copied and deleted.'''
+given = '''
+enum class DataType { kString, kDouble, kInt };
+'''
+starter = '''
+class DbTable {
+ public:
+  DbTable() = default;
+
+  // ---- Part 1
+  void AddColumn(const std::pair<std::string, DataType>& col_desc) {
+    // TODO
+  }
+  void AddRow(const std::initializer_list<std::string>& col_data) {
+    // TODO
+  }
+  friend std::ostream& operator<<(std::ostream& os, const DbTable& table);
+
+  // ---- Part 2
+  void DeleteColumnByIdx(unsigned int col_idx) {
+    // TODO
+  }
+  void DeleteRowById(unsigned int id) {
+    // TODO
+  }
+
+  // ---- Part 3
+  DbTable(const DbTable& rhs) {
+    // TODO
+  }
+  DbTable& operator=(const DbTable& rhs) {
+    // TODO
+    return *this;
+  }
+  ~DbTable() {
+    // TODO
+  }
+
+ private:
+  unsigned int next_unique_id_ = 0;
+  unsigned int row_col_capacity_ = 2;
+  std::map<unsigned int, void**> rows_;
+  std::vector<std::pair<std::string, DataType>> col_descs_;
+};
+
+std::ostream& operator<<(std::ostream& os, const DbTable& table) {
+  // TODO
+  return os;
+}
+
+// ---- Part 4
+class Database {
+ public:
+  Database() = default;
+  void CreateTable(const std::string& table_name) { tables_[table_name] = nullptr; }
+  void DropTable(const std::string& table_name) {
+    // TODO
+  }
+  DbTable& GetTable(const std::string& table_name) { return *tables_.at(table_name); }
+  Database(const Database& rhs) {
+    // TODO
+  }
+  Database& operator=(const Database& rhs) {
+    // TODO
+    return *this;
+  }
+  ~Database() {
+    // TODO
+  }
+  friend std::ostream& operator<<(std::ostream& os, const Database& db);
+
+ private:
+  std::map<std::string, DbTable*> tables_;
+};
+
+std::ostream& operator<<(std::ostream& os, const Database& db) {
+  // TODO
+  return os;
+}
+'''
+hint = '''
+- **Part 1:** the same `switch` over the three types appears again and again. Put it into private helpers: one that creates a cell from a string, one that copies a cell and one that deletes a cell. `static_cast<std::string*>(row[i])` gives a pointer its type back.
+- **Part 2:** delete the cell first, then close the gap by moving the pointers after it. Check for all errors before you change anything. For a whole row: delete the cells, then the array, then the map entry.
+- **Part 3:** the copy needs arrays of the same capacity, not only of the same length. In the assignment operator, delete your own rows after the check for self-assignment.
+- **Part 4:** `new DbTable(*table)` uses the copy constructor from part 3, and `delete` its destructor. If those are right, this part is short.
+'''
+takeaway = '''Deleting through a `void*` is undefined behavior, because the compiler no longer knows which destructor to run. That is why the type has to be stored next to the pointer.'''
+[[code.tests]]
+run = '''// Part 1: columns first, then rows
+DbTable t;
+t.AddColumn({"city", DataType::kString});
+t.AddColumn({"people", DataType::kInt});
+t.AddColumn({"area", DataType::kDouble});
+t.AddRow({"Urbana", "38336", "30.7"});
+t.AddRow({"Savoy", "8857", "8.3"});
+std::cout << t;'''
+expect = "city(std::string), people(int), area(double)\nUrbana, 38336, 30.7\nSavoy, 8857, 8.3"
+[[code.tests]]
+run = '''// Part 1: new columns for rows that already exist
+DbTable t;
+t.AddColumn({"id", DataType::kInt});
+t.AddRow({"7"});
+t.AddColumn({"a", DataType::kDouble});
+t.AddColumn({"b", DataType::kInt});
+t.AddColumn({"c", DataType::kString});
+t.AddColumn({"d", DataType::kInt});
+t.AddRow({"8", "1.5", "-2", "x y", "4"});
+std::cout << t;'''
+expect = "id(int), a(double), b(int), c(std::string), d(int)\n7, 0, 0, , 0\n8, 1.5, -2, x y, 4"
+[[code.tests]]
+run = '''// Part 1: the wrong number of values
+DbTable t;
+t.AddColumn({"x", DataType::kInt});
+t.AddColumn({"y", DataType::kInt});
+int refused = 0;
+try { t.AddRow({"1"}); } catch (const std::invalid_argument&) { ++refused; }
+try { t.AddRow({"1", "2", "3"}); } catch (const std::invalid_argument&) { ++refused; }
+t.AddRow({"1", "2"});
+std::cout << refused << "\n" << t;'''
+expect = "2\nx(int), y(int)\n1, 2"
+[[code.tests]]
+run = '''// Part 2: delete columns
+DbTable t;
+t.AddColumn({"a", DataType::kString});
+t.AddColumn({"b", DataType::kInt});
+t.AddColumn({"c", DataType::kString});
+t.AddRow({"one", "1", "uno"});
+t.AddRow({"two", "2", "dos"});
+t.DeleteColumnByIdx(1);
+std::cout << t;
+t.AddColumn({"d", DataType::kDouble});
+t.DeleteColumnByIdx(0);
+std::cout << t;'''
+expect = "a(std::string), c(std::string)\none, uno\ntwo, dos\nc(std::string), d(double)\nuno, 0\ndos, 0"
+[[code.tests]]
+run = '''// Part 2: columns that cannot be deleted
+DbTable t;
+t.AddColumn({"only", DataType::kInt});
+int refused = 0;
+try { t.DeleteColumnByIdx(1); } catch (const std::out_of_range&) { ++refused; }
+t.AddRow({"5"});
+try { t.DeleteColumnByIdx(0); } catch (const std::runtime_error&) { ++refused; }
+std::cout << refused << "\n" << t;
+t.DeleteRowById(0);
+t.DeleteColumnByIdx(0);
+t.AddColumn({"new", DataType::kString});
+std::cout << t;'''
+expect = "2\nonly(int)\n5\nnew(std::string)"
+[[code.tests]]
+run = '''// Part 2: delete rows, and never use an ID again
+DbTable t;
+t.AddColumn({"n", DataType::kString});
+for (std::string name : {"zero", "one", "two"}) { t.AddRow({name}); }
+t.DeleteRowById(1);
+t.DeleteRowById(2);
+t.AddRow({"three"});
+int refused = 0;
+for (unsigned int id : {1, 2, 4}) {
+  try { t.DeleteRowById(id); } catch (const std::exception&) { ++refused; }
+}
+std::cout << refused << "\n" << t;
+t.DeleteRowById(3);
+std::cout << t;'''
+expect = "3\nn(std::string)\nzero\nthree\nn(std::string)\nzero"
+[[code.tests]]
+run = '''// Part 3: copies share nothing
+DbTable t;
+t.AddColumn({"n", DataType::kString});
+t.AddColumn({"v", DataType::kDouble});
+t.AddRow({"a", "1.25"});
+t.AddRow({"b", "2.5"});
+t.DeleteRowById(0);
+DbTable copy(t);
+DbTable assigned;
+assigned.AddColumn({"old", DataType::kInt});
+assigned.AddRow({"1"});
+assigned = t;
+const DbTable& alias = assigned;
+assigned = alias;
+t.DeleteRowById(1);
+copy.AddColumn({"w", DataType::kInt});
+copy.AddRow({"c", "3", "9"});
+copy.DeleteRowById(2);
+assigned.AddRow({"d", "4"});
+std::cout << t << copy << assigned;'''
+expect = "n(std::string), v(double)\nn(std::string), v(double), w(int)\nb, 2.5, 0\nn(std::string), v(double)\nb, 2.5\nd, 4"
+[[code.tests]]
+run = '''// Part 4: several tables
+Database db;
+db.CreateTable("pets");
+db.CreateTable("cities");
+db.GetTable("pets").AddColumn({"name", DataType::kString});
+db.GetTable("pets").AddRow({"Milo"});
+db.GetTable("cities").AddColumn({"zip", DataType::kInt});
+std::cout << db;
+db.DropTable("cities");
+int refused = 0;
+try { db.DropTable("cities"); } catch (const std::exception&) { ++refused; }
+std::cout << refused << "\n" << db;'''
+expect = "Table: cities\nzip(int)\nTable: pets\nname(std::string)\nMilo\n1\nTable: pets\nname(std::string)\nMilo"
+[[code.tests]]
+run = '''// Part 4: copy a whole database
+Database db;
+db.CreateTable("t");
+db.GetTable("t").AddColumn({"n", DataType::kInt});
+db.GetTable("t").AddRow({"1"});
+Database copy(db);
+Database assigned;
+assigned.CreateTable("gone");
+assigned = db;
+const Database& alias = assigned;
+assigned = alias;
+db.GetTable("t").AddRow({"2"});
+copy.DropTable("t");
+std::cout << db << "[" << copy << "]\n" << assigned;'''
+expect = "Table: t\nn(int)\n1\n2\n[]\nTable: t\nn(int)\n1"

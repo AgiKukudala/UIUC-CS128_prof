@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cs128-token" content="__CS128_TOKEN__">
+<title>Battleship With a Blast: Fall 2026 MP 8, recreated | CS 128 practice, UIUC</title>
+<meta name="description" content="A naval game in which a ship sinks when you hit its center, and the explosion can take others with it. An unofficial recreation of a CS 128 machine problem…">
+<link rel="canonical" href="https://agikukudala.github.io/UIUC-CS128_prof/fall-2026-mp-8-battleship.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Battleship With a Blast: Fall 2026 MP 8, recreated | CS 128 practice, UIUC">
+<meta property="og:url" content="https://agikukudala.github.io/UIUC-CS128_prof/fall-2026-mp-8-battleship.html">
+<meta property="og:image" content="https://agikukudala.github.io/UIUC-CS128_prof/docs/question.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:description" content="A naval game in which a ship sinks when you hit its center, and the explosion can take others with it. An unofficial recreation of a CS 128 machine problem…">
+<script>try{var r=document.documentElement,g=function(k){return localStorage.getItem('cs128v2:'+k)},t=g('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');r.dataset.theme=t;r.dataset.look=g(t)||''}catch(e){}</script>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body class="mp">
+<header class="topbar">
+  <a class="brand" href="index.html"><strong>CS 128</strong><span>Study site</span></a>
+  <nav aria-label="Site">
+    <a href="index.html">Lessons</a>
+    <a href="review.html">Review<span class="badge" data-due hidden></span></a>
+    <a href="objectives.html">Objectives</a>
+    <a href="playground.html">Playground</a>
+    <a href="proficiency-exam.html">Prof exam</a>
+    <details class="drop" data-drop><summary class="here">Tests</summary><div>
+      <a href="practice-tests.html">Practice tests</a>
+      <a href="quiz-practice.html">Quiz practice</a>
+      <a href="fall-2026-mps.html" aria-current="page">Fall 2026 MPs</a>
+    </div></details>
+    <a href="machine-problems.html">MPs</a>
+  </nav>
+  <div class="tools">
+    <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
+    <button class="colors" type="button" data-colors aria-label="Choose the site's colors" title="Colors" hidden><i aria-hidden="true"></i></button>
+    <button class="theme" type="button" data-theme-toggle aria-label="Switch between light and dark mode"><i aria-hidden="true"></i></button>
+  </div>
+</header>
+<div class="offline" data-offline hidden></div>
+
+<main class="narrow">
+  <header>
+    <p class="eyebrow">Fall 2026 MP 8 of 10, recreated</p>
+    <h1>Battleship With a Blast</h1>
+    <p class="lede">A naval game in which a ship sinks when you hit its center, and the explosion can take others with it.</p>
+  </header>
+  <p class="muted"><strong>Assigned around:</strong> early November.<br><strong>You practice:</strong> Doubly linked lists, objects that own objects, and turning long rules into small functions.<br><strong>Reread first if you need to:</strong> <a href="lessons/57-doubly-linked-lists.html">Doubly linked lists</a>, <a href="lessons/48-copy-semantics.html">Copy semantics</a>, <a href="lessons/49-copy-semantics-continued.html">Copy semantics, continued</a>, <a href="lessons/43-two-dimensional-arrays-on-the-free-store.html">Two-dimensional arrays on the free store</a>.</p>
+  <article class="prose"><p>You know the game: ships are hidden on a grid, and players fire at squares. This version has a twist. Every ship is a doubly linked list of segments, and a hit removes one segment from the list. Hit the segment that is the <strong>center</strong> at this moment, and the whole ship goes down at once. It explodes, and the blast hits everything nearby, which can sink more ships.</p>
+<p>This is the longest set of rules of the semester. Read all of it before you write any code.</p>
+  <h2>What to build</h2>
+  <p>Rows and columns count from 0 at the top left. If a square is off the board, <code>Fire</code>, <code>Repair</code>, <code>StateAt</code> and <code>ShipAt</code> throw <code>std::out_of_range</code>.</p>
+<h3>Part 1: Ship</h3>
+<p>A <code>Ship</code> is a doubly linked list of <code>Segment</code>s. The first one is the bow, the last one the stern. Every segment remembers its square and its <code>original_index</code>: its position when the ship was built, counted from 0 at the bow.</p>
+<ul>
+<li><code>Append(row, col, original_index)</code> adds a segment at the stern and returns its address.</li>
+<li><code>Bow()</code>, <code>Stern()</code> and <code>Length()</code> do what their names say. The first two return null if no segments are left, and then <code>IsSunk()</code> is true.</li>
+<li><code>Center()</code> returns the segment at position <code>(length - 1) / 2</code>, counted from the bow with whole-number division. With 5 segments that is the third one, and with 4 it is the second. For a ship without segments it is null.</li>
+<li><code>Remove(segment)</code> takes this segment out of the list and deletes it. <code>Clear()</code> deletes all of them.</li>
+<li><code>InsertInOrder(row, col, original_index)</code> puts a new segment where its <code>original_index</code> belongs, and returns its address.</li>
+<li>A copy of a ship has its own segments. The destructor deletes them.</li>
+</ul>
+<h3>Part 2: a board with ships</h3>
+<p><code>Board(rows, cols)</code> is a grid of <code>Cell</code>s, all water. It throws <code>std::invalid_argument</code> if either number is 0.</p>
+<p><code>PlaceShip(id, row, col, length, orientation)</code> places a ship with its bow at this square. The other segments follow to the right, down, down and to the right, or down and to the left. It throws <code>std::invalid_argument</code> and changes nothing if:</p>
+<ul>
+<li><code>id</code> is not a capital letter, or is already used, or the length is 0</li>
+<li>a part of the ship would be off the board</li>
+<li>a square is already taken, or has been fired at</li>
+<li>a square is directly above, below, left or right of another ship. Diagonal neighbors are fine</li>
+</ul>
+<p>These functions look at the board:</p>
+<ul>
+<li><code>ShipAt(row, col)</code> returns the ID of the ship that was placed there, even after it was hit, or <code>.</code> for water.</li>
+<li><code>StateAt(row, col)</code> returns <code>kUnfired</code>, <code>kMiss</code> or <code>kHit</code>.</li>
+<li><code>IsSunk(id)</code> throws <code>std::invalid_argument</code> if no ship has this ID. <code>ShipsAfloat()</code> counts the ships that are not sunk.</li>
+<li><code>Render(reveal)</code> draws the board, with a line break after every row:</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Square</th>
+<th>Character</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Any square of a sunk ship</td>
+<td>its ID as a small letter</td>
+</tr>
+<tr>
+<td>Water that was hit</td>
+<td><code>o</code></td>
+</tr>
+<tr>
+<td>A hit square of a ship still afloat</td>
+<td><code>X</code></td>
+</tr>
+<tr>
+<td>An unfired square of a ship, only if <code>reveal</code> is true</td>
+<td>its ID</td>
+</tr>
+<tr>
+<td>Everything else</td>
+<td><code>.</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3>Part 3: Fire</h3>
+<p><code>Fire(row, col)</code> returns a <code>ShotReport</code>. If the square was fired at before, or was hit by a blast, the target is <code>kRepeat</code>, the sets are empty and nothing changes.</p>
+<p>Otherwise <code>target</code> says what the shot itself did: <code>kMiss</code> for water, <code>kSunk</code> for the center of a ship, <code>kHit</code> for another segment. Then the shot is worked out in <strong>waves</strong>. The first wave is only the square you fired at.</p>
+<ol>
+<li>Find the centers. Every ship whose center, as it is <strong>before</strong> this wave, lies in the wave will sink.</li>
+<li>Go through the squares of the wave. Water becomes a miss. A segment of a ship that will not sink becomes a hit and is removed from its ship. A square of a ship that will sink counts as a hit.</li>
+<li>Sink those ships: all their squares become <code>kHit</code>, and their segments are gone.</li>
+<li>The next wave is the blast of the ships that just sank. It has every square that is still unfired and at most 2 steps away from any square of such a ship, counting steps up, down, left and right. That includes squares of the ship that were hit long ago.</li>
+</ol>
+<p>Repeat until a wave is empty. The report collects all waves:</p>
+<ul>
+<li><code>hits</code> has the squares of ships that were in a wave. When a ship sinks, its other squares become <code>kHit</code> on the board, but they are not in the report.</li>
+<li><code>misses</code> has the water squares, and <code>sunk</code> the IDs of the ships.</li>
+</ul>
+<p>In this example, you fire at the center of <code>A</code>, the square in row 0 and column 1:</p>
+<div class="code"><div class="code-bar"><span class="code-lang"></span><button class="copy" type="button" aria-label="Copy code">Copy</button></div><pre><code>before      after
+AAA.CC      aaaocc
+......      oooooo
+.B....      oXo.oo
+.B....      .B....
+.B....      .B....</code></pre></div>
+<p><code>A</code> sinks. Its blast reaches the first segment of <code>B</code> and the first one of <code>C</code>. A ship of length 2 has its center at the bow, so <code>C</code> sinks too. <code>B</code> had its center in the middle, so it only loses a segment.</p>
+<h3>Part 4: Repair and copies</h3>
+<ul>
+<li><code>Repair(row, col)</code> brings back a segment that was hit. The square becomes unfired, and the segment returns to its place in the ship. It throws <code>std::invalid_argument</code> if the square is not a hit segment, or if its ship has sunk.</li>
+<li>A copy of a board has its own cells and ships. Every cell with a ship points to its segment, and in a copy it has to point to the <strong>copied</strong> segment.</li>
+</ul>
+  <h2>How sure is this?</h2>
+  <p>This is not the course's handout. It was worked out from finished code, and the text, examples and tests are new. The course's name for this MP could not be recovered, so the title is a guess. The course also supplied a finished game that you could play with your board. The rules come from a finished solution and the examples that came with it.</p>
+  <h2 id="write">Write it</h2></article>
+  <div class="exercise" data-exercise="f8.battleship"></div>
+  <nav class="pager" aria-label="Other Fall 2026 MPs"><a class="" href="fall-2026-mp-7-dna-splicing.html"><span>Previous</span><strong>DNA Splicing</strong></a><a class="next" href="fall-2026-mp-9-order-book.html"><span>Next</span><strong>Order Book</strong></a></nav>
+</main>
+<script src="assets/manifest.js"></script>
+<script src="assets/core.js"></script>
+<script src="assets/quiz.js"></script>
+<script src="assets/editor.js"></script>
+<script src="assets/code.js"></script>
+<script src="assets/bank/f8.js"></script>
+<script src="assets/mps.js"></script>
+</body>
+</html>

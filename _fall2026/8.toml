@@ -1,0 +1,366 @@
+slug = "battleship"
+title = "Battleship With a Blast"
+when = "early November"
+summary = "A naval game in which a ship sinks when you hit its center, and the explosion can take others with it."
+trains = "Doubly linked lists, objects that own objects, and turning long rules into small functions"
+lessons = [46, 47, 48, 52]
+about = '''
+You know the game: ships are hidden on a grid, and players fire at squares. This version has a twist. Every ship is a doubly linked list of segments, and a hit removes one segment from the list. Hit the segment that is the **center** at this moment, and the whole ship goes down at once. It explodes, and the blast hits everything nearby, which can sink more ships.
+
+This is the longest set of rules of the semester. Read all of it before you write any code.
+'''
+spec = '''
+Rows and columns count from 0 at the top left. If a square is off the board, `Fire`, `Repair`, `StateAt` and `ShipAt` throw `std::out_of_range`.
+
+### Part 1: Ship
+
+A `Ship` is a doubly linked list of `Segment`s. The first one is the bow, the last one the stern. Every segment remembers its square and its `original_index`: its position when the ship was built, counted from 0 at the bow.
+
+- `Append(row, col, original_index)` adds a segment at the stern and returns its address.
+- `Bow()`, `Stern()` and `Length()` do what their names say. The first two return null if no segments are left, and then `IsSunk()` is true.
+- `Center()` returns the segment at position `(length - 1) / 2`, counted from the bow with whole-number division. With 5 segments that is the third one, and with 4 it is the second. For a ship without segments it is null.
+- `Remove(segment)` takes this segment out of the list and deletes it. `Clear()` deletes all of them.
+- `InsertInOrder(row, col, original_index)` puts a new segment where its `original_index` belongs, and returns its address.
+- A copy of a ship has its own segments. The destructor deletes them.
+
+### Part 2: a board with ships
+
+`Board(rows, cols)` is a grid of `Cell`s, all water. It throws `std::invalid_argument` if either number is 0.
+
+`PlaceShip(id, row, col, length, orientation)` places a ship with its bow at this square. The other segments follow to the right, down, down and to the right, or down and to the left. It throws `std::invalid_argument` and changes nothing if:
+
+- `id` is not a capital letter, or is already used, or the length is 0
+- a part of the ship would be off the board
+- a square is already taken, or has been fired at
+- a square is directly above, below, left or right of another ship. Diagonal neighbors are fine
+
+These functions look at the board:
+
+- `ShipAt(row, col)` returns the ID of the ship that was placed there, even after it was hit, or `.` for water.
+- `StateAt(row, col)` returns `kUnfired`, `kMiss` or `kHit`.
+- `IsSunk(id)` throws `std::invalid_argument` if no ship has this ID. `ShipsAfloat()` counts the ships that are not sunk.
+- `Render(reveal)` draws the board, with a line break after every row:
+
+| Square | Character |
+| --- | --- |
+| Any square of a sunk ship | its ID as a small letter |
+| Water that was hit | `o` |
+| A hit square of a ship still afloat | `X` |
+| An unfired square of a ship, only if `reveal` is true | its ID |
+| Everything else | `.` |
+
+### Part 3: Fire
+
+`Fire(row, col)` returns a `ShotReport`. If the square was fired at before, or was hit by a blast, the target is `kRepeat`, the sets are empty and nothing changes.
+
+Otherwise `target` says what the shot itself did: `kMiss` for water, `kSunk` for the center of a ship, `kHit` for another segment. Then the shot is worked out in **waves**. The first wave is only the square you fired at.
+
+1. Find the centers. Every ship whose center, as it is **before** this wave, lies in the wave will sink.
+2. Go through the squares of the wave. Water becomes a miss. A segment of a ship that will not sink becomes a hit and is removed from its ship. A square of a ship that will sink counts as a hit.
+3. Sink those ships: all their squares become `kHit`, and their segments are gone.
+4. The next wave is the blast of the ships that just sank. It has every square that is still unfired and at most 2 steps away from any square of such a ship, counting steps up, down, left and right. That includes squares of the ship that were hit long ago.
+
+Repeat until a wave is empty. The report collects all waves:
+
+- `hits` has the squares of ships that were in a wave. When a ship sinks, its other squares become `kHit` on the board, but they are not in the report.
+- `misses` has the water squares, and `sunk` the IDs of the ships.
+
+In this example, you fire at the center of `A`, the square in row 0 and column 1:
+
+```text
+before      after
+AAA.CC      aaaocc
+......      oooooo
+.B....      oXo.oo
+.B....      .B....
+.B....      .B....
+```
+
+`A` sinks. Its blast reaches the first segment of `B` and the first one of `C`. A ship of length 2 has its center at the bow, so `C` sinks too. `B` had its center in the middle, so it only loses a segment.
+
+### Part 4: Repair and copies
+
+- `Repair(row, col)` brings back a segment that was hit. The square becomes unfired, and the segment returns to its place in the ship. It throws `std::invalid_argument` if the square is not a hit segment, or if its ship has sunk.
+- A copy of a board has its own cells and ships. Every cell with a ship points to its segment, and in a copy it has to point to the **copied** segment.
+'''
+unsure = '''The course's name for this MP could not be recovered, so the title is a guess. The course also supplied a finished game that you could play with your board. The rules come from a finished solution and the examples that came with it.'''
+
+[[code]]
+id = "battleship"
+title = "Your program"
+kind = "function"
+leaks = true
+prompt = '''Write `Ship` completely and run the tests of part 1 before you touch `Board`. For `Fire`, write one private function for each of the four steps.'''
+given = '''
+struct Coord {
+  unsigned int row = 0;
+  unsigned int col = 0;
+  bool operator==(const Coord& other) const { return row == other.row && col == other.col; }
+  bool operator<(const Coord& other) const { return std::tie(row, col) < std::tie(other.row, other.col); }
+};
+
+struct Segment {
+  unsigned int row = 0;
+  unsigned int col = 0;
+  unsigned int original_index = 0;
+  Segment* prev = nullptr;
+  Segment* next = nullptr;
+};
+
+enum class Orientation { kHorizontal, kVertical, kDiagonalDownRight, kDiagonalDownLeft };
+enum class CellState { kUnfired, kMiss, kHit };
+
+struct Cell {
+  char ship = '.';
+  CellState state = CellState::kUnfired;
+  unsigned int original_index = 0;
+  Segment* segment = nullptr;  // null for water, and after a hit
+};
+
+enum class ShotResult { kMiss, kHit, kSunk, kRepeat };
+
+struct ShotReport {
+  ShotResult target = ShotResult::kRepeat;
+  std::set<Coord> hits;
+  std::set<Coord> misses;
+  std::set<char> sunk;
+};
+
+// Used by the tests.
+template <typename ShipType>
+std::string Show(const ShipType& ship) {  // the indexes from bow to stern, then from stern to bow
+  std::string text;
+  for (Segment* s = ship.Bow(); s != nullptr; s = s->next) { text += std::to_string(s->original_index); }
+  text += "/";
+  for (Segment* s = ship.Stern(); s != nullptr; s = s->prev) { text += std::to_string(s->original_index); }
+  return text;
+}
+std::string Show(const ShotReport& report) {
+  const char* names[] = {"miss", "hit", "sunk", "repeat"};
+  std::string text = names[static_cast<int>(report.target)];
+  text += " hits";
+  for (const Coord& c : report.hits) { text += " " + std::to_string(c.row) + "," + std::to_string(c.col); }
+  text += " misses " + std::to_string(report.misses.size()) + " sunk ";
+  for (char id : report.sunk) { text += id; }
+  return text;
+}
+'''
+starter = '''
+// ---- Part 1
+class Ship {
+ public:
+  Ship() = default;
+  Ship(const Ship& other) {
+    // TODO
+  }
+  Ship& operator=(const Ship& other) {
+    // TODO
+    return *this;
+  }
+  ~Ship() {
+    // TODO
+  }
+
+  Segment* Append(unsigned int row, unsigned int col, unsigned int original_index) { return nullptr; }
+  void Remove(Segment* segment) {
+    // TODO
+  }
+  Segment* Center() const { return nullptr; }
+  void Clear() {
+    // TODO
+  }
+  Segment* InsertInOrder(unsigned int row, unsigned int col, unsigned int original_index) { return nullptr; }
+
+  Segment* Bow() const { return head_; }
+  Segment* Stern() const { return tail_; }
+  bool IsSunk() const { return length_ == 0; }
+  unsigned int Length() const { return length_; }
+
+ private:
+  Segment* head_ = nullptr;
+  Segment* tail_ = nullptr;
+  unsigned int length_ = 0;
+};
+
+class Board {
+ public:
+  // ---- Part 2
+  Board(unsigned int rows, unsigned int cols) {
+    // TODO
+  }
+  ~Board() {
+    // TODO
+  }
+  void PlaceShip(char id, unsigned int row, unsigned int col, unsigned int length, Orientation orientation) {
+    // TODO
+  }
+  unsigned int ShipsAfloat() const { return 0; }
+  bool IsSunk(char id) const { return false; }
+  CellState StateAt(unsigned int row, unsigned int col) const { return CellState::kUnfired; }
+  char ShipAt(unsigned int row, unsigned int col) const { return '?'; }
+  std::string Render(bool reveal) const { return ""; }
+
+  // ---- Part 3
+  ShotReport Fire(unsigned int row, unsigned int col) { return ShotReport(); }
+
+  // ---- Part 4
+  void Repair(unsigned int row, unsigned int col) {
+    // TODO
+  }
+  Board(const Board& other) {
+    // TODO
+  }
+  Board& operator=(const Board& other) {
+    // TODO
+    return *this;
+  }
+
+ private:
+  Cell** cells_ = nullptr;
+  unsigned int rows_ = 0;
+  unsigned int cols_ = 0;
+  std::map<char, Ship*> fleet_;
+};
+'''
+hint = '''
+- **Part 1:** `Remove` has four cases: the only segment, the bow, the stern and one in the middle. For `InsertInOrder`, find the first segment with a larger index and insert before it. If there is none, append.
+- **Part 2:** check **all** squares first, and place the ship in a second loop. That way a refused ship leaves nothing behind. For a ship that goes down and to the left, `col - i` becomes a huge number when it passes the edge, so the check for being off the board catches it.
+- **Part 3:** keep the squares of a wave in a `std::set<Coord>`, so that none appears twice. Collect the ships that will sink before you remove any segment, because removing one can move the center. Sink all ships of a wave before you compute the blast. To measure a distance with unsigned numbers, subtract the smaller from the larger.
+- **Part 4:** after you copied the ships, walk along each one and set the pointer of its cell. In the assignment operator, handle self-assignment first.
+'''
+takeaway = '''"As it is before this wave" is the whole difficulty: look at everything first, and change things afterwards. Mixing the two gives answers that depend on the order in which you visit the squares.'''
+[[code.tests]]
+run = '''// Part 1: build a ship
+Ship ship;
+std::cout << Show(ship) << ship.IsSunk() << (ship.Center() == nullptr) << " ";
+for (unsigned int i = 0; i < 5; ++i) {
+  Segment* added = ship.Append(2, 3 + i, i);
+  std::cout << (added == ship.Stern()) << ship.Center()->original_index << " ";
+}
+std::cout << Show(ship) << " " << ship.Length() << ship.IsSunk() << " " << ship.Stern()->row << "," << ship.Stern()->col;'''
+expect = "/11 10 10 11 11 12 01234/43210 50 2,7"
+[[code.tests]]
+run = '''// Part 1: remove segments
+Ship ship;
+Segment* s[5];
+for (unsigned int i = 0; i < 5; ++i) { s[i] = ship.Append(0, i, i); }
+for (int i : {2, 0, 4, 1, 3}) {
+  ship.Remove(s[i]);
+  std::cout << Show(ship) << " " << ship.Length() << " ";
+}
+std::cout << ship.IsSunk() << (ship.Bow() == nullptr) << (ship.Stern() == nullptr);'''
+expect = "0134/4310 4 134/431 3 13/31 2 3/3 1 / 0 111"
+[[code.tests]]
+run = '''// Part 1: insert in order, copy and clear
+Ship ship;
+for (unsigned int i : {3, 1, 4, 0, 2}) {
+  Segment* added = ship.InsertInOrder(i, 0, i);
+  std::cout << added->original_index << added->row << " ";
+}
+Ship copy(ship);
+Ship assigned;
+assigned.Append(9, 9, 9);
+assigned = ship;
+const Ship& alias = assigned;
+assigned = alias;
+ship.Clear();
+copy.Remove(copy.Center());
+std::cout << Show(ship) << ship.Length() << " " << Show(copy) << " " << Show(assigned) << " " << assigned.Length();'''
+expect = "33 11 44 00 22 /0 0134/4310 01234/43210 5"
+[[code.tests]]
+run = '''// Part 2: place ships in all directions
+Board board(6, 7);
+board.PlaceShip('A', 0, 0, 3, Orientation::kHorizontal);
+board.PlaceShip('B', 2, 6, 3, Orientation::kVertical);
+board.PlaceShip('C', 1, 3, 2, Orientation::kDiagonalDownRight);
+board.PlaceShip('D', 3, 3, 3, Orientation::kDiagonalDownLeft);
+std::cout << board.Render(true) << board.ShipsAfloat() << board.IsSunk('A') << board.ShipAt(4, 2) << board.ShipAt(5, 5)
+          << (board.StateAt(0, 0) == CellState::kUnfired) << " " << (board.Render(false) == ".......\n.......\n.......\n.......\n.......\n.......\n");'''
+expect = "AAA....\n...C...\n....C.B\n...D..B\n..D...B\n.D.....\n40D.1 1"
+[[code.tests]]
+run = '''// Part 2: ships that are refused
+Board board(4, 5);
+board.PlaceShip('A', 1, 1, 2, Orientation::kHorizontal);
+board.Fire(3, 4);
+auto refuse = [&board](char id, unsigned int row, unsigned int col, unsigned int length, Orientation o) {
+  try { board.PlaceShip(id, row, col, length, o); return 0; } catch (const std::invalid_argument&) { return 1; }
+};
+std::cout << refuse('A', 3, 0, 1, Orientation::kHorizontal) << refuse('b', 3, 0, 1, Orientation::kHorizontal)
+          << refuse('B', 3, 0, 0, Orientation::kHorizontal) << refuse('B', 3, 3, 3, Orientation::kHorizontal)
+          << refuse('B', 2, 0, 3, Orientation::kVertical) << refuse('B', 2, 1, 3, Orientation::kDiagonalDownLeft)
+          << refuse('B', 0, 0, 2, Orientation::kDiagonalDownRight) << refuse('B', 0, 3, 2, Orientation::kVertical)
+          << refuse('B', 2, 2, 1, Orientation::kVertical) << refuse('B', 3, 3, 2, Orientation::kHorizontal)
+          << refuse('B', 0, 3, 1, Orientation::kVertical) << "\n" << board.Render(true);
+int thrown = 0;
+try { Board bad(0, 3); } catch (const std::invalid_argument&) { ++thrown; }
+try { board.IsSunk('Z'); } catch (const std::invalid_argument&) { ++thrown; }
+try { board.StateAt(4, 0); } catch (const std::out_of_range&) { ++thrown; }
+try { board.ShipAt(0, 5); } catch (const std::out_of_range&) { ++thrown; }
+std::cout << thrown;'''
+expect = "11111111110\n...B.\n.AA..\n.....\n....o\n4"
+[[code.tests]]
+run = '''// Part 3: a miss, hits that move the center, and repeats
+Board board(3, 7);
+board.PlaceShip('A', 1, 0, 5, Orientation::kHorizontal);
+std::cout << Show(board.Fire(0, 6)) << "\n" << Show(board.Fire(1, 0)) << "\n" << Show(board.Fire(1, 1)) << "\n"
+          << Show(board.Fire(1, 0)) << "\n" << Show(board.Fire(0, 6)) << "\n" << board.Render(true) << board.Render(false);
+try { board.Fire(3, 0); } catch (const std::out_of_range&) { std::cout << "off the board"; }'''
+expect = "miss hits misses 1 sunk \nhit hits 1,0 misses 0 sunk \nhit hits 1,1 misses 0 sunk \nrepeat hits misses 0 sunk \nrepeat hits misses 0 sunk \n......o\nXXAAA..\n.......\n......o\nXX.....\n.......\noff the board"
+[[code.tests]]
+run = '''// Part 3: sink one ship, and its blast hits only water
+Board board(5, 8);
+board.PlaceShip('A', 2, 1, 3, Orientation::kHorizontal);
+std::cout << Show(board.Fire(2, 2)) << "\n" << board.Render(false) << board.ShipsAfloat() << board.IsSunk('A') << " " << Show(board.Fire(2, 1));'''
+expect = "sunk hits 2,2 misses 19 sunk A\n.ooo....\nooooo...\noaaaoo..\nooooo...\n.ooo....\n01 repeat hits misses 0 sunk"
+[[code.tests]]
+run = '''// Part 3: the example from the text
+Board board(5, 6);
+board.PlaceShip('A', 0, 0, 3, Orientation::kHorizontal);
+board.PlaceShip('B', 2, 1, 3, Orientation::kVertical);
+board.PlaceShip('C', 0, 4, 2, Orientation::kHorizontal);
+std::cout << Show(board.Fire(0, 1)) << "\n" << board.Render(true) << board.ShipsAfloat();'''
+expect = "sunk hits 0,1 0,4 2,1 misses 11 sunk AC\naaaocc\noooooo\noXo.oo\n.B....\n.B....\n1"
+[[code.tests]]
+run = '''// Part 3: the center counts as it was before the wave, and old hits belong to the blast
+Board board(7, 7);
+board.PlaceShip('A', 1, 0, 4, Orientation::kVertical);
+board.PlaceShip('B', 1, 5, 4, Orientation::kVertical);
+board.PlaceShip('C', 1, 2, 2, Orientation::kHorizontal);
+board.PlaceShip('D', 3, 2, 2, Orientation::kHorizontal);
+std::cout << Show(board.Fire(4, 0)) << "\n" << Show(board.Fire(2, 0)) << "\n" << board.Render(true) << board.ShipsAfloat();'''
+expect = "hit hits 4,0 misses 0 sunk \nsunk hits 1,2 1,5 2,0 3,2 3,5 misses 22 sunk ACD\nooooo..\naoccoX.\naooooB.\naoddoX.\naooooB.\noooo...\no......\n1"
+[[code.tests]]
+run = '''// Part 4: repair
+Board board(3, 6);
+board.PlaceShip('A', 1, 0, 5, Orientation::kHorizontal);
+board.Fire(1, 0);
+board.Fire(1, 1);
+board.Fire(0, 5);
+board.Repair(1, 1);
+std::cout << board.Render(true) << Show(board.Fire(1, 3)) << "\n";
+board.Repair(1, 0);
+board.Repair(1, 3);
+int refused = 0;
+try { board.Repair(1, 0); } catch (const std::invalid_argument&) { ++refused; }
+try { board.Repair(0, 5); } catch (const std::invalid_argument&) { ++refused; }
+try { board.Repair(1, 6); } catch (const std::out_of_range&) { ++refused; }
+std::cout << Show(board.Fire(1, 2)) << "\n";
+try { board.Repair(1, 2); } catch (const std::invalid_argument&) { ++refused; }
+std::cout << refused << " " << board.ShipsAfloat();'''
+expect = ".....o\nXAAAA.\n......\nhit hits 1,3 misses 0 sunk \nsunk hits 1,2 misses 12 sunk A\n4 0"
+[[code.tests]]
+run = '''// Part 4: copies of a board in the middle of a game
+Board board(3, 5);
+board.PlaceShip('A', 0, 0, 3, Orientation::kHorizontal);
+board.PlaceShip('B', 2, 2, 3, Orientation::kHorizontal);
+board.Fire(0, 0);
+Board copy(board);
+Board assigned(1, 1);
+assigned.PlaceShip('Z', 0, 0, 1, Orientation::kVertical);
+assigned = board;
+const Board& alias = assigned;
+assigned = alias;
+copy.Fire(0, 1);
+assigned.Repair(0, 0);
+std::cout << board.Render(true) << copy.Render(true) << assigned.Render(true) << board.ShipsAfloat() << copy.ShipsAfloat() << assigned.ShipsAfloat();'''
+expect = "XAA..\n.....\n..BBB\naaaoo\noooo.\nooXBB\nAAA..\n.....\n..BBB\n212"

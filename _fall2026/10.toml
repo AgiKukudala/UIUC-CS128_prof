@@ -1,0 +1,248 @@
+slug = "cords"
+title = "Cords"
+when = "early December"
+summary = "Join and cut long strings without copying them, with a shared pointer that you write yourself."
+trains = "Class templates, reference counting, and recursion over a binary tree"
+lessons = [51, 79, 47, 72]
+about = '''
+Joining two strings normally copies every letter of both. For long texts that is a waste. A **cord** avoids it: it is a binary tree in which only the leaves hold text. To join two cords, you make one new node above them and copy nothing.
+
+Now the same piece of text can belong to several cords at once. So who deletes it? The last one to let go. You write a `SharedPointer` that counts its owners, and build the cords on top of it.
+'''
+spec = '''
+### Part 1: SharedPointer
+
+All shared pointers to one object share a counter on the free store, which says how many of them there are.
+
+- `SharedPointer(address, type)` becomes the first owner of an object: the counter starts at 1. The type says how to delete it later: `kObject`, the default, needs `delete`, and `kArray` needs `delete[]`.
+- A copy points to the same object and raises the counter.
+- Assignment lets go of the old object and joins the owners of the new one. Assigning a pointer to itself changes nothing.
+- The destructor lowers the counter. The last owner deletes the object and the counter.
+- `SharedPointer()` owns nothing. It has no counter, and `UseCount()` returns 0. Copying, assigning and destroying it must work too.
+
+### Part 2: a leaf
+
+- `Cord(sv)` makes a leaf: it copies the text into a new array of characters with a null character at the end. It throws `std::invalid_argument` if the text is empty.
+- `~Cord()` deletes that array. The children take care of themselves, because they are shared pointers.
+- `ToString()` returns the whole text as a new array, with a null character at the end, in a `SharedPointer<char>` of type `kArray`. For a leaf that is a copy of its data.
+
+### Part 3: ConcatCords
+
+`ConcatCords(left_cord, right_cord)` returns a new cord that has the two as its children, and a length that is the sum of theirs. It copies no text. It throws `std::invalid_argument` if one of them is null.
+
+`ToString()` now has to work for these cords as well: first the text of the left child, then that of the right one.
+
+### Part 4: SubString
+
+`SubString(curr_cord, lower_idx, upper_idx)` returns a cord with the letters from `lower_idx` up to, but not including, `upper_idx`. It throws `std::invalid_argument` if the range is empty or reaches past the end.
+
+- If the range is the entire cord, return this very cord. Nothing is copied.
+- For a part of a leaf, make a new leaf.
+- Otherwise go to the children. If the range lies in one child, the answer comes from that child alone. If it lies in both, take a part from each and join the two.
+'''
+unsure = '''The class layout and function names are certain. The exact rules for errors come from one finished solution.'''
+
+[[code]]
+id = "cords"
+title = "Your program"
+kind = "function"
+leaks = true
+prompt = '''Test `SharedPointer` thoroughly before you go on. If its counting is wrong, the cords crash in places that look unrelated.'''
+given = '''
+enum class kSharedPointerType { kArray, kObject };
+
+// Used by the tests: counts how many are alive.
+struct Tracked {
+  explicit Tracked(int n = 0) : number(n) { ++alive; }
+  Tracked(const Tracked&) = delete;
+  ~Tracked() { --alive; }
+  int number;
+  inline static int alive = 0;
+};
+'''
+starter = '''
+// ---- Part 1
+template <typename T>
+class SharedPointer {
+ public:
+  SharedPointer(T* address, kSharedPointerType type = kSharedPointerType::kObject) {
+    // TODO
+  }
+  SharedPointer(const SharedPointer<T>& source) {
+    // TODO
+  }
+  SharedPointer<T>& operator=(const SharedPointer<T>& source) {
+    // TODO
+    return *this;
+  }
+  ~SharedPointer() {
+    // TODO
+  }
+
+  // Already finished.
+  SharedPointer() = default;
+  T& operator*() { return *holder_; }
+  T* operator->() { return holder_; }
+  const T* operator->() const { return holder_; }
+  T* Get() { return holder_; }
+  const T* Get() const { return holder_; }
+  unsigned int UseCount() const { return ref_count_ != nullptr ? *ref_count_ : 0; }
+
+ private:
+  T* holder_ = nullptr;
+  kSharedPointerType type_ = kSharedPointerType::kObject;
+  unsigned int* ref_count_ = nullptr;
+};
+
+class Cord {
+ public:
+  // ---- Part 2
+  Cord(const std::string_view& sv) {
+    // TODO
+  }
+  ~Cord() {
+    // TODO
+  }
+  SharedPointer<char> ToString() const {  // part 3 needs this too
+    return SharedPointer<char>(new char[1]{'\0'}, kSharedPointerType::kArray);
+  }
+
+  // Already finished.
+  Cord() = default;
+  Cord(const Cord& rhs) = delete;
+  Cord& operator=(const Cord& rhs) = delete;
+  unsigned int Length() const { return length_; }
+  const SharedPointer<Cord> Left() const { return left_; }
+  const SharedPointer<Cord> Right() const { return right_; }
+  std::string_view Data() const { return data_ == nullptr ? std::string_view() : std::string_view(data_); }
+
+ private:
+  SharedPointer<Cord> left_;
+  SharedPointer<Cord> right_;
+  char* data_ = nullptr;  // null unless this is a leaf
+  unsigned int length_ = 0;
+  friend SharedPointer<Cord> ConcatCords(SharedPointer<Cord> left_cord, SharedPointer<Cord> right_cord);
+};
+
+// ---- Part 3
+SharedPointer<Cord> ConcatCords(SharedPointer<Cord> left_cord, SharedPointer<Cord> right_cord) {
+  return left_cord;
+}
+
+// ---- Part 4
+SharedPointer<Cord> SubString(SharedPointer<Cord> curr_cord, unsigned int lower_idx, unsigned int upper_idx) {
+  return curr_cord;
+}
+'''
+hint = '''
+- **Part 1:** the destructor and the assignment operator both have to let go of an object, so write that once as a private function. In it, first check whether there is a counter at all. In the assignment, copying the source's pointers before letting go is safe even if both point to the same object.
+- **Part 2:** allocate one character more than the length. A leaf is a cord whose `data_` is not null.
+- **Part 3:** `ToString` calls itself for both children, then copies the two results into one new array. The results delete themselves.
+- **Part 4:** let `left_length` be the length of the left child. If `upper_idx <= left_length`, only the left child matters. If `lower_idx >= left_length`, only the right one, and both numbers become smaller by `left_length`. In the last case, one part ends at `left_length`, and the other starts at 0.
+'''
+takeaway = '''This is how `std::shared_ptr` works inside. Sharing is safe here only because a cord never changes after it was made: nobody can pull the text out from under another owner.'''
+[[code.tests]]
+run = '''// Part 1: owners come and go
+{
+  SharedPointer<Tracked> a(new Tracked(5));
+  std::cout << a.UseCount() << a->number << " ";
+  {
+    SharedPointer<Tracked> b(a);
+    SharedPointer<Tracked> c = b;
+    std::cout << a.UseCount() << c.UseCount() << (c.Get() == a.Get()) << " ";
+  }
+  std::cout << a.UseCount() << Tracked::alive << " ";
+}
+std::cout << Tracked::alive;'''
+expect = "15 331 11 0"
+[[code.tests]]
+run = '''// Part 1: assignment
+SharedPointer<Tracked> a(new Tracked(1));
+SharedPointer<Tracked> b(new Tracked(2));
+SharedPointer<Tracked> c(b);
+b = a;
+std::cout << a.UseCount() << b.UseCount() << c.UseCount() << Tracked::alive << " ";
+c = a;
+std::cout << a.UseCount() << Tracked::alive << " ";
+const SharedPointer<Tracked>& alias = a;
+a = alias;
+b = c;
+std::cout << a.UseCount() << (*a).number << Tracked::alive;'''
+expect = "2212 31 311"
+[[code.tests]]
+run = '''// Part 1: pointers that own nothing, and arrays
+SharedPointer<Tracked> none;
+SharedPointer<Tracked> copy(none);
+std::cout << none.UseCount() << copy.UseCount() << (copy.Get() == nullptr) << " ";
+SharedPointer<Tracked> many(new Tracked[3], kSharedPointerType::kArray);
+copy = many;
+none = copy;
+std::cout << many.UseCount() << Tracked::alive << " ";
+SharedPointer<Tracked> empty;
+many = empty;
+none = empty;
+std::cout << copy.UseCount() << Tracked::alive << " ";
+copy = empty;
+std::cout << copy.UseCount() << Tracked::alive;'''
+expect = "001 33 13 00"
+[[code.tests]]
+run = '''// Part 2: leaves
+std::string text = "maple tree";
+SharedPointer<Cord> cord(new Cord(std::string_view(text).substr(0, 5)));
+text[0] = 'X';
+SharedPointer<char> letters = cord->ToString();
+std::cout << letters.Get() << " " << cord->Length() << " " << letters.UseCount() << (cord->Left().Get() == nullptr) << " ";
+letters.Get()[0] = 'M';
+std::cout << letters.Get() << cord->ToString().Get();
+try { Cord empty(""); } catch (const std::invalid_argument&) { std::cout << " refused"; }'''
+expect = "maple 5 11 Maplemaple refused"
+[[code.tests]]
+run = '''// Part 3: join cords
+SharedPointer<Cord> a = new Cord("rain");
+SharedPointer<Cord> b = new Cord("bow");
+SharedPointer<Cord> both = ConcatCords(a, b);
+std::cout << both->ToString().Get() << " " << both->Length() << " " << a.UseCount() << b.UseCount() << both.UseCount()
+          << (both->Left().Get() == a.Get()) << (both->Right().Get() == b.Get()) << " ";
+SharedPointer<Cord> longer = ConcatCords(ConcatCords(both, new Cord("-")), both);
+std::cout << longer->ToString().Get() << " " << longer->Length();'''
+expect = "rainbow 7 22111 rainbow-rainbow 15"
+[[code.tests]]
+run = '''// Part 3: null cords, and children that outlive their owners
+SharedPointer<Cord> joined;
+{
+  SharedPointer<Cord> a = new Cord("sun");
+  SharedPointer<Cord> b = new Cord("set");
+  joined = ConcatCords(a, b);
+}
+int refused = 0;
+SharedPointer<Cord> none;
+try { ConcatCords(joined, none); } catch (const std::invalid_argument&) { ++refused; }
+try { ConcatCords(none, joined); } catch (const std::invalid_argument&) { ++refused; }
+std::cout << joined->ToString().Get() << refused << joined.UseCount();'''
+expect = "sunset21"
+[[code.tests]]
+run = '''// Part 4: every part of a cord
+SharedPointer<Cord> cord = ConcatCords(ConcatCords(new Cord("ab"), new Cord("cde")), new Cord("fgh"));
+std::string text = "abcdefgh";
+int good = 0;
+for (unsigned int from = 0; from < 8; ++from) {
+  for (unsigned int to = from + 1; to <= 8; ++to) {
+    SharedPointer<Cord> part = SubString(cord, from, to);
+    good += part->ToString().Get() == text.substr(from, to - from) && part->Length() == to - from ? 1 : 0;
+  }
+}
+std::cout << good << " " << SubString(cord, 1, 6)->ToString().Get();'''
+expect = "36 bcdef"
+[[code.tests]]
+run = '''// Part 4: share instead of copy, and ranges that are refused
+SharedPointer<Cord> left = new Cord("snow");
+SharedPointer<Cord> right = new Cord("flake");
+SharedPointer<Cord> cord = ConcatCords(left, right);
+std::cout << (SubString(cord, 0, 9).Get() == cord.Get()) << (SubString(cord, 0, 4).Get() == left.Get()) << (SubString(cord, 4, 9).Get() == right.Get())
+          << (SubString(cord, 2, 9)->Right().Get() == right.Get()) << " ";
+int refused = 0;
+try { SubString(cord, 3, 3); } catch (const std::invalid_argument&) { ++refused; }
+try { SubString(cord, 5, 2); } catch (const std::invalid_argument&) { ++refused; }
+try { SubString(cord, 0, 10); } catch (const std::invalid_argument&) { ++refused; }
+std::cout << refused << " " << cord->ToString().Get();'''
+expect = "1111 3 snowflake"
