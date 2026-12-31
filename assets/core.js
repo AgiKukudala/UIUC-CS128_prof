@@ -322,17 +322,6 @@
     }
   }
 
-  // ---- due count in the top bar ----------------------------------------------
-  function badge() {
-    var b = document.querySelector("[data-due]");
-    if (!b) return;
-    var n = S.due().length;
-    b.hidden = !n;
-    b.textContent = n;
-  }
-  S.onChange(badge);
-  badge();
-
   // ---- copy buttons ----------------------------------------------------------
   document.addEventListener("click", function (e) {
     var btn = e.target.closest && e.target.closest(".copy");

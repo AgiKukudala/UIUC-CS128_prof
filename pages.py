@@ -153,25 +153,24 @@ def head(title, base, desc="", path="", index=True):
 
 
 def topbar(base, here):
-    def link(href, label, key, extra=""):
+    def link(href, label, key):
         cur = ' aria-current="page"' if key == here else ""
-        return f'<a href="{base}{href}"{cur}>{label}{extra}</a>'
-    in_tests = ' class="here"' if here in ("tests", "quiz", "fall") else ""
+        return f'<a href="{base}{href}"{cur}>{label}</a>'
+    in_tests = ' class="here"' if here in ("tests", "quiz", "mps", "fall") else ""
     return f"""<header class="topbar">
   <a class="brand" href="{base}index.html"><strong>CS 128</strong><span>Study site</span></a>
   <nav aria-label="Site">
     {link("index.html", "Lessons", "index")}
-    {link("review.html", "Review", "review", '<span class="badge" data-due hidden></span>')}
     {link(mcq.PAGE, "Unlimited MCQ", "mcq")}
     {link("objectives.html", "Objectives", "objectives")}
-    {link("playground.html", "Playground", "playground")}
     {link("proficiency-exam.html", "Prof exam", "exam")}
     <details class="drop" data-drop><summary{in_tests}>Tests</summary><div>
       {link("practice-tests.html", "Practice tests", "tests")}
       {link("quiz-practice.html", "Quiz practice", "quiz")}
+      {link("machine-problems.html", "Machine problems", "mps")}
       {link(fall.PAGE, "Fall 2026 MPs", "fall")}
     </div></details>
-    {link("machine-problems.html", "MPs", "mps")}
+    {link("playground.html", "Playground", "playground")}
   </nav>
   <div class="tools">
     <span class="compiler" data-compiler><i></i><span>Compiler</span></span>
