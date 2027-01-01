@@ -18,7 +18,7 @@ Created with the help of multiple CS 128 students.
 | **166 coding exercises** | Compiled and tested right on the page. Nine about the terminal, `make` and Git need the site on your computer |
 | **320 practice problems** | Four per lesson, from easy to hard, to solve on the page, in VS Code or on paper |
 | **7 practice tests** | For the proficiency exam: 112 more multiple-choice and 21 free-response questions, with a timer, rubrics and a score by topic |
-| **6 machine problems** | Larger programs built in parts, from strings to binary search trees, with tests for every part. They are original, not the course's own MPs |
+| **9 machine problems** | Larger programs built in parts, from strings and grids to linked lists and binary search trees, with tests for every part. They are original, not the course's own MPs |
 | **10 Fall 2026 MPs, recreated** | The semester's machine problems, worked out from finished code and written anew, with new tests. They are unofficial and have no solutions, because the course uses some of them again |
 | **Quiz practice** | 10 original coding problems from easy to hard, and links to the practice that the course publishes itself |
 | **55 problems by objective** | For each of the course's seven learning objectives, from easy to hard. Seven about the terminal, `make`, Git and headers need the site on your computer |

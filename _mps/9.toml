@@ -1,0 +1,345 @@
+slug = "whose-turn"
+title = "Whose Turn?"
+summary = "Seat the players of a board game in a circle that has no beginning and no end."
+trains = "Circular linked lists, loops that know when to stop, and deep copies with the rule of three"
+lessons = [44, 45, 47, 48]
+about = '''
+The players of a board game sit around a table. After the last one comes the first one again, for as long as the game goes on. People join, people leave, and some cards turn the direction of play around.
+
+A **circular linked list** fits this well. It is a singly linked list in which the last node points back to the first, so that `next` is never null. That removes some special cases and adds a new danger: the loop you know, `while (node != nullptr)`, never ends here.
+'''
+spec = '''
+The table keeps a single pointer, `previous_`. It points to the player **before** the one whose turn it is, so `previous_->next` is the player whose turn it is now. It is null if nobody is at the table. A player who sits alone is their own `next`.
+
+Only `Join` and the two copy functions may create players. The others change pointers, and the tests count the players to make sure.
+
+### Part 1: sit down
+
+- `Join(name)` seats a new player so that everybody else has a turn before them. The turn itself does not change, except that the first player to join gets it. Do not walk around the table: a game may have hundreds of thousands of players.
+- `Current()` returns the name of the player whose turn it is. Throw `std::logic_error` if the table is empty.
+- `Names()` returns all the names with one space between them, in the order of play, starting with the player whose turn it is. It is empty for an empty table.
+- The destructor deletes every player once.
+
+### Part 2: play
+
+- `Pass()` gives the turn to the next player. At an empty table it does nothing.
+- `Leave(name)` removes the player with this name and returns `true`, or returns `false` if nobody has it. If two players share the name, the one whose turn comes sooner leaves. The turn stays where it is, but if the player whose turn it is leaves, the next player gets it.
+
+### Part 3: change the game
+
+- `Reverse()` turns the direction of play around. The player whose turn it is keeps it: `a b c d` becomes `a d c b`.
+- `CountOut(n)` plays a counting rhyme. Counting starts at 1 with the player whose turn it is, and the player at number `n` leaves. Counting starts again at 1 with the player after them, until only one player is left. It returns the names of those who left, in that order, with one space between them. Throw `std::invalid_argument` if `n` is less than 1.
+
+### Part 4: copy the table
+
+- The copy constructor and the copy assignment operator make a deep copy. Both tables have the same players, in the same order, and it is the same player's turn. After that, changing one table never changes the other. Assigning a table to itself changes nothing.
+'''
+
+[[code]]
+id = "whose-turn"
+title = "Your program"
+kind = "function"
+leaks = true
+prompt = '''Draw the circle with one, two and three players before you write each function. If a test runs out of time, a loop is probably going around forever.'''
+given = '''
+struct Player {
+  explicit Player(const std::string& n) : name(n) { ++created; }
+  Player(const Player&) = delete;
+  Player& operator=(const Player&) = delete;
+
+  std::string name;
+  Player* next = nullptr;
+  inline static int created = 0;  // how many players were ever created
+};
+'''
+starter = '''
+class Table {
+ public:
+  Table() = default;
+
+  // ---- Part 1
+  void Join(const std::string& name) {
+    delete previous_;
+    previous_ = new Player(name);
+    previous_->next = previous_;
+  }
+  std::string Current() const { return Names(); }
+  std::string Names() const { return previous_ == nullptr ? "" : previous_->name; }
+  ~Table() { delete previous_; }
+
+  // ---- Part 2
+  void Pass() {}
+  bool Leave(const std::string& name) { return name.empty(); }
+
+  // ---- Part 3
+  void Reverse() {}
+  std::string CountOut(int n) { return std::to_string(n); }
+
+  // ---- Part 4
+  Table(const Table& other) { Join(other.Names()); }
+  Table& operator=(const Table& other) {
+    Join(other.Names());
+    return *this;
+  }
+
+ private:
+  Player* previous_ = nullptr;  // previous_->next has the turn
+};
+'''
+solution = '''
+class Table {
+ public:
+  Table() = default;
+
+  // ---- Part 1
+  void Join(const std::string& name) {
+    Player* player = new Player(name);
+    if (previous_ == nullptr) {
+      player->next = player;
+    } else {
+      player->next = previous_->next;
+      previous_->next = player;
+    }
+    previous_ = player;
+  }
+  std::string Current() const {
+    if (previous_ == nullptr) {
+      throw std::logic_error("nobody is at the table");
+    }
+    return previous_->next->name;
+  }
+  std::string Names() const {
+    if (previous_ == nullptr) {
+      return "";
+    }
+    std::string names = previous_->next->name;
+    for (Player* p = previous_->next->next; p != previous_->next; p = p->next) {
+      names += " " + p->name;
+    }
+    return names;
+  }
+  ~Table() { Clear(); }
+
+  // ---- Part 2
+  void Pass() {
+    if (previous_ != nullptr) {
+      previous_ = previous_->next;
+    }
+  }
+  bool Leave(const std::string& name) {
+    if (previous_ == nullptr) {
+      return false;
+    }
+    Player* before = previous_;
+    do {
+      if (before->next->name == name) {
+        RemoveAfter(before);
+        return true;
+      }
+      before = before->next;
+    } while (before != previous_);
+    return false;
+  }
+
+  // ---- Part 3
+  void Reverse() {
+    if (previous_ == nullptr) {
+      return;
+    }
+    Player* current = previous_->next;
+    Player* before = previous_;
+    Player* player = current;
+    do {
+      Player* after = player->next;
+      player->next = before;
+      before = player;
+      player = after;
+    } while (player != current);
+    // The player who came second is now the one before the current player.
+    while (previous_->next != current) {
+      previous_ = previous_->next;
+    }
+  }
+  std::string CountOut(int n) {
+    if (n < 1) {
+      throw std::invalid_argument("counting starts at 1");
+    }
+    std::string left;
+    while (previous_ != nullptr && previous_->next != previous_) {
+      for (int i = 1; i < n; ++i) {
+        Pass();
+      }
+      left += (left.empty() ? "" : " ") + Current();
+      RemoveAfter(previous_);
+    }
+    return left;
+  }
+
+  // ---- Part 4
+  Table(const Table& other) { CopyFrom(other); }
+  Table& operator=(const Table& other) {
+    if (this != &other) {
+      Clear();
+      CopyFrom(other);
+    }
+    return *this;
+  }
+
+ private:
+  // Removes the player after this one.
+  void RemoveAfter(Player* before) {
+    Player* gone = before->next;
+    if (gone == before) {
+      previous_ = nullptr;
+    } else {
+      before->next = gone->next;
+      if (gone == previous_) {
+        previous_ = before;
+      }
+    }
+    delete gone;
+  }
+  void Clear() {
+    while (previous_ != nullptr) {
+      RemoveAfter(previous_);
+    }
+  }
+  // Adds the players of the other table to this empty one.
+  void CopyFrom(const Table& other) {
+    if (other.previous_ == nullptr) {
+      return;
+    }
+    Player* player = other.previous_->next;
+    do {
+      Join(player->name);
+      player = player->next;
+    } while (player != other.previous_->next);
+  }
+
+  Player* previous_ = nullptr;  // previous_->next has the turn
+};
+'''
+hint = '''
+- **Part 1:** a new player sits between `previous_` and the player whose turn it is, and then **becomes** `previous_`. To go around once, handle the first player, then continue until you are back at that player.
+- **Part 2:** write a private helper that removes the player **after** a given one. It has two special cases: the last player at the table, and the player that `previous_` points to. The destructor can use it too.
+- **Part 3:** to reverse, walk around once with a pointer to the player before. Save `next` before you change it. In the end `previous_` must point to the player who used to come second. `CountOut` needs only `Pass` and your helper.
+- **Part 4:** go around the other table once and call `Join` for every name. In the assignment, check for `this` first, then delete the old players.
+'''
+takeaway = '''A circle has no null to stop at, so decide where a loop ends before you write it: when you are back at the node where you started. A `do` loop fits, because it moves before it checks.'''
+[[code.tests]]
+run = '''// Part 1
+Table t;
+std::cout << "[" << t.Names() << "] ";
+try { t.Current(); } catch (const std::logic_error&) { std::cout << "nobody "; }
+t.Join("ana");
+std::cout << t.Names() << " ";
+t.Join("ben");
+t.Join("cho");
+std::cout << t.Current() << ": " << t.Names();'''
+expect = "[] nobody ana ana: ana ben cho"
+[[code.tests]]
+run = '''// Part 1: a very large table
+Table t;
+for (int i = 0; i < 200000; ++i) {
+  t.Join("x");
+}
+std::cout << t.Names().size();'''
+expect = "399999"
+[[code.tests]]
+run = '''// Part 2
+Table t;
+t.Pass();
+for (std::string name : {"a", "b", "c"}) {
+  t.Join(name);
+}
+t.Pass();
+std::cout << t.Names() << ", ";
+t.Join("d");
+std::cout << t.Names() << ", ";
+for (int i = 0; i < 7; ++i) {
+  t.Pass();
+}
+std::cout << t.Names();'''
+expect = "b c a, b c a d, d b c a"
+[[code.tests]]
+run = '''// Part 2
+Table t;
+std::cout << t.Leave("a") << " ";
+for (std::string name : {"a", "b", "c", "b", "d"}) {
+  t.Join(name);
+}
+std::cout << t.Leave("z") << t.Leave("b") << " " << t.Names() << ", ";
+std::cout << t.Leave("a") << " " << t.Names() << ", ";
+std::cout << t.Leave("d") << " " << t.Names() << ", ";
+t.Join("e");
+std::cout << t.Names() << ", ";
+std::cout << t.Leave("c") << t.Leave("e") << t.Leave("b") << t.Leave("b") << " [" << t.Names() << "] ";
+t.Join("f");
+std::cout << t.Names();'''
+expect = "0 01 a c b d, 1 c b d, 1 c b, c b e, 1110 [] f"
+[[code.tests]]
+run = '''// Part 3
+for (int players = 0; players < 5; ++players) {
+  Table t;
+  for (int i = 0; i < players; ++i) {
+    t.Join(std::string(1, static_cast<char>('a' + i)));
+  }
+  int before = Player::created;
+  t.Reverse();
+  std::cout << "[" << t.Names() << (Player::created == before ? "" : " created a player") << "] ";
+  t.Join("z");
+  t.Pass();
+  std::cout << t.Names() << ", ";
+}'''
+expect = "[] z, [a] z a, [a b] b z a, [a c b] c b z a, [a d c b] d c b z a,"
+[[code.tests]]
+run = '''// Part 3
+Table t;
+std::cout << "[" << t.CountOut(3) << "] ";
+for (std::string name : {"a", "b", "c", "d", "e"}) {
+  t.Join(name);
+}
+t.Pass();
+Table one = t;
+std::cout << t.CountOut(3) << ": " << t.Names() << ", ";
+std::cout << one.CountOut(1) << ": " << one.Names() << " [" << one.CountOut(4) << "] ";
+t.Join("f");
+std::cout << t.CountOut(5) << ": " << t.Names() << " ";
+try { t.CountOut(0); } catch (const std::invalid_argument&) { std::cout << "refused"; }'''
+expect = "[] d b a c: e, b c d e: a [] e: f refused"
+[[code.tests]]
+run = '''// Part 4
+Table a;
+for (std::string name : {"a", "b", "c"}) {
+  a.Join(name);
+}
+a.Pass();
+Table b = a;
+b.Join("d");
+b.Leave("b");
+a.Pass();
+std::cout << a.Names() << ", " << b.Names() << ", ";
+Table nobody;
+Table c = nobody;
+c.Join("e");
+std::cout << c.Names() << " [" << nobody.Names() << "]";'''
+expect = "c a b, c a d, e []"
+[[code.tests]]
+run = '''// Part 4
+Table a;
+Table b;
+Table nobody;
+for (std::string name : {"a", "b", "c"}) {
+  a.Join(name);
+  b.Join(name + name);
+}
+b = a;
+a.Leave("a");
+Table& same = b;
+b = same;
+std::cout << a.Names() << ", " << b.Names() << ", ";
+a = nobody;
+std::cout << "[" << a.Names() << "] ";
+(nobody = b).Pass();
+std::cout << nobody.Names() << ", " << b.Names();'''
+expect = "b c, a b c, [] b c a, a b c"

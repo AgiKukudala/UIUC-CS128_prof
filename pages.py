@@ -557,7 +557,7 @@ def build_index(info):
 {topbar("", "index")}
 <main class="wide">
   <h1 class="site-title">CS 128 study guide</h1>
-  <p class="intro">Free, unofficial C++ lessons and practice questions for CS 128 at the University of Illinois (UIUC). Taking the prof exam? <a href="proficiency-exam.html">Read the exam guide</a> first, then take the <a href="practice-tests.html">seven practice tests</a>. For short coding problems, use the <a href="quiz-practice.html">quiz practice</a>, and for larger programs, the <a href="machine-problems.html">six machine problems</a> or the <a href="fall-2026-mps.html">recreated Fall 2026 MPs</a>. For multiple choice that never runs out, use the <a href="unlimited-mcq.html">unlimited MCQ</a>. To check yourself against the goals of the course, work through the <a href="objectives.html">problems for each objective</a>.</p>
+  <p class="intro">Free, unofficial C++ lessons and practice questions for CS 128 at the University of Illinois (UIUC). Taking the prof exam? <a href="proficiency-exam.html">Read the exam guide</a> first, then take the <a href="practice-tests.html">seven practice tests</a>. For short coding problems, use the <a href="quiz-practice.html">quiz practice</a>, and for larger programs, the <a href="machine-problems.html">nine machine problems</a> or the <a href="fall-2026-mps.html">recreated Fall 2026 MPs</a>. For multiple choice that never runs out, use the <a href="unlimited-mcq.html">unlimited MCQ</a>. To check yourself against the goals of the course, work through the <a href="objectives.html">problems for each objective</a>.</p>
   <section class="today" data-today></section>
   <nav class="jump" aria-label="Jump to week"><span>Week</span>{jump}</nav>
   {weeks}

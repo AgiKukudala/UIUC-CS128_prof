@@ -1,0 +1,258 @@
+slug = "hidden-message"
+title = "Hidden Message"
+summary = "Solve a word search in all eight directions, then read the letters that nobody used."
+trains = "Classes, grids of letters, searching in eight directions, and staying inside the edges"
+lessons = [11, 31, 32, 23]
+about = '''
+In a word search, words are hidden in a square of letters: across, down or diagonally, forwards or backwards. In some puzzles the letters that belong to no word spell out a message when you read them from the top left to the bottom right.
+
+This program finds every word and then reads the message. The work lies in the edges: a word that almost fits must not make you read past the end of a row.
+'''
+spec = '''
+A `Spot` says where a word starts and which way it goes. `down` and `right` are the step from each letter to the next, so `{0, 1}` goes to the right and `{-1, -1}` goes up and to the left. `kSteps` holds all eight directions.
+
+### Part 1: the puzzle
+
+Write the class `Puzzle`.
+
+- `Puzzle(rows)` keeps the rows of letters. It throws `std::invalid_argument` if there are no rows, if the first row is empty, if the rows are not all equally long, or if there is anything but the lowercase letters `a` to `z`.
+- `Height()` and `Width()` return the number of rows and columns.
+- `Contains(row, col)` says whether there is such a cell.
+
+### Part 2: read in one direction
+
+- `Read(spot, length)` returns the letters from the start of the spot in its direction, at most `length` of them. It stops early at the edge. If the start is outside the puzzle, it returns an empty string.
+
+### Part 3: find a word
+
+- `Find(word)` returns **every** spot where the word can be read. Sort them by row, then by column, and then in the order of `kSteps`. A word that reads the same backwards, such as `noon`, is found from both of its ends. Throw `std::invalid_argument` for a word with fewer than two letters.
+
+### Part 4: the message
+
+- `Message(words)` returns the letters that are not part of any of the words, row by row. If a word is in the puzzle more than once, all of its places count as used. Words may cross and share letters. Throw `std::runtime_error` if one of the words is not in the puzzle.
+'''
+
+[[code]]
+id = "hidden-message"
+title = "Your program"
+kind = "function"
+prompt = '''The functions of parts 2 to 4 are all `const`: looking for a word never changes the puzzle.'''
+given = '''
+struct Step {
+  int down = 0;
+  int right = 0;
+  bool operator==(const Step&) const = default;
+};
+
+struct Spot {
+  int row = 0;
+  int col = 0;
+  Step step;
+  bool operator==(const Spot&) const = default;
+};
+
+// Clockwise, starting with up.
+inline const std::vector<Step> kSteps = {{-1, 0}, {-1, 1}, {0, 1}, {1, 1}, {1, 0}, {1, -1}, {0, -1}, {-1, -1}};
+
+// Prints a spot as row,col and the direction on a compass: 2,0NE
+std::ostream& operator<<(std::ostream& os, const Spot& spot) {
+  const std::vector<std::string> names = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+  os << spot.row << "," << spot.col;
+  for (std::size_t i = 0; i < kSteps.size(); ++i) {
+    if (kSteps[i] == spot.step) {
+      os << names[i];
+    }
+  }
+  return os;
+}
+'''
+starter = '''
+class Puzzle {
+ public:
+  // ---- Part 1
+  explicit Puzzle(const std::vector<std::string>& rows) : rows_(rows) {}
+  int Height() const { return static_cast<int>(rows_.size()); }
+  int Width() const { return 0; }
+  bool Contains(int row, int col) const { return row == 0 && col == 0; }
+
+  // ---- Part 2
+  std::string Read(const Spot& spot, int length) const {
+    return Contains(spot.row, spot.col) ? std::string(length, '?') : "";
+  }
+
+  // ---- Part 3
+  std::vector<Spot> Find(const std::string& word) const {
+    std::vector<Spot> spots;
+    if (word.empty()) {
+      spots.push_back({0, 0, kSteps[2]});
+    }
+    return spots;
+  }
+
+  // ---- Part 4
+  std::string Message(const std::vector<std::string>& words) const {
+    return words.empty() ? "" : words[0];
+  }
+
+ private:
+  std::vector<std::string> rows_;
+};
+'''
+solution = '''
+class Puzzle {
+ public:
+  // ---- Part 1
+  explicit Puzzle(const std::vector<std::string>& rows) : rows_(rows) {
+    if (rows.empty() || rows[0].empty()) {
+      throw std::invalid_argument("the puzzle is empty");
+    }
+    for (const std::string& row : rows) {
+      if (row.size() != rows[0].size()) {
+        throw std::invalid_argument("the rows are not equally long");
+      }
+      for (char c : row) {
+        if (c < 'a' || c > 'z') {
+          throw std::invalid_argument("only lowercase letters are allowed");
+        }
+      }
+    }
+  }
+  int Height() const { return static_cast<int>(rows_.size()); }
+  int Width() const { return static_cast<int>(rows_[0].size()); }
+  bool Contains(int row, int col) const {
+    return row >= 0 && row < Height() && col >= 0 && col < Width();
+  }
+
+  // ---- Part 2
+  std::string Read(const Spot& spot, int length) const {
+    std::string letters;
+    int row = spot.row;
+    int col = spot.col;
+    for (int i = 0; i < length && Contains(row, col); ++i) {
+      letters += rows_[row][col];
+      row += spot.step.down;
+      col += spot.step.right;
+    }
+    return letters;
+  }
+
+  // ---- Part 3
+  std::vector<Spot> Find(const std::string& word) const {
+    if (word.size() < 2) {
+      throw std::invalid_argument("the word is too short");
+    }
+    std::vector<Spot> spots;
+    for (int row = 0; row < Height(); ++row) {
+      for (int col = 0; col < Width(); ++col) {
+        for (const Step& step : kSteps) {
+          Spot spot{row, col, step};
+          if (Read(spot, static_cast<int>(word.size())) == word) {
+            spots.push_back(spot);
+          }
+        }
+      }
+    }
+    return spots;
+  }
+
+  // ---- Part 4
+  std::string Message(const std::vector<std::string>& words) const {
+    std::vector<std::vector<bool>> used(Height(), std::vector<bool>(Width(), false));
+    for (const std::string& word : words) {
+      std::vector<Spot> spots = Find(word);
+      if (spots.empty()) {
+        throw std::runtime_error(word + " is not in the puzzle");
+      }
+      for (const Spot& spot : spots) {
+        for (int i = 0; i < static_cast<int>(word.size()); ++i) {
+          used[spot.row + i * spot.step.down][spot.col + i * spot.step.right] = true;
+        }
+      }
+    }
+    std::string message;
+    for (int row = 0; row < Height(); ++row) {
+      for (int col = 0; col < Width(); ++col) {
+        if (!used[row][col]) {
+          message += rows_[row][col];
+        }
+      }
+    }
+    return message;
+  }
+
+ private:
+  std::vector<std::string> rows_;
+};
+'''
+hint = '''
+- **Part 1:** check that there is a first row before you ask for its length.
+- **Part 2:** keep a row and a column, and add the step to them after each letter. Ask `Contains` before you read, every time.
+- **Part 3:** try every cell with every step, and compare what `Read` returns with the word. If the edge is in the way, `Read` returns something shorter, and that is never equal to the word. You need no other check.
+- **Part 4:** do not erase letters from the puzzle, because a crossing word may still need them. Mark the used cells in a second grid of `bool`, and collect the rest at the end.
+'''
+takeaway = '''Eight directions do not need eight loops. Put the steps in a list, and let one function that stops at the edge do all the reading.'''
+[[code.tests]]
+run = '''// Part 1
+Puzzle p({"abcd", "efgh", "ijkl"});
+std::cout << p.Height() << p.Width() << " ";
+std::cout << p.Contains(0, 0) << p.Contains(2, 3) << p.Contains(3, 2) << p.Contains(0, 4) << p.Contains(-1, 0) << p.Contains(0, -1);'''
+expect = "34 110000"
+[[code.tests]]
+run = '''// Part 1: refused
+std::vector<std::vector<std::string>> bad = {{}, {""}, {"ab", "c"}, {"ab", "cde"}, {"ab", "cD"}, {"a b"}};
+int thrown = 0;
+for (const auto& rows : bad) {
+  try { Puzzle p(rows); } catch (const std::invalid_argument&) { ++thrown; }
+}
+std::cout << thrown << " of " << bad.size();'''
+expect = "6 of 6"
+[[code.tests]]
+run = '''// Part 2
+Puzzle p({"abcd", "efgh", "ijkl"});
+std::cout << p.Read({0, 0, {0, 1}}, 3) << " " << p.Read({0, 0, {1, 1}}, 3) << " " << p.Read({2, 3, {0, -1}}, 4) << " " << p.Read({2, 0, {-1, 1}}, 2) << " ";
+std::cout << p.Read({0, 2, {0, 1}}, 9) << " " << p.Read({1, 1, {-1, -1}}, 9) << " [" << p.Read({3, 0, {-1, 0}}, 2) << p.Read({0, 0, {0, 1}}, 0) << "]";'''
+expect = "abc afk lkji if cd fa []"
+[[code.tests]]
+run = '''// Part 3: one word in all eight directions
+Puzzle p({"txtxt", "xaaax", "tacat", "xaaax", "txtxt"});
+for (const Spot& spot : p.Find("cat")) {
+  std::cout << spot << " ";
+}
+std::cout << "| ";
+for (const Spot& spot : p.Find("tac")) {
+  std::cout << spot << " ";
+}'''
+expect = "2,2N 2,2NE 2,2E 2,2SE 2,2S 2,2SW 2,2W 2,2NW | 0,0SE 0,2S 0,4SW 2,0E 2,4W 4,0NE 4,2N 4,4NW"
+[[code.tests]]
+run = '''// Part 3: both ends, overlaps, edges and short words
+Puzzle p({"noonoon", "zzzzzzn"});
+for (std::string word : {"noon", "nn", "onz", "noonoonn"}) {
+  std::cout << word << ":";
+  for (const Spot& spot : p.Find(word)) {
+    std::cout << " " << spot;
+  }
+  std::cout << " ";
+}
+int thrown = 0;
+try { p.Find("n"); } catch (const std::invalid_argument&) { ++thrown; }
+try { p.Find(""); } catch (const std::invalid_argument&) { ++thrown; }
+std::cout << thrown;'''
+expect = "noon: 0,0E 0,3E 0,3W 0,6W nn: 0,6S 1,6N onz: noonoonn: 2"
+[[code.tests]]
+run = '''// Part 4: words that cross
+Puzzle p({"stack", "welrl", "donae", "matbe"});
+std::cout << p.Message({"stack", "crab"}) << " ";
+std::cout << p.Message({}).size();'''
+expect = "welldonemate 20"
+[[code.tests]]
+run = '''// Part 4: the same word twice, and a word that is missing
+Puzzle p({"bit", "ius", "okg"});
+std::cout << p.Message({"bug"}) << " ";
+Puzzle twice({"cath", "itac"});
+std::cout << twice.Message({"cat"}) << " ";
+try {
+  twice.Message({"cat", "dog"});
+} catch (const std::runtime_error&) {
+  std::cout << "not there";
+}'''
+expect = "itisok hi not there"

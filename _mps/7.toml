@@ -1,0 +1,282 @@
+slug = "marble-drop"
+title = "Marble Drop"
+summary = "Drop marbles into a tray, find the lines they make, and let the lines pop."
+trains = "Fixed-size 2D arrays, enum classes, passing by reference, and searching in several directions"
+lessons = [26, 9, 27, 13]
+about = '''
+A tray stands upright and has narrow columns. You drop a marble into a column, and it falls until it lands on the bottom or on another marble. Three or more marbles of one color in a line pop, the marbles above them fall, and that may make new lines.
+
+The tray is a plain two-dimensional array inside a struct, and your program is a set of functions that take the tray by reference. Nobody checks the indexes of a plain array for you, so one careless step reads memory that does not belong to the tray.
+'''
+spec = '''
+Row 0 is the **top** row, and column 0 is on the left. Use `Tray::kRows` and `Tray::kCols` instead of writing the numbers 5 and 6.
+
+### Part 1: the tray
+
+- `Empty(tray)` sets every cell to `Marble::kNone`. A new tray holds no useful values until you call it.
+- `Inside(row, col)` says whether there is such a cell.
+- `Text(tray)` returns the rows from top to bottom, each followed by `/`. A cell is shown as the character of its marble, so a row with nothing in it is `....../`.
+
+### Part 2: drop a marble
+
+- `Drop(tray, col, marble)` puts the marble into the lowest free cell of the column, and returns the row it landed in. Throw `std::out_of_range` if there is no such column, `std::invalid_argument` if the marble is `kNone`, and `std::length_error` if the column is full.
+
+### Part 3: find lines
+
+- `LineLength(tray, row, col)` looks at the lines that run through this cell: across, down, and along both diagonals. It returns the length of the longest one in which all the marbles have the color of this cell, with no gaps. A marble with no neighbor of its own color has the length 1. For an empty cell, or one outside the tray, return 0.
+
+### Part 4: pop them
+
+- `Pop(tray)` removes every marble that is part of a line of three or more, **all at the same time**. Then the marbles above the holes fall down. If that makes new lines, they pop too, and so on until there are none left. It returns how many marbles popped in total.
+'''
+
+[[code]]
+id = "marble-drop"
+title = "Your program"
+kind = "function"
+prompt = '''Write small helper functions wherever they make the next function shorter. They go above the function that uses them.'''
+given = '''
+enum class Marble : char { kNone = '.', kRed = 'r', kBlue = 'b', kGreen = 'g' };
+
+struct Tray {
+  static constexpr int kRows = 5;
+  static constexpr int kCols = 6;
+  Marble cells[kRows][kCols];
+};
+'''
+starter = '''
+// ---- Part 1
+void Empty(Tray& tray) {
+  for (int col = 0; col < Tray::kCols; ++col) {
+    tray.cells[0][col] = Marble::kNone;
+  }
+}
+
+bool Inside(int row, int col) { return row == 0 && col < Tray::kCols; }
+
+std::string Text(const Tray& tray) {
+  return std::string(1, static_cast<char>(tray.cells[0][0])) + "/";
+}
+
+// ---- Part 2
+int Drop(Tray& tray, int col, Marble marble) {
+  if (Inside(0, col) && col >= 0) {
+    tray.cells[0][col] = marble;
+  }
+  return 0;
+}
+
+// ---- Part 3
+int LineLength(const Tray& tray, int row, int col) {
+  return Inside(row, col) && col >= 0 && tray.cells[row][col] != Marble::kNone ? 1 : 0;
+}
+
+// ---- Part 4
+int Pop(Tray& tray) { return LineLength(tray, 0, 0); }
+'''
+solution = '''
+// ---- Part 1
+void Empty(Tray& tray) {
+  for (int row = 0; row < Tray::kRows; ++row) {
+    for (int col = 0; col < Tray::kCols; ++col) {
+      tray.cells[row][col] = Marble::kNone;
+    }
+  }
+}
+
+bool Inside(int row, int col) {
+  return row >= 0 && row < Tray::kRows && col >= 0 && col < Tray::kCols;
+}
+
+std::string Text(const Tray& tray) {
+  std::string text;
+  for (int row = 0; row < Tray::kRows; ++row) {
+    for (int col = 0; col < Tray::kCols; ++col) {
+      text += static_cast<char>(tray.cells[row][col]);
+    }
+    text += '/';
+  }
+  return text;
+}
+
+// ---- Part 2
+int Drop(Tray& tray, int col, Marble marble) {
+  if (!Inside(0, col)) {
+    throw std::out_of_range("no such column");
+  }
+  if (marble == Marble::kNone) {
+    throw std::invalid_argument("that is not a marble");
+  }
+  for (int row = Tray::kRows - 1; row >= 0; --row) {
+    if (tray.cells[row][col] == Marble::kNone) {
+      tray.cells[row][col] = marble;
+      return row;
+    }
+  }
+  throw std::length_error("the column is full");
+}
+
+// ---- Part 3
+// Counts the marbles of this cell's color beyond the cell, going one way.
+int CountBeyond(const Tray& tray, int row, int col, int down, int right) {
+  const Marble color = tray.cells[row][col];
+  int count = 0;
+  row += down;
+  col += right;
+  while (Inside(row, col) && tray.cells[row][col] == color) {
+    ++count;
+    row += down;
+    col += right;
+  }
+  return count;
+}
+
+int LineLength(const Tray& tray, int row, int col) {
+  if (!Inside(row, col) || tray.cells[row][col] == Marble::kNone) {
+    return 0;
+  }
+  const int steps[4][2] = {{0, 1}, {1, 0}, {1, 1}, {1, -1}};
+  int longest = 0;
+  for (const auto& step : steps) {
+    int length = 1 + CountBeyond(tray, row, col, step[0], step[1]) +
+                 CountBeyond(tray, row, col, -step[0], -step[1]);
+    longest = std::max(longest, length);
+  }
+  return longest;
+}
+
+// ---- Part 4
+// Removes the lines that are there now, and returns the number of marbles.
+int RemoveLines(Tray& tray) {
+  const Tray before = tray;
+  int removed = 0;
+  for (int row = 0; row < Tray::kRows; ++row) {
+    for (int col = 0; col < Tray::kCols; ++col) {
+      if (LineLength(before, row, col) >= 3) {
+        tray.cells[row][col] = Marble::kNone;
+        ++removed;
+      }
+    }
+  }
+  return removed;
+}
+
+// Drops every marble again, from the bottom row up.
+void Fall(Tray& tray) {
+  const Tray before = tray;
+  Empty(tray);
+  for (int row = Tray::kRows - 1; row >= 0; --row) {
+    for (int col = 0; col < Tray::kCols; ++col) {
+      if (before.cells[row][col] != Marble::kNone) {
+        Drop(tray, col, before.cells[row][col]);
+      }
+    }
+  }
+}
+
+int Pop(Tray& tray) {
+  int total = 0;
+  int removed = RemoveLines(tray);
+  while (removed > 0) {
+    total += removed;
+    Fall(tray);
+    removed = RemoveLines(tray);
+  }
+  return total;
+}
+'''
+hint = '''
+- **Part 1:** `static_cast<char>(marble)` turns a marble into its character.
+- **Part 2:** start at the bottom row and go up until a cell is free. Do all the checks first.
+- **Part 3:** write a helper that counts marbles of the same color in **one** direction, given as a step down and a step right. A line is the cell itself, plus the count one way, plus the count the opposite way. The helper must ask `Inside` before it reads a cell.
+- **Part 4:** if you remove marbles while you are still looking for lines, you break lines that you have not seen yet. A struct with an array in it can be copied with `=`, so look at a copy and change the original. To let marbles fall, empty the tray and drop each marble again, starting with the bottom row.
+'''
+takeaway = '''A direction is just two numbers, a step down and a step right. With that, one loop can search every kind of line, and the check for the edge is written only once.'''
+[[code.tests]]
+run = '''// Part 1
+Tray tray;
+Empty(tray);
+std::cout << Text(tray) << " ";
+tray.cells[0][1] = Marble::kRed;
+tray.cells[4][5] = Marble::kGreen;
+std::cout << Text(tray);'''
+expect = "....../....../....../....../....../ .r..../....../....../....../.....g/"
+[[code.tests]]
+run = '''// Part 1
+std::cout << Inside(0, 0) << Inside(4, 5) << Inside(4, 0) << Inside(0, 5) << " ";
+std::cout << Inside(-1, 0) << Inside(0, -1) << Inside(5, 0) << Inside(0, 6) << Inside(5, 4);'''
+expect = "1111 00000"
+[[code.tests]]
+run = '''// Part 2
+Tray tray;
+Empty(tray);
+std::cout << Drop(tray, 0, Marble::kRed) << Drop(tray, 0, Marble::kBlue) << Drop(tray, 5, Marble::kGreen) << " " << Text(tray);'''
+expect = "434 ....../....../....../b...../r....g/"
+[[code.tests]]
+run = '''// Part 2: refused, and nothing has changed
+Tray tray;
+Empty(tray);
+for (Marble m : {Marble::kRed, Marble::kBlue, Marble::kRed, Marble::kBlue, Marble::kGreen}) {
+  Drop(tray, 2, m);
+}
+int thrown = 0;
+try { Drop(tray, 2, Marble::kRed); } catch (const std::length_error&) { ++thrown; }
+try { Drop(tray, 6, Marble::kRed); } catch (const std::out_of_range&) { ++thrown; }
+try { Drop(tray, -1, Marble::kRed); } catch (const std::out_of_range&) { ++thrown; }
+try { Drop(tray, 3, Marble::kNone); } catch (const std::invalid_argument&) { ++thrown; }
+std::cout << thrown << " " << Text(tray);'''
+expect = "4 ..g.../..b.../..r.../..b.../..r.../"
+[[code.tests]]
+run = '''// Part 3: across and down
+Tray tray;
+Empty(tray);
+for (int col : {0, 1, 2, 4, 5, 5, 5, 5}) {
+  Drop(tray, col, Marble::kRed);
+}
+Drop(tray, 3, Marble::kBlue);
+std::cout << Text(tray) << " ";
+std::cout << LineLength(tray, 4, 0) << LineLength(tray, 4, 1) << LineLength(tray, 4, 2) << " ";
+std::cout << LineLength(tray, 4, 3) << LineLength(tray, 4, 4) << LineLength(tray, 2, 5) << " ";
+std::cout << LineLength(tray, 0, 0) << LineLength(tray, 4, 6) << LineLength(tray, -1, 0);'''
+expect = "....../.....r/.....r/.....r/rrrbrr/ 333 124 000"
+[[code.tests]]
+run = '''// Part 3: both diagonals
+Tray tray;
+Empty(tray);
+for (int i = 0; i < 4; ++i) {
+  tray.cells[i][i] = Marble::kGreen;
+}
+for (int i = 0; i < 3; ++i) {
+  tray.cells[4 - i][3 + i] = Marble::kBlue;
+}
+std::cout << Text(tray) << " ";
+std::cout << LineLength(tray, 0, 0) << LineLength(tray, 2, 2) << LineLength(tray, 3, 3) << " ";
+std::cout << LineLength(tray, 4, 3) << LineLength(tray, 3, 4) << LineLength(tray, 2, 5);'''
+expect = "g...../.g..../..g..b/...gb./...b../ 444 333"
+[[code.tests]]
+run = '''// Part 4: two lines that share a marble
+Tray tray;
+Empty(tray);
+std::cout << Pop(tray) << " ";
+for (int col : {0, 1, 2, 0, 0}) {
+  Drop(tray, col, Marble::kRed);
+}
+Drop(tray, 0, Marble::kBlue);
+Drop(tray, 1, Marble::kGreen);
+Drop(tray, 4, Marble::kBlue);
+Drop(tray, 5, Marble::kBlue);
+std::cout << Text(tray) << " " << Pop(tray) << " " << Text(tray);'''
+expect = "0 ....../b...../r...../rg..../rrr.bb/ 5 ....../....../....../....../bg..bb/"
+[[code.tests]]
+run = '''// Part 4: one line makes the next
+Tray tray;
+Empty(tray);
+for (int col : {0, 1, 2}) {
+  Drop(tray, col, Marble::kRed);
+}
+Drop(tray, 3, Marble::kBlue);
+Drop(tray, 1, Marble::kBlue);
+Drop(tray, 2, Marble::kBlue);
+Drop(tray, 2, Marble::kGreen);
+std::cout << Text(tray) << " " << Pop(tray) << " " << Text(tray) << " " << Pop(tray);'''
+expect = "....../....../..g.../.bb.../rrrb../ 6 ....../....../....../....../..g.../ 0"

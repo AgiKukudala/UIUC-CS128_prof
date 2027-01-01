@@ -149,12 +149,12 @@ def build_all():
         rows += (f'<a class="row" href="{href(n, d)}" data-mp="m{n}.{d["code"][0]["id"]}"><span class="num">{n}</span><span class="what"><strong>{P.esc(d["title"])}</strong>'
                  f'<span>{P.esc(d["summary"])}</span></span><span class="muted" data-best>{len(d["code"][0]["tests"])} tests</span></a>')
     page = P.head("CS 128 Machine Problems: C++ practice projects | UIUC", "",
-                  "Six original C++ machine problems to practice for CS 128 at UIUC, from strings to binary search trees. Write and test your program in the browser.",
+                  "Nine original C++ machine problems to practice for CS 128 at UIUC, from strings and grids to linked lists and binary search trees. Write and test your program in the browser.",
                   "machine-problems.html") + f"""<body class="mocks">
 {P.topbar("", "mps")}
 <main class="narrow">
   <h1>Machine problems</h1>
-  <p class="lede">Six larger programs, in the order the course teaches what they need. Each one is built in parts, and every part has its own tests.</p>
+  <p class="lede">Nine larger programs. The first six follow the order of the course. The last three are extra practice with boards, grids of letters and circular lists. Each one is built in parts, and every part has its own tests.</p>
   <section class="week">{rows}</section>
   <article class="prose">
     <h2>How to work on one</h2>
